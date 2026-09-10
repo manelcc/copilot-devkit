@@ -124,7 +124,7 @@ flowchart LR
     DevLifecycle -->|Phase D.2| CleanArch[devkit-clean-architecture-quality]
     DevLifecycle -->|Phase H| GitWorkflow[devkit-git-workflow]
     DevLifecycle -->|Phase I| MRGenerator[devkit-mr-description-generator]
-    DevLifecycle -->|Scope unclear| ScrumMaster[Scrum Master]
+    DevLifecycle -->|Scope unclear| ScrumMaster[devkit-scrum-master]
 ```
 
 ## Artifacts Generated

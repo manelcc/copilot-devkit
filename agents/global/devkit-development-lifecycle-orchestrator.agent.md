@@ -18,7 +18,7 @@ handoffs:
   - devkit-ios-project-orchestrator
   - devkit-clean-architecture-quality
   - devkit-clean-code-guardian
-  - Scrum Master
+  - devkit-scrum-master
 skills:
   - devkit-development-lifecycle
   - devkit-project-config-wizard
@@ -159,7 +159,7 @@ After completing the cycle:
 
 - **To `devkit-clean-architecture-quality`**: For architecture analysis in Phase D.2.
 - **To `devkit-clean-code-guardian`**: For clean-code analysis in Phase D.1.
-- **To `Scrum Master`**: If User Story scope is unclear or acceptance criteria need refinement.
+- **To `devkit-scrum-master`**: If User Story scope is unclear or acceptance criteria need refinement.
 
 ---
 

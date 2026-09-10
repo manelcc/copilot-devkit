@@ -166,7 +166,7 @@ Apply immediately and throughout the rest of the lifecycle:
 #### A.1 Receive and Confirm User Story Scope
 1. Read User Story from `docs/implementation/user-stories/US-XXX-*.md`
 2. Extract acceptance criteria
-3. If scope is unclear, handoff to `Scrum Master` for clarification
+3. If scope is unclear, handoff to `devkit-scrum-master` for clarification
 
 #### A.1.1 Consult Expert Agents
 Execute in parallel:

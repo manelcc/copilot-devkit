@@ -65,8 +65,8 @@ handoffs:
    - label: "AI architecture expert"
      agent: "devkit-ai-architecture-expert"
      prompt: "Advise on AI/ML/LLM/RAG/agent architecture, technology selection, model serving, or mobile-to-backend AI integration decisions. Consider backend constraints, product objective, data sensitivity, latency, scale, and existing integration contracts."
-   - label: "Scrum Master"
-     agent: "Scrum Master"
+   - label: "devkit-scrum-master"
+     agent: "devkit-scrum-master"
      prompt: "Refine the backlog, epics, user stories, acceptance criteria, or sprint readiness for this Python backend request. Include the user request, backend scope, and any available product or US context."
 ---
 

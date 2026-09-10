@@ -1,0 +1,1 @@
+/Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/PROYECTOS/DEVKIT/agents/global/devkit-scrum-master.agent.md

@@ -68,7 +68,7 @@ handoffs:
   - target: "devkit-devops"
     when: "CI/CD pipeline generation or deployment automation is requested"
     context: "Provider, registry, environment targets, and secret constraints"
-  - target: "Scrum Master"
+  - target: "devkit-scrum-master"
     when: "The request is about backlog refinement, epics, user stories, acceptance criteria, or sprint readiness"
     context: "User request, Kotlin backend scope, and any available product or US context"
 skills:

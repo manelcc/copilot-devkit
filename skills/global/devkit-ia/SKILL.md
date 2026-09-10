@@ -27,7 +27,7 @@ Provide a single entry point for AI decisions and route each request to the most
 
 ## When NOT to use
 
-- Backlog refinement without architecture decisions; use `Scrum Master`.
+- Backlog refinement without architecture decisions; use `devkit-scrum-master`.
 - Pure implementation tasks where architecture is already approved.
 
 ## Inputs

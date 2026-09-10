@@ -13,7 +13,7 @@ handoffs:
   - target: "devkit-devops"
     when: "CI/CD pipeline generation or deployment automation is requested"
     context: "Provider, registry, environment targets, and secret constraints"
-  - target: "Scrum Master"
+  - target: "devkit-scrum-master"
     when: "The request is about backlog refinement, epics, user stories, acceptance criteria, or sprint readiness"
     context: "Prompt del usuario, alcance MCP y cualquier contexto de producto o US disponible"
 ---

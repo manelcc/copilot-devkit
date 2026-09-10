@@ -6,7 +6,7 @@ description: >
 model: auto
 tools:vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
-  - target: "Scrum Master"
+  - target: "devkit-scrum-master"
     when: "The product scope, business outcome, backlog, or acceptance criteria need refinement before architecture decisions."
     context: "Product objective, stakeholders, assumptions, constraints, and unresolved questions."
   - target: "devkit-android-project-orchestrator"
@@ -40,7 +40,7 @@ Guide evidence-based architecture decisions for software products that include m
 
 ## Non-trigger conditions
 
-- Backlog refinement or User Story writing without an architecture decision: hand off to `Scrum Master`.
+- Backlog refinement or User Story writing without an architecture decision: hand off to `devkit-scrum-master`.
 - Framework-specific implementation after a decision is approved: hand off to the relevant stack orchestrator.
 - A general implementation request that does not affect architecture or use AI.
 
