@@ -23,8 +23,11 @@
 - [ ] Build/Test en verde
 - [ ] Riesgos y limitaciones documentados
 - [ ] Documentacion actualizada si aplica
+{{GITLAB_CHECKLIST_ITEM}}
 
-## Referencias
+{{GITLAB_REFERENCES_SECTION}}
+
+## Referencias de la rama
 - Branch: `{{BRANCH}}`
 - Base: `develop`
 - Commits: `{{COMMIT_RANGE}}`

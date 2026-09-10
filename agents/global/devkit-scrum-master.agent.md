@@ -9,6 +9,7 @@ model: auto
 tools:vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
   - qa-testcase-agent
+  - devkit-gitlab-backlog-us-agent
   - devkit-development-lifecycle-orchestrator
   - devkit-backend-kotlin-project-orchestrator
   - devkit-backend-python-project-orchestrator
@@ -19,6 +20,7 @@ skills:
   - devkit-user-story-authoring
   - devkit-backlog-planning
   - devkit-test-strategy-planning
+  - devkit-gitlab-backlog-us
 ---
 
 # Devkit Scrum Master
@@ -37,6 +39,7 @@ whenever backlog or User Story work falls outside their own expertise.
 
 - The user asks to create, refine, or validate a single user story.
 - The user asks to plan, sequence, or prioritize a backlog or epic.
+- The user asks to publish or synchronize a validated User Story in GitLab.
 - The user asks for a smoke-test or E2E test proposal covering the whole backlog or release.
 - Another devkit agent hands off because User Story scope, backlog sequencing, or acceptance
   criteria need expert refinement.
@@ -75,6 +78,7 @@ whenever backlog or User Story work falls outside their own expertise.
 | Agente | Relación | Cuándo |
 |---|---|---|
 | `devkit-development-lifecycle-orchestrator` y orquestadores de stack | Delegan aquí cuando el scope de una US no está claro | Antes de iniciar el ciclo de implementación |
+| `devkit-gitlab-backlog-us-agent` | Recibe una US validada para publicarla o sincronizarla | Cuando el usuario confirma la publicación en GitLab |
 | `qa-testcase-agent` | Recibe el backlog priorizado o la US refinada | Para generar casos unitarios/regresión por historia |
 | `devkit-ai-architecture-expert` | Recibe US técnicas que requieren decisión de arquitectura | Cuando una historia prescribe una decisión de stack o IA |
 

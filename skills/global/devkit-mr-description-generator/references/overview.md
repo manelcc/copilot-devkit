@@ -2,6 +2,10 @@
 
 ## Diagrama de flujo
 
+Antes de generar la descripción, el agente pregunta qué proveedor usa el repositorio.
+Solo la rama GitLab activa la lectura del IID/URL y la sección de referencias; GitHub,
+Azure DevOps u otro proveedor siguen el flujo genérico sin referencias GitLab.
+
 ```mermaid
 flowchart TD
     A([Usuario: quiero abrir MR]) --> B[Leer rama actual\ngit branch --show-current]
@@ -35,6 +39,7 @@ flowchart TD
 | Lectura de commits | `git log origin/develop..HEAD` — solo commits de esta rama |
 | Localización del doc | `find doc/implementation -name "US-<id>-*.md"` |
 | Generación del MR doc | Inyecta datos en `references/mr-template.md` |
+| Referencia GitLab | Solo si el proveedor es GitLab; lee IID/URL y usa `Related to #IID` por defecto |
 | Bloque "Cómo probar" | Genera pasos locales sin Docker (guardrail del orquestador) |
 | Cierre de la US | Añade `## ✅ Cierre de la US` al doc de implementación |
 
@@ -58,5 +63,6 @@ flowchart LR
     FLA[devkit-development-lifecycle] -->|último paso| MRG
     MRG -->|lee convenciones| GIT[skill: git-operations]
     MRG -->|genera artefacto| MRDOC[doc/mr/*.md]
+    MRG -->|consume trazabilidad| GL[devkit-gitlab-backlog-us]
     MRG -->|actualiza| USDOC[doc/implementation/US-*.md]
 ```
