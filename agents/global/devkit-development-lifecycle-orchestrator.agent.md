@@ -9,7 +9,7 @@ description: >
   for any User Story. Also runs the project config wizard when
   .github/devkit-project.config.md is missing or the user requests lifecycle configuration.
 model: auto
-tools:vscode, execute, read, agent, edit, search, web, browser, todo
+tools: vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
   - devkit-ai-architecture-expert
   - devkit-android-project-orchestrator

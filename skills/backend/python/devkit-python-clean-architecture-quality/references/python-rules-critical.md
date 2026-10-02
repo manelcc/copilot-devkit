@@ -230,7 +230,7 @@ except Exception as e:
 ```
 # .gitignore
 .env
-.env.local
+.env.dev
 *.pem
 credentials.json
 config.yaml

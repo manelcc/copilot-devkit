@@ -6,7 +6,7 @@ description: >
   Supports GitLab CI, GitHub Actions, and Azure DevOps. Routes to the correct pipeline skill
   based on detected stack and CI provider. Also governs the environments/branching strategy skill.
 model: auto
-tools:vscode, execute, read, agent, edit, search, web, browser, todo
+tools: vscode, execute, read, agent, edit, search, web, browser, todo
 ---
 
 # DevKit — DevOps Orchestrator

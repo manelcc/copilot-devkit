@@ -125,13 +125,13 @@ logger.info("ratio=${ratio} total=${total}")
 
 ```bash
 # Filtrar por request ID concreto
-docker compose --env-file .env.local logs --since=30m middleware | grep -F 'mi-request-id-001'
+docker compose --env-file .env.dev logs --since=30m middleware | grep -F 'mi-request-id-001'
 
 # Filtrar todo un flujo
-docker compose --env-file .env.local logs --since=30m middleware | grep -F 'mi-correlation-id'
+docker compose --env-file .env.dev logs --since=30m middleware | grep -F 'mi-correlation-id'
 
 # Ver llamadas salientes HTTP (ej. a web-scraping)
-docker compose --env-file .env.local logs --since=30m middleware | grep -Ei 'MCP-HTTP-Client|web-scraping'
+docker compose --env-file .env.dev logs --since=30m middleware | grep -Ei 'MCP-HTTP-Client|web-scraping'
 ```
 
 ## Trazas HTTP (request/response body)

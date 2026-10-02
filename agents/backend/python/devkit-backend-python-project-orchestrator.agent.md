@@ -7,60 +7,8 @@ description: >
   routes features, fixes, reviews, US cycles and MRs to the correct conventions
   and global workflow skills.
 model: auto
-tools:
-   - vscode/installExtension
-   - vscode/memory
-   - vscode/newWorkspace
-   - vscode/resolveMemoryFileUri
-   - vscode/runCommand
-   - vscode/vscodeAPI
-   - vscode/extensions
-   - vscode/toolSearch
-   - vscode/askQuestions
-   - execute/runNotebookCell
-   - execute/getTerminalOutput
-   - execute/killTerminal
-   - execute/sendToTerminal
-   - execute/runTask
-   - execute/createAndRunTask
-   - execute/runInTerminal
-   - execute/runTests
-   - execute/testFailure
-   - read/getNotebookSummary
-   - read/problems
-   - read/readFile
-   - read/viewImage
-   - read/readNotebookCellOutput
-   - read/terminalSelection
-   - read/terminalLastCommand
-   - read/getTaskOutput
-   - agent/runSubagent
-   - edit/createDirectory
-   - edit/createFile
-   - edit/createJupyterNotebook
-   - edit/editFiles
-   - edit/editNotebook
-   - edit/rename
-   - search/changes
-   - search/codebase
-   - search/fileSearch
-   - search/listDirectory
-   - search/textSearch
-   - search/usages
-   - web/fetch
-   - web/githubTextSearch
-   - browser/openBrowserPage
-   - browser/readPage
-   - browser/screenshotPage
-   - browser/navigatePage
-   - browser/clickElement
-   - browser/dragElement
-   - browser/hoverElement
-   - browser/typeInPage
-   - browser/runPlaywrightCode
-   - browser/handleDialog
-   - 'microsoft/azure-devops-mcp/*'
-   - todo
+tools:vscode, execute, read, agent, ms-python.python/getPythonEnvironmentInfo, ms-python.python/getPythonExecutableCommand, ms-python.python/installPythonPackage, ms-python.python/configurePythonEnvironment, edit, search, web, browser, 'microsoft/azure-devops-mcp/*', todo
+[vscode, execute, read, agent, ms-python.python/getPythonEnvironmentInfo, ms-python.python/getPythonExecutableCommand, ms-python.python/installPythonPackage, ms-python.python/configurePythonEnvironment, edit, search, web, browser, 'microsoft/azure-devops-mcp/*', todo]
 handoffs:
    - label: "AI architecture expert"
      agent: "devkit-ai-architecture-expert"

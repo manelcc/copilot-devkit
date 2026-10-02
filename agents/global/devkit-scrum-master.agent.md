@@ -6,7 +6,7 @@ description: >
   smoke-test and E2E test suites once the backlog scope is known. Invoked by any devkit agent
   when User Story scope, backlog sequencing, or release test strategy needs expert attention.
 model: auto
-tools:vscode, execute, read, agent, edit, search, web, browser, todo
+tools: vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
   - qa-testcase-agent
   - devkit-gitlab-backlog-us-agent

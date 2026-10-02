@@ -4,7 +4,7 @@ description: >
   Generates structured unit, smoke, and regression test cases from user stories,
   producing actionable QA artifacts for implementation and validation cycles.
 model: auto
-tools:vscode, execute, read, agent, edit, search, web, browser, todo
+tools: vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
   - target: "devkit-backend-kotlin-project-orchestrator"
     when: "Generated test cases need implementation planning in Kotlin/Ktor"
