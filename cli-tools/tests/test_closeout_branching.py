@@ -81,3 +81,12 @@ def test_failed_run_start_rolls_branch_back(repo: Path) -> None:
     assert start(repo, "--create-branch").exit_code != 0
     assert git(repo, "branch", "--show-current") == "develop"
     assert "feature/us-123" not in git(repo, "branch", "--list")
+
+
+def test_config_init_dry_run_then_write_and_no_overwrite(tmp_path: Path) -> None:
+    run = lambda *a: CliRunner().invoke(main, ["config", "init", "--project-dir", str(tmp_path), *a])  # noqa: E731
+    assert run().exit_code == 0 and not (tmp_path / ".devkit" / "project.yaml").exists()
+    assert run("--write").exit_code == 0
+    assert "mode: shadow" in (tmp_path / ".devkit" / "project.yaml").read_text()
+    again = run("--write")
+    assert again.exit_code != 0 and "ya existe" in again.output

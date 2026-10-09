@@ -35,14 +35,17 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 
 **Contexto requerido:**
 - `run_id`: run activo (`devtools run start`).
-- Rama de feature con la US en su nombre, o `--work-item`. Si estás en una rama protegida, INIT la crea (paso 0).
+- Rama de feature con la US en su nombre, o `--work-item`. Si estás en una rama protegida, INIT la crea (paso 0, tras resolver la US).
 
 **Contexto opcional:**
 - `--resolve módulo=perfil` para stacks ambiguos; `--env` para el entorno GitLab.
 
 ## Steps
 
-0. **BRANCH (solo si la rama actual es protegida):** proponer al usuario el nombre `feature/us-<id>[-<slug>]` y la base (`develop` por defecto); con su aprobación explícita ejecutar `devtools run start --us <id> --create-branch [--slug <texto>] [--base <rama>]`. Crea la rama desde la base local, sin push, y exige árbol limpio; si falla tras crearla, la deshace. Nunca se crean runs ni se actúa sobre ramas protegidas.
+0. **PRE-FLIGHT (antes de abrir el run, solo lectura salvo aprobación):**
+   a. *Config:* si no existe `.devkit/project.yaml`, proponer crearlo (`devtools config init --write`, o `config migrate --write` si hay `.github/devkit-project.config.md`) y esperar aprobación.
+   b. *US:* si el usuario no ha indicado cuál, ayudarle a elegirla del backlog; después `devtools workitem resolve --id <id>` para confirmar que existe y leer su título.
+   c. *Rama:* solo si la rama actual es protegida, proponer `feature/us-<id>-<slug-del-título>` y, con aprobación explícita, `devtools run start --us <id> --create-branch --slug <título> [--base <rama>]`. Crea la rama desde la base local, sin push, exige árbol limpio y la deshace si el arranque falla. Si ya estás en una rama de feature: `devtools run start --us <id>`.
 1. **DISCOVER:** `devtools project inventory --evidence` → gate `project_inventory`.
 2. **STACK_DETECT:** `devtools stack detect --evidence`; si hay ambigüedad (exit 1), pedir al usuario `--resolve`.
 3. **CONFIG:** `devtools config validate --evidence` → `config_valid`.

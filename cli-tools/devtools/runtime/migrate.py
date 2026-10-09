@@ -114,3 +114,17 @@ def set_mode(project_dir: Path, mode: str) -> None:
     data["lifecycle"] = {**lifecycle, "mode": mode}
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def init_config(project_dir: Path, write: bool) -> tuple[str, bool]:
+    """Config mínima para un proyecto sin `project.yaml` ni config legacy. Nunca pisa un fichero existente."""
+    target = config_path(project_dir)
+    if target.exists():
+        raise ValidationError([f"{target.name} ya existe: no se sobrescribe (usa `config set-mode` para cambiar el modo)"])
+    text = yaml.safe_dump(
+        {"agent": {"enabled": True}, "lifecycle": {"mode": "shadow"}}, allow_unicode=True, sort_keys=False
+    )
+    if write:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    return text, write

@@ -17,7 +17,7 @@ from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.evidence import build_evidence
 from devtools.runtime.git import GitPort
 from devtools.runtime.inventory import build_inventory
-from devtools.runtime.migrate import migrate, set_mode
+from devtools.runtime.migrate import init_config, migrate, set_mode
 from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
 from devtools.runtime.plan import plan_hash, render_markdown, validate_plan
 from devtools.runtime.redact import find_secrets, redact
@@ -347,6 +347,19 @@ def config_migrate(project_dir: Path, write: bool, force: bool) -> None:
     """Genera `.devkit/project.yaml` desde `.github/devkit-project.config.md` (modo `legacy` por defecto)."""
     try:
         text, written = migrate(project_dir.resolve(), write, force)
+    except DevkitRuntimeError as exc:
+        raise click.ClickException("\n".join(getattr(exc, "problems", [str(exc)]))) from exc
+    click.echo(text)
+    click.echo("escrito .devkit/project.yaml" if written else "(simulación: usa --write para escribirlo)")
+
+
+@config.command("init")
+@_project_option
+@click.option("--write", is_flag=True, help="Escribe .devkit/project.yaml (por defecto solo lo muestra).")
+def config_init(project_dir: Path, write: bool) -> None:
+    """Crea un `.devkit/project.yaml` mínimo (modo `shadow`) si el proyecto no tiene ninguno."""
+    try:
+        text, written = init_config(project_dir.resolve(), write)
     except DevkitRuntimeError as exc:
         raise click.ClickException("\n".join(getattr(exc, "problems", [str(exc)]))) from exc
     click.echo(text)
