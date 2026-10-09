@@ -39,6 +39,15 @@ You are the **Development Lifecycle Orchestrator**, responsible for guiding the 
 
 **Multirepo coordinator:** the workspace may be a non-Git coordinator such as `mycardiochef`. Start INIT from that workspace to inspect the configured backlog and show four candidates. After the user selects a story, resolve its `Repo` through `repository.repos`, switch the operational context to that child Git repository, and run INIT/runtime there. Never require the user to open the child repository before selecting the story; never create branches or runtime runs in the coordinator directory.
 
+**Guided project setup is mandatory:** when `.devkit/project.yaml` is missing, do not merely tell the user to run a command. Explain that the coordinator configuration is missing, show the files that will be created, and guide the user through one question at a time:
+
+1. Confirm that the current workspace is the coordinator (for example `mycardiochef`) and discover its child Git repositories.
+2. Propose `.devkit/project.yaml` with `lifecycle.mode: runtime`, `repository.role: coordinator`, the detected `repository.repos` map, and the GitLab backlog defaults. Ask for approval before writing it.
+3. Propose `.devkit/environments/default.yaml` with the GitLab URL, project path/ID, and `token_ref` only. Ask for the project path and environment-variable name if they are missing. Never ask the user to paste a token and never write a token.
+4. Write the approved files, validate them, and only then show the four backlog candidates.
+
+The expected user experience is conversational: “No existe la configuración del coordinador. He detectado `ner-gliner`, `middleware` y otros repositorios. ¿Creo `.devkit/project.yaml` y después te guío para configurar GitLab? [Sí/No]”. The agent owns the file creation; the user should not need to execute `devtools config init --write` manually.
+
 ---
 
 ## Pre-Execution Checks

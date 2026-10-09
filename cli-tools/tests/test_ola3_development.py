@@ -372,6 +372,9 @@ def test_cli_plan_current_passes_when_approved_with_units(repo: Path) -> None:
 
 def test_lifecycle_mode_default_and_validation(repo: Path) -> None:
     assert cli(repo, "config", "mode").output.strip() == "runtime"
+    (repo / ".devkit").mkdir(exist_ok=True)
+    (repo / ".devkit" / "project.yaml").write_text("agent:\n  enabled: true\n")
+    assert cli(repo, "config", "mode").output.strip() == "runtime"
     _write_project(repo, "lifecycle:\n  mode: runtime\n")
     assert cli(repo, "config", "mode").output.strip() == "runtime"
     _write_project(repo, "lifecycle:\n  mode: turbo\n")

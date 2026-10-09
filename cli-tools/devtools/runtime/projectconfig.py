@@ -69,7 +69,7 @@ def load_settings(project_dir: Path) -> ProjectSettings:
     if not isinstance(lifecycle_raw, dict):
         problems.append("lifecycle: debe ser un mapa")
     else:
-        mode = lifecycle_raw.get("mode", "legacy")
+        mode = lifecycle_raw.get("mode", "runtime")
         if mode not in LIFECYCLE_MODES:
             problems.append(f"lifecycle.mode: debe ser uno de {list(LIFECYCLE_MODES)}")
     days = 30
