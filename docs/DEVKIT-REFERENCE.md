@@ -190,6 +190,8 @@ Los symlinks ya existentes se omiten sin error; sólo se crean los nuevos.
 
 Además del ciclo por chat, el CLI `devtools` ofrece un runtime con estado, gates y aprobaciones. Se activa por proyecto con `lifecycle.mode` en `.devkit/project.yaml` (`legacy` | `shadow` | `runtime`).
 
+Guías: [uso diario](agentic-architecture/14-guia-uso-diario.md) · [troubleshooting](agentic-architecture/15-troubleshooting.md) · [piloto mycardiochef](agentic-architecture/13-guia-piloto-mycardiochef.md).
+
 | Área | Agente | Skill | Comandos principales |
 |---|---|---|---|
 | INIT | `devkit-initialization-specialist` | `devkit-run-initialization` | `devtools workitem`, `baseline`, `context`, `plan`, `skills`, `stack detect` |
