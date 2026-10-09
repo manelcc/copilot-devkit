@@ -700,8 +700,26 @@ Show the final summary:
   [· <ruta-skill> (scope: <A|B|C>)]
 
   Branch lista. Próximo paso:
-  git push origin <branch> && abrir MR/PR
+   git push origin <branch> && crear MR/PR hacia `develop` con `docs/mr/US-XXX-description.md`
 ```
+
+#### J.5 Push and MR/PR Publication (User Confirmation)
+
+After the user confirms publication:
+
+1. Verify the active branch is not `develop`, `main` or `master`.
+2. Verify the working tree is clean and `docs/mr/US-XXX-description.md` exists.
+3. Push the feature branch to `origin`.
+4. Create the MR/PR with:
+    - source: the current feature branch;
+    - target: `develop`;
+    - title: the configured `MR_TITLE_FORMAT`;
+    - description: the complete contents of `docs/mr/US-XXX-description.md`.
+5. Verify the remote branch and MR/PR were created successfully, then report their URLs.
+
+The cycle must not finish with only a generic instruction to open an MR/PR: it
+must explicitly request confirmation, target `develop`, include the generated
+description, and verify publication. Never print tokens or credentials.
 
 ---
 
@@ -730,6 +748,7 @@ Show the final summary:
 - User confirmed E2E and smoke tests (or explicitly skipped)
 - Atomic commits executed and branch ready for review
 - MR/PR description generated with complete traceability
+- Feature branch pushed and MR/PR created against `develop` with the generated description, when the user confirmed publication
 
 ## Examples
 

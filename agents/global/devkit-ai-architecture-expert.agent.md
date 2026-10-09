@@ -4,7 +4,7 @@ description: >
   Advises greenfield and existing products on software, mobile, and AI architecture.
   Use for technology selection, AI integration, RAG, LLM, agentic system, inference, and LLMOps decisions.
 model: auto
-tools: vscode, read, agent, search, web, browser, todo
+tools: vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
   - label: "devkit-scrum-master"
     agent: "devkit-scrum-master"

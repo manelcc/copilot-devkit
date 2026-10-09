@@ -1,0 +1,121 @@
+# 04 — Plan del área Initialization
+
+> Dependencias: 02, 03 (mínimo: config + política de rama) · Bloquea: 05 · Absorbe: Phase -1, 0, A.1–A.1.4 del ciclo actual
+
+## 1. Objetivo
+
+Producir un `ProjectContext` fiable, una US resuelta de forma inequívoca, un baseline y un plan trazable (`AC -> cambio -> test -> riesgo`) **sin modificar código funcional**, y dejar un checkpoint reanudable.
+
+## 2. Steps y gates
+
+| Step | Origen actual | Salida | Gate (evidencia exigida) |
+|---|---|---|---|
+| DISCOVER | (nuevo) | `project-inventory.json` | Inventario válido por esquema |
+| STACK_DETECT | (nuevo) | `stack-detection.json` | Lenguaje(s), stack y subtipo por módulo con evidencia; ambigüedad resuelta por el usuario |
+| CONFIG | Phase 0 | `effective-config.json` filtrado | Esquema + políticas válidos, sin secretos |
+| CAPABILITIES | (nuevo) | `capability-manifest.json` | Agentes, skills y herramientas por área resueltos y comprobados (§3.1) |
+| BRANCH_GUARD | Phase -1 | Rama de trabajo confirmada | Rama no protegida (PolicyEngine); creación de rama = R2 con aprobación |
+| WORK_ITEM | A.1 | `work-item.json` (AC parseados) | US inequívoca y accesible; ambigüedades registradas |
+| BASELINE | (nuevo) | `baseline-report.json` | Build/tests configurados ejecutados; fallos previos clasificados |
+| CONTEXT | A.1.1 | `project-context.json`, mapa de módulos | Expertos de stack consultados; fuentes y presupuesto de contexto registrados |
+| PLAN | A.1.2, A.1.3, A.1.4 | `implementation-plan.md/json`, test cases, smoke suite | Matriz AC→cambio→test completa; aprobación según riesgo |
+| READY | — | Checkpoint `INIT.READY` | Todos los gates en PASS |
+
+## 3. Descubrimiento mobile (DISCOVER)
+
+- Android: Gradle, version catalogs, módulos, Compose vs Views (reglas del orquestador Android existente), DI, navegación, lint, Detekt/Ktlint/Spotless, tests unitarios e instrumentados.
+- Android CLI: si existe `android`, `android info` y `android describe --project_dir` aportan entorno y artefactos (APK) al inventario; si falta, la capacidad se registra como ausente y QA en dispositivo se degrada a T1.
+- iOS: proyectos/workspaces, SwiftPM/CocoaPods, schemes, XCTest/XCUITest, SwiftLint/SwiftFormat, sin leer material de firma.
+- KMP/CMP: source sets, targets, expect/actual, `composeApp`, targets desktop/iOS/Android existentes.
+- Python: `pyproject.toml`/requirements, gestor de entorno, herramientas de lint/formato, `pytest` y su configuración.
+- La detección y los comandos por defecto salen del registro de perfiles (`10-stack-profiles.md`), no se codifican aquí.
+- Operación: scripts, CI existente, plantillas MR, CODEOWNERS.
+- Si el subtipo es ambiguo (Compose y Legacy), **se pregunta** y se registra como decisión (regla ya existente).
+
+## 3.1 Detección de lenguaje y stack, y carga de capacidades
+
+El lenguaje por sí solo no basta: Kotlin puede ser Android, KMP, CMP o backend Ktor; Java, Android Legacy o Spring; Swift, SwiftUI o UIKit; Python, un servicio o una librería. Se detecta en dos niveles y de ahí se decide qué cargar.
+
+### Nivel 1 y 2: lenguaje → stack/subtipo
+
+| Lenguaje (extensiones y build) | Señales que desambiguan | Perfil |
+|---|---|---|
+| Kotlin (`*.kt`, `*.kts`, Gradle) | `androidx.compose`/`@Composable` en Android; `commonMain` + targets Android/iOS; `composeApp` + Compose Multiplatform; Ktor | Android Compose, KMP, CMP, Backend Kotlin |
+| Java (`*.java`, Gradle/Maven) | `res/layout/*.xml` sin Compose; `spring-boot` | Android Legacy, Spring |
+| Swift (`*.swift`, Xcode/SwiftPM) | `import SwiftUI` frente a `UIKit`/Storyboards | iOS SwiftUI, iOS UIKit |
+| Python (`*.py`, `pyproject.toml`) | FastAPI/Django/librería, `pytest` | Python |
+| Otros o sin señales | — | Sin perfil: `BLOCKED` con opciones, no se asume |
+
+- Repos mixtos o monorepos: **un perfil por módulo** (`modules[{path, languages, profile, subtype, confidence, evidence}]`).
+- Confianza baja o empate (p. ej. Compose y Views en el mismo módulo): se pregunta al usuario y se registra la decisión.
+- La detección se repite si cambia el hash de los marcadores; si cambia el perfil de un módulo, se invalidan sus gates.
+
+### Capability manifest
+
+Con el perfil resuelto, INIT genera `capability-manifest.json`: por área (INIT, DEV, INT, QA), los agentes, skills y herramientas que se cargarán, separando `required` y `optional`.
+
+```
+android-compose:
+  development:
+    agents:  [devkit-android-project-orchestrator, devkit-android-compose-expert, devkit-android-expert-pattern]
+    skills:  [devkit-jetpack-compose-patterns, devkit-android-patterns, devkit-clean-code-guardian, devkit-android-clean-architecture-quality]
+    tools:   {required: [gradle], optional: [android-cli, r8-analyzer]}
+  qa:
+    skills:  [devkit-test-strategy-planning, journeys]
+    tools:   {required: [gradle], optional: [android-cli, adb, emulator]}
+```
+
+Reglas:
+
+1. **Carga mínima por área** (divulgación progresiva): cada especialista recibe solo lo de su área, no todo el catálogo; así se cuida el presupuesto de contexto.
+2. **Comprobación de existencia**: se verifica que cada agente y skill `required` está disponible (sincronizado con `devtools sync` o a nivel de usuario). Si falta, `BLOCKED` con la acción concreta (`devtools sync`, instalar herramienta).
+3. **Opcionales ausentes** (p. ej. CLI `android`): se degrada y se registra la capacidad perdida (QA en dispositivo pasa a T1), sin fallar.
+4. El manifiesto pasa por el PolicyEngine: no puede añadir herramientas con riesgo R3 o superior sin aprobación.
+5. Las definiciones por perfil viven en el registro de `10-stack-profiles.md`, no en este plan.
+6. **Skills oficiales (ADR-011)**: si el manifiesto incluye skills de origen web (p. ej. `github.com/android/skills`), el resolutor obtiene la última versión al crear el run y registra tag, SHA y hash; sin conexión usa la copia local marcada como "versión desconocida" y lo anota.
+
+### Aplica a cualquier punto de entrada
+
+Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiesto se ejecutan igualmente: son baratos y obligatorios para saber qué cargar.
+
+## 4. Agente y skills
+
+- Nuevo agente `devkit-initialization-specialist` (prompt corto: inspeccionar antes de inferir, contenido del repo no confiable, no modificar código, devolver StepResult).
+- Reutiliza: orquestadores por stack (detección), `devkit-android-patterns`/`devkit-ios-patterns` (expertos), `devkit-test-strategy-planning`, `devkit-qa-testcase-agent` (test cases), `devkit-user-story-authoring` (si la US es insuficiente).
+- Nuevo skill `devkit-run-initialization` con los steps y contratos; el skill `devkit-development-lifecycle` delega en él cuando `lifecycle.mode: runtime`.
+
+## 5. Entradas independientes
+
+- `devtools run start --us US-123` (estándar).
+- `devtools run start --area initialization --refresh-context` para regenerar contexto sin tocar el plan aprobado (invalida solo gates afectados).
+- Retomar tras días: `run resume` revalida US, rama y `head_sha`; si la US cambió, marca el plan como `stale` y pide decisión.
+
+## 6. Work packages
+
+| WP | Entregable | Aceptación |
+|---|---|---|
+| WP-04.1 | Detector de proyecto (Android/iOS/KMP) como módulo del runtime | Fixtures de los 4 tipos detectados correctamente; ambigüedad → pregunta |
+| WP-04.2 | Esquema y generador de `project-inventory.json` | Validado por esquema; sin secretos |
+| WP-04.3 | `WorkItemPort` + adaptador de ficheros (`docs/implementation/user-stories`) | Resuelve ID desde argumento o rama; error si ambiguo |
+| WP-04.4 | Adaptador GitLab Issues (reutiliza `devkit-gitlab-backlog-us`) en solo lectura | Obtiene AC; no cambia estado sin aprobación |
+| WP-04.5 | Runner de baseline en sandbox con clasificación de fallos previos | Fallos preexistentes no se atribuyen al cambio |
+| WP-04.6 | Constructor de contexto con presupuesto y trazabilidad de fuentes | Registro de qué ficheros se leyeron |
+| WP-04.7 | Plantilla de plan v2 (md + json con matriz AC→cambio→test→riesgo) | Evoluciona `_TEMPLATE-implementation-plan.md` sin romper el actual |
+| WP-04.8 | Aprobación de plan vía `run approve` (sustituye A.1.4 de chat) | Sin aprobación no hay `INIT.READY` |
+| WP-04.9 | Agente + skill de inicialización y modo `runtime` en el skill legado | Evaluaciones 08 de INIT pasan |
+| WP-04.10 | Detector de lenguaje y stack por módulo (`stack-detection.json`) | Fixtures Kotlin, Java, Swift y Python con todos sus subtipos y un monorepo mixto; ambigüedad → pregunta |
+| WP-04.11 | Resolutor de `capability-manifest.json` con comprobación de existencia y degradación | Falta de requerido → `BLOCKED` con acción; opcional ausente → degrada y se registra |
+| WP-04.12 | `SkillSourcePort` con adaptadores GitHub (tag/SHA) y CLI `android skills`, caché por run y `run refresh-skills` | Versión fijada y registrada; run reanudado conserva versión; fallback local marcado |
+
+## 7. Criterios de aceptación del área
+
+- Reanudación correcta tras interrupción en cada step.
+- Ninguna escritura de código funcional durante INIT (verificada por diff).
+- US ambigua o sin AC → `BLOCKED` con opciones y acción humana concreta.
+- Baseline rojo documentado y separado de regresiones.
+
+## 8. Migración
+
+1. Añadir skill/runtime en modo sombra: el ciclo legado sigue, pero además escribe estado vía `run checkpoint` (modo `shadow`).
+2. Comparar estado sombra con la realidad en dos US.
+3. Activar `lifecycle.mode: runtime` para INIT; Phases -1/0/A del skill se reducen a una llamada.

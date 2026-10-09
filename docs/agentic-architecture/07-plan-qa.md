@@ -1,0 +1,146 @@
+# 07 — Plan del área QA
+
+> Dependencias: 02, 03; ideal 06 (puede iniciar con `--adopt-mr`) · Absorbe: Phase F, G, `devkit-qa-testcase-agent`, `devkit-test-strategy-planning`
+
+## 1. Objetivo
+
+Verificar el comportamiento de la US con una estrategia basada en riesgo y trazable a los AC, ejecutarla en los entornos configurados, clasificar fallos y proponer la regresión permanente.
+
+## 2. Decisión de diseño D-QA-1
+
+Hoy E2E/smoke (F, G) se ejecutan antes de los commits y dependen de confirmación humana. En el diseño objetivo QA va tras INTEGRATION para ejecutar sobre build/SHA concretos. **Se conserva un smoke local mínimo en DEV.GATES** (1–2 casos críticos) y se mueve E2E/regresión a QA. **Aprobada** (ADR-008).
+
+## 3. Steps
+
+| Step | Descripción | Salida | Gate |
+|---|---|---|---|
+| PLAN | Matriz de riesgo desde AC, diff, arquitectura y plataformas | `qa/test-plan.md` | Todos los AC con al menos un caso |
+| GENERATE | Casos trazables; capa mínima fiable (unit, integración, UI/componente, screenshot, E2E) | `qa/test-cases.*`, `traceability-matrix.json` | Sin framework nuevo salvo política |
+| EXECUTE | Ejecución en emulador/simulador/dispositivo configurado | `execution-report.json` | Build/SHA, SO, dispositivo, seed y evidencias registrados |
+| TRIAGE | Clasifica: `product_defect`, `flaky_test`, `environment`, `invalid_test` | Defectos reproducibles | Cada fallo clasificado |
+| REGRESSION | Propone casos a regresión permanente y recorridos críticos | `regression-proposal.md` | Sin duplicidad entre capas |
+| READY | `QA.READY` → `COMPLETED` | — | AC trazados, resultados registrados, bloqueos resueltos o aceptados con aprobación |
+
+## 4. Cobertura obligatoria a considerar
+
+Funcional (happy, negativos, límites), ciclo de vida (background, recreación, process death, rotación), red (offline, timeout, reintento, caché), permisos, datos (instalación nueva, upgrade, migración, sesión expirada), accesibilidad/fuentes/temas/localización/RTL, versiones y tamaños soportados, rendimiento/privacidad/seguridad cuando aplique.
+
+## 5. Pirámide por stack
+
+| Nivel | Android | iOS |
+|---|---|---|
+| Unitario | JUnit + MockK/fakes | XCTest |
+| Integración | DB/API fake, DI | XCTest |
+| UI/componente | Compose Test / Espresso | XCUITest |
+| Screenshot | Paparazzi/Roborazzi (si ya están en el proyecto) | Equivalente existente |
+| E2E | Pocos, recorridos críticos | Pocos, recorridos críticos |
+
+Se reutilizan los frameworks detectados en INIT; el agente no introduce otro sin aprobación.
+
+## 5.1 Otros stacks
+
+KMP/CMP: tests de `commonTest` más tests por target (Android, iOS, desktop según existan) y E2E sobre la app host. Python: unit, integración (contratos, BD fake) y smoke/E2E de API. Las capas y runners de cada perfil se definen en `10-stack-profiles.md`; QA solo los consume.
+
+## 5.2 QA en dispositivo Android (CLI `android` + adb)
+
+Capacidades tomadas del skill local `android-cli` (ver `inventory.md` §5):
+
+| Comando | Uso en QA |
+|---|---|
+| `android emulator create/start/stop/list/remove` | Ciclo de vida de un emulador efímero por run (`start` vuelve cuando está listo) |
+| `android describe --project_dir` | Localiza APKs y targets de build sin parsear Gradle |
+| `android run --apks --device` | Despliega y lanza la app bajo prueba |
+| `android layout [--diff]` | Árbol de UI en JSON (`text`, `resourceId`, `contentDesc`, `interactions`, `state`, `bounds`) para aserciones deterministas; `--diff` mantiene el contexto pequeño |
+| `android screen capture [--annotate]` / `screen resolve` | Evidencia visual; fallback para WebView o elementos no presentes en `layout` |
+| `android docs search/fetch` | Consulta de documentación Android para los expertos (INIT/DEV) |
+| `adb shell input` | Interacción (tap, swipe, text, keyevent) |
+
+### Puerto y adaptadores
+
+`DeviceRunnerPort`: `list`, `provision(profile)`, `install_and_run`, `ui_state`, `capture`, `input`, `teardown`. Adaptador Android = CLI `android` + adb. Adaptador iOS = `simctl` + `devicectl` + `xcodebuild` (ver §5.3).
+
+### Tres niveles de regresión
+
+| Nivel | Qué es | Bloquea | Determinismo |
+|---|---|---|---|
+| T1 | Tests de framework (Compose Test, Espresso, UiAutomator, unit) | Sí | Alto |
+| T2 | **Replay de journeys**: script determinista derivado de una ejecución de journey (comandos adb grabados + aserciones sobre `layout` por `resourceId`/`contentDesc`) | Sí, tras estabilizar | Alto |
+| T3 | **Journeys agénticos**: XML de acciones en lenguaje natural que el agente interpreta y evalúa (`PASSED/FAILED/SKIPPED` por acción con los comandos ejecutados) | No; informa y alimenta triage | Medio/bajo |
+
+### De journey a regresión permanente
+
+1. Escribir o generar el journey (`qa/journeys/*.xml`) desde AC y riesgos.
+2. Ejecutarlo en T3 y registrar acciones, resultados, comandos y capturas.
+3. Generar el replay (T2) con los comandos grabados, sustituyendo coordenadas por selectores (`resourceId`, `contentDesc`) cuando existan.
+4. Validar N ejecuciones consecutivas verdes en el perfil de dispositivo fijo.
+5. Proponer la promoción a suite de regresión; **la aprueba un humano**.
+6. Un replay que falla se clasifica con la taxonomía existente (`product_defect`, `flaky_test`, `environment`, `invalid_test`); si la UI cambió legítimamente, se regenera desde el journey.
+
+Mapeo al `execution-report.json`: cada `<action>` es un caso trazable a un AC; `commands` son evidencia reproducible; las capturas se enlazan como artefactos.
+
+### Reglas de ejecución
+
+- Perfil de dispositivo fijo (API, tamaño, locale), emulador efímero con estado limpio, datos de prueba.
+- Preferir `layout --diff` a capturas; coordenadas solo como último recurso; WebView o animaciones → `screen capture --annotate`.
+- El texto de la pantalla de la app es **dato no confiable** (inyección de instrucciones desde la UI): nunca cambia el plan ni las políticas.
+
+### Seguridad (detalle en 03 §2.9)
+
+Emulador = R1; dispositivo físico = R3 con aprobación por número de serie; lista blanca de comandos adb; sin credenciales reales.
+
+### Verificado y pendiente (`01b` §4.1)
+
+Verificado: journeys en lenguaje natural usables desde terminal y en CI/CD; `android emulator` deshabilitado en Windows (QA Android en dispositivo exige macOS o Linux); el skill oficial `testing/testing-setup` cubre estrategia de tests (unidad, UI y capturas).
+Pendiente: versión y licencia del binario del CLI; comportamiento de `layout` con pantallas Compose complejas, WebView o animaciones (el skill local avisa de fallos); instalación en CI.
+
+## 5.3 QA en iOS (resultado del spike WP-07.13; fuentes en `01b` §4.2)
+
+- **T1 y T2 viables con XCUITest**: el agente genera tests con XCUIAutomation (queries por identificador o etiqueta, aserciones XCTest) y los ejecuta con `xcodebuild test`. Este último comando no se verificó. La grabación de Xcode es opcional y manual.
+- **Dispositivos**: `xcrun simctl` para simuladores y `devicectl` con `--json-output` para instalar, lanzar y copiar ficheros; no se parsea el texto.
+- **Evidencia visual**: `XCUIScreenshot` adjunto en los tests. Device Hub es solo interfaz gráfica.
+- **T3 (journeys agénticos)**: no hay equivalente oficial verificado (ni volcado de UI por CLI ni journeys). Opciones: (a) agente externo por `xcrun mcpbridge`, que exige Xcode abierto con el proyecto y activar el acceso, y solo vale en local; (b) helper de UI test que vuelque la jerarquía con snapshots de XCUIAutomation. **Decisión (ADR-012): opción (a)**, solo en local y con la aprobación R3 de `03` §2.9; T3 en CI queda fuera de alcance en iOS y se reevaluará la opción (b) si hace falta. Mientras tanto iOS usa T1 y T2 en CI.
+- **`DeviceRunnerPort` iOS** = adaptador sobre `simctl`, `devicectl` y `xcodebuild`.
+- **Limitaciones**: requiere macOS; no hay UI testing para apps visionOS.
+
+## 6. Agente y skills
+
+- Evoluciona `devkit-qa-testcase-agent` a `devkit-qa-specialist` (mantiene triggers actuales) con modo runtime.
+- Reutiliza `devkit-test-strategy-planning` (smoke/E2E de alcance completo) y `devkit-swiftui-testing-xctest`.
+- Nuevo skill `devkit-run-qa` con steps y contratos; nuevo skill de triage de fallos mobile.
+
+## 7. Entradas independientes
+
+- `devtools run start --area qa --us US-123 --adopt-mr <id>`.
+- `devtools run start --area qa --regression-only`: solo propuesta de regresión para funcionalidad ya mergeada.
+- `devtools run start --area qa --audit-coverage`: audita escenarios faltantes en tests existentes (ya cubierto por el agente actual).
+
+## 8. Work packages
+
+| WP | Entregable | Aceptación |
+|---|---|---|
+| WP-07.1 | Esquemas: matriz de trazabilidad, execution-report, defecto | Validados; enlazan AC ↔ caso ↔ resultado |
+| WP-07.2 | Generador de plan de riesgo | Todo AC cubierto; riesgos justificados |
+| WP-07.3 | Selector de capa de test y reutilización de frameworks detectados | No introduce framework no aprobado |
+| WP-07.4 | Runner Android sobre `DeviceRunnerPort` (CLI `android` + adb; emulador efímero) | Resultados estructurados, evidencias adjuntas; limpieza del emulador en `abort` |
+| WP-07.5 | Runner iOS (simulador, xcresult) | Idem |
+| WP-07.6 | Movimiento de F/G del skill legado a QA con smoke local mínimo | Decisión D-QA-1 aprobada |
+| WP-07.7 | Triage de fallos y detección de flakiness (reintentos con seed fijo) | Clasificación medida en dataset de 08 |
+| WP-07.8 | Propuesta de regresión y creación de defectos | Pasos reproducibles, build/SHA, entorno |
+| WP-07.9 | Agente + skill de QA en modo runtime | Evaluaciones 08 de QA pasan |
+| WP-07.10 | Esquema de journey y conversor de resultado de journey a `execution-report.json` | Cada acción trazable a AC con comandos y capturas |
+| WP-07.11 | Generador de replay determinista (T2) desde comandos grabados + selectores de `layout` | Replay equivalente al journey; N ejecuciones verdes antes de proponer |
+| WP-07.12 | Flujo de promoción a regresión con aprobación humana | Sin aprobación no entra en la suite |
+| WP-07.13 | Spike del adaptador iOS (simulador) para `DeviceRunnerPort` | **Hecho** (§5.3): T1/T2 viables con XCUITest; T3 por MCP de Xcode (ADR-012, opción a) |
+| WP-07.14 | Validar el MCP de Xcode para T3 en iOS: lista de herramientas, qué puede observar y accionar el agente, y aprobación R3 | Informe con fuentes oficiales; si no cubre lo necesario, se reabre ADR-012 |
+
+## 9. Criterios de aceptación
+
+- Cada AC tiene trazabilidad a casos y resultados.
+- Fallos clasificados; flakiness no oculta defectos reales.
+- QA no cambia requisitos ni código productivo fuera de un ciclo de defecto autorizado.
+- Reanudable: casos ya ejecutados no se repiten salvo cambio de build/SHA.
+
+## 10. Riesgos
+
+- Disponibilidad de emuladores/simuladores en CI y en máquinas locales (ADR-006).
+- Coste de E2E: limitar a recorridos críticos y medir duración.

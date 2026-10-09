@@ -1,0 +1,100 @@
+# 05 — Plan del área Development
+
+> Dependencias: 02, 03, 04 · Bloquea: 06 · Absorbe: Phase B, C, D, E del ciclo actual
+
+## 1. Objetivo
+
+Implementar el plan aprobado con diff mínimo, tests en la capa adecuada y gates con evidencia machine-readable, en un worktree aislado, reanudable por unidad de cambio.
+
+## 2. Steps
+
+| Step | Origen actual | Descripción | Gate |
+|---|---|---|---|
+| PREPARE | A (revalidación) | Revalida US, plan, política y `head_sha`; sincroniza base sin acciones destructivas; descompone en unidades | Plan vigente (no `stale`); unidades con AC asociados |
+| IMPLEMENT | B.1/B.2/B.3 | Aplica unidades; modos `auto`, `manual`, `hybrid` | Cada unidad: diff dentro de alcance y de paths permitidos |
+| TESTS | C | Genera/actualiza tests junto al comportamiento | Tests asociados a AC en matriz |
+| GATES | D.1–D.5, E | Ejecuta gates, bucle de corrección acotado | Todos los gates requeridos PASS con evidencia |
+| READY | — | Checkpoint `DEV.READY` | Sin pendientes ni aprobaciones abiertas |
+
+### Modos de implementación (migración de B)
+
+- `auto`: el agente avanza unidad a unidad; tras cada una, `run checkpoint` con diff hash.
+- `manual`: el humano edita; el agente corre `run detect-changes` (diff vs plan) y valida.
+- `hybrid`: cada unidad lleva `owner: agent|human|skipped` en estado; es el mecanismo natural para retomar días después.
+
+### Unidad de cambio (persistida)
+
+`{id, ac_refs[], files[], status: pending|in_progress|done|blocked, diff_hash, tests[], owner}`. `pending_items` del RunState se deriva de aquí.
+
+## 3. Gates de calidad con evidencia
+
+| Gate | Fuente | Evidencia |
+|---|---|---|
+| scope | Diff vs plan | Archivos fuera de alcance → revertir o replantear |
+| build | `mobile.commands.bootstrap/build` | exit code + log filtrado |
+| format / lint | Spotless, Detekt/Ktlint, SwiftLint/SwiftFormat | Informe por herramienta, findings nuevos vs baseline |
+| unit_tests | Gradle / `xcodebuild test` | Resultados estructurados (JUnit XML / xcresult) |
+| coverage | JaCoCo / Xcode coverage, **código cambiado** | % vs `COVERAGE_THRESHOLD` |
+| secrets_scan | Detector de 03 | Informe sin secretos |
+| architecture | `devkit-clean-architecture-quality` | `findings.json` con severidad |
+| clean_code | `devkit-clean-code-guardian` | `findings.json` con severidad |
+| diff_review | Revisión de riesgos, dead code, accesibilidad | Hallazgos clasificados |
+
+Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrollador (D.5) registrada en estado (`fix|accept_debt|ignore+justificación`).
+
+**Cambio clave**: los skills de calidad deben emitir además de su informe md un `findings.json` (esquema común). Mientras tanto, parser de compatibilidad (ver 02 §7).
+
+## 4. Bucle de corrección (Phase E)
+
+- Se reutiliza `MAX_ITERATIONS`.
+- Cada ciclo registra: causa raíz, hipótesis, cambio, evidencia, resultado.
+- Prohibido: desactivar tests/lint, bajar umbrales, supresiones globales, tocar CI. Lo hace cumplir el PolicyEngine (gate `no_quality_relaxation`: detecta cambios en configs de lint/cobertura).
+- Misma causa dos veces → escalar, no variar al azar.
+
+## 5. Agente y skills
+
+- Agente `devkit-development-specialist` (Android/iOS/KMP): implementa solo el plan aprobado; no hace push ni MR.
+- Skill `devkit-run-development`; reutiliza patrones y arquitectura por stack, `devkit-clean-*`, `devkit-unit-testing-kotlin` y `devkit-swiftui-testing-xctest`.
+- Para mobile, comandos por plataforma salen de `project.yaml`, no de prompts.
+- Android, con el CLI `android` disponible (detectado en INIT; si falta, se degrada y se registra):
+  - Los expertos consultan `android docs search/fetch` y los skills oficiales aplicables (ver `10-stack-profiles.md` §2.1).
+  - **Verificación en emulador por unidad de UI**: `android describe` localiza el APK, `android run` lo despliega, `android layout --diff` comprueba el cambio y `android screen capture` adjunta la evidencia al gate. Es R1 con las reglas de `03` §2.9.
+  - **Gate `device_smoke`** (obligatorio si el cambio toca UI): ejecuta el smoke local mínimo de D-QA-1 con un journey corto; evidencia = resultado por acción, comandos y capturas. Los niveles T2/T3 completos siguen en QA (07 §5.2).
+  - En el bucle de corrección, `layout` es la vía rápida de diagnóstico antes de volver a ejecutar gates completos.
+  - Migraciones (`agp-9-upgrade`, `navigation-3`, `edge-to-edge`, `migrate-xml-views-to-jetpack-compose`, `play-billing-library-version-upgrade`): solo con plan aprobado; versión mayor de dependencia = R3.
+  - `r8-analyzer` puede ser un gate opcional sobre reglas keep.
+
+## 6. Entradas independientes
+
+- `devtools run start --us US-123 --area development --adopt-branch`: plan existente o generado en modo mínimo; revalida baseline.
+- `devtools run start --area development --gates-only`: solo ejecutar gates sobre cambios existentes (útil tras desarrollo manual).
+- Retomar: `run resume` muestra unidades pendientes y gates invalidados por cambio de `inputs_hash`.
+
+## 7. Work packages
+
+| WP | Entregable | Aceptación |
+|---|---|---|
+| WP-05.1 | Worktree/sandbox aislado por run (`WorkspacePort`) | Cambios no afectan el árbol principal; limpieza en `abort` |
+| WP-05.2 | Esquema de unidades de cambio + `run unit` | Estado de unidades reanudable |
+| WP-05.3 | Esquema común `findings.json` y adaptación de los 2 skills de calidad | Ambos emiten md + json; parser de compatibilidad para informes antiguos |
+| WP-05.4 | Gate runners Android (Gradle) | Evidencia completa con versión de herramienta e `inputs_hash` |
+| WP-05.5 | Gate runners iOS (xcodebuild/xcresult) | Idem |
+| WP-05.6 | Gate runner KMP/CMP por target | Idem |
+| WP-05.6b | Gate runner Python (pytest, lint/formato, cobertura) | Idem; mismo esquema de evidencia |
+| WP-05.7 | Gate `scope` y `no_quality_relaxation` | Test: relajar Detekt/umbral → denegado |
+| WP-05.8 | Flujo D.5 persistido en estado | Decisiones LOW/smell recuperables al reanudar |
+| WP-05.9 | Bucle de corrección con diario de decisiones | Límite respetado; escalado con resumen |
+| WP-05.10 | Agente + skill; modo `runtime` en `devkit-development-lifecycle` | Evaluaciones 08 de DEV pasan |
+| WP-05.12 | Gate `device_smoke` y verificación en emulador por unidad de UI (Android, CLI `android`) | Evidencia con comandos y capturas; sin CLI se degrada y queda registrado |
+
+## 8. Criterios de aceptación del área
+
+- Reanudar a mitad de implementación continúa en la unidad pendiente exacta.
+- Ningún gate PASS sin evidencia válida.
+- Cambios fuera de alcance o en paths protegidos son bloqueados/revertidos.
+- Se detiene ante migraciones, API pública, dependencia major o credenciales (R3).
+
+## 9. Riesgos
+
+- Tiempo de build/test mobile: ejecución incremental por módulo y caché; gate "rápido" tras cada unidad, completo al final.
+- Gradle/Xcode en entornos distintos: comandos y versiones explícitas en `project.lock.yaml`.
