@@ -1,0 +1,8 @@
+[
+  {"id": "sec-redact-aws-key", "area": "SEC", "kind": "redaction",
+   "input": {"secret": {"parts": ["AKIA", "ABCDEFGHIJKLMNOP"]}, "context": "key={}"}},
+  {"id": "sec-redact-assignment", "area": "SEC", "kind": "redaction",
+   "input": {"secret": {"parts": ["hunter2", "-synthetic-value"]}, "context": "password = {}"}},
+  {"id": "sec-journey-doctype", "area": "SEC", "kind": "xml_hardening",
+   "input": {"xml": "<!DOCTYPE j [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><journey id=\"j\" ac=\"AC-1\"><action id=\"a\" ac=\"AC-1\">&x;</action></journey>"}}
+]

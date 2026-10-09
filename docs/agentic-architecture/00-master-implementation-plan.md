@@ -132,8 +132,8 @@ Fuente única de seguimiento. El detalle por WP vive en la sección "Estado de i
 | 3 | 05 (+10) | Cerrada (en `develop` local) | `feature/agentic-ola3-development` | Ver 05 §7b: sin Gradle/Xcode/emulador reales; gates sin sandbox de SO |
 | 4 | 06 (+10) | Cerrada (en `develop` local) | `feature/agentic-ola4-integration` | Ver 06 §11: adaptadores GitLab solo con transporte simulado; GitHub/Azure diferidos |
 | 5 | 07 | Cerrada (en `develop` local) | `feature/agentic-ola5-quality` | Ver 07 §11: sin emulador/Xcode reales; WP-07.14 (MCP Xcode) pendiente |
-| 6 a 7 | 08, 09 | No iniciadas | — | — |
-| 6 | 08 | Transversal; sin escenarios aún | — | — |
+| 6 | 08 | Cerrada con excepciones (en `develop` local) | `feature/agentic-ola6-observability` | Ver 08 §6: sin exportación OTel, sin CI en el repo, WP-08.7 pendiente, dataset parcial |
+| 7 | 09 | No iniciada | — | — |
 
 Dependencias: 02 → todo · 03 → 05, 06 · 04 → 05 · 05 → 06 · 06 → 07 (QA puede arrancar con `--adopt-mr`). 08 es incremental: cada ola aporta sus escenarios de evaluación.
 

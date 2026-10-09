@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import gates, machine
+from . import gates, machine, observability
 from .errors import NotFound, PolicyViolation, TransitionError, ValidationError
 from .git import GitPort
 from .models import (
@@ -332,6 +332,14 @@ class RunService:
             self.store.save(state, expected)
             self.store.append_event(run_id, self._event(state, kind, run_status=state.status, **payload))
             return state
+
+    def record_event(self, run_id: str, kind: str, payload: dict[str, Any]) -> None:
+        """Registra un evento de observabilidad (llamada de modelo/herramienta, gate, política, handoff)."""
+        if kind not in observability.RECORDABLE:
+            raise ValidationError([f"tipo de evento no registrable: {kind!r} (válidos: {list(observability.RECORDABLE)})"])
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            self.store.append_event(run_id, self._event(state, kind, **payload))
 
     # -- aprobaciones ------------------------------------------------------
 
