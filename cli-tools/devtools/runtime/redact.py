@@ -60,6 +60,10 @@ def find_secrets(text: str) -> list[SecretFinding]:
     found: dict[tuple[str, int], SecretFinding] = {}
     for kind, pattern, group in _PATTERNS:
         for match in pattern.finditer(text):
+            if kind == "credential_assignment" and re.match(
+                r"(?i)[A-Za-z0-9_.-]*token_env_file\s*[:=]", match.group(0)
+            ):
+                continue
             value = match.group(group) if group else match.group(0)
             if not _looks_like_secret(kind, value):
                 continue
@@ -74,6 +78,10 @@ def redact(text: str) -> tuple[str, int]:
     for kind, pattern, group in _PATTERNS:
         def replace(match: re.Match[str], kind: str = kind, group: int | None = group) -> str:
             nonlocal count
+            if kind == "credential_assignment" and re.match(
+                r"(?i)[A-Za-z0-9_.-]*token_env_file\s*[:=]", match.group(0)
+            ):
+                return match.group(0)
             value = match.group(group) if group else match.group(0)
             if not _looks_like_secret(kind, value):
                 return match.group(0)

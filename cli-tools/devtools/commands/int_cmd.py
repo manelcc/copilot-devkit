@@ -23,7 +23,7 @@ from devtools.runtime.scope import check_no_relaxation
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.units import UnitStore
-from devtools.runtime.workitem import load_gitlab_config
+from devtools.runtime.workitem import load_gitlab_config, load_provider_environment
 
 DEFAULT_WAIT_SECONDS = 900
 POLL_SECONDS = 15
@@ -42,7 +42,8 @@ def _adapters(root: Path, env: str) -> tuple[Any, Any]:
         config = load_gitlab_config(root, env)
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
-    return GitLabScm(config, dict(os.environ), TRANSPORT), GitLabCi(config, dict(os.environ), TRANSPORT)
+    environment = load_provider_environment(root, config, dict(os.environ))
+    return GitLabScm(config, environment, TRANSPORT), GitLabCi(config, environment, TRANSPORT)
 
 
 _env_option = click.option("--env", default="dev", show_default=True, help="Entorno en .devkit/environments/.")

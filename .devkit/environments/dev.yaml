@@ -3,3 +3,4 @@ gitlab:
   url: https://gitlab.com
   project: mycardiochef/backend-microservices/product-backlog
   token_ref: GITLAB_TOKEN
+  token_env_file: .env.dev

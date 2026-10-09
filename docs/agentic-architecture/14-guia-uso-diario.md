@@ -6,7 +6,7 @@ Para cualquier desarrollador que use el ciclo en un proyecto consumidor. Resumen
 1. `devtools` instalado y en el PATH.
 2. `devtools sync --dry-run` y después `devtools sync`: copia agentes, skills y prompts según `devtools.manifest.json`.
 3. `devtools config migrate --write` y `devtools config set-mode shadow` (empieza siempre en `shadow`).
-4. `.devkit/environments/dev.yaml` con `provider: gitlab|github`, proyecto o repo y `token_ref` (nombre de la variable de entorno). Exporta el token en tu shell; nunca lo escribas en ficheros.
+4. `.devkit/environments/dev.yaml` con `provider: gitlab|github`, proyecto o repo, `token_ref` y `token_env_file` (por ejemplo `.env.dev`). El runtime lee únicamente esa variable del fichero indicado; nunca imprime ni copia el token.
 5. Añade `.devkit/runs/` al `.gitignore` si el proyecto no lo tiene.
 
 ## 2. Modos

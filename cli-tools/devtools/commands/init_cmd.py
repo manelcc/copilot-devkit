@@ -28,7 +28,8 @@ from devtools.runtime.skillsource import (
 from devtools.runtime.stackdetect import detect_stacks
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workitem import (
-    GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config, resolve_work_item_id,
+    GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
+    load_provider_environment, resolve_work_item_id,
 )
 
 _project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),
@@ -94,7 +95,8 @@ def workitem_resolve(project_dir: Path, explicit: str | None, env: str, previous
     git = GitPort(root)
     try:
         iid, source = resolve_work_item_id(explicit, git.branch() if git.available() else None)
-        adapter = GitLabIssuesAdapter(load_gitlab_config(root, env), dict(os.environ))
+        config = load_gitlab_config(root, env)
+        adapter = GitLabIssuesAdapter(config, load_provider_environment(root, config, dict(os.environ)))
         item = adapter.fetch(iid)
     except WorkItemUnavailable as exc:
         raise click.ClickException(f"BLOCKED: {exc}") from exc

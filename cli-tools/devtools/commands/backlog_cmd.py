@@ -9,7 +9,7 @@ import click
 from devtools.commands.run_cmd import _fail
 from devtools.runtime.backlog import MAX_CANDIDATES, GitLabBacklog, load_backlog_config
 from devtools.runtime.errors import DevkitRuntimeError
-from devtools.runtime.workitem import WorkItemUnavailable
+from devtools.runtime.workitem import WorkItemUnavailable, load_gitlab_config, load_provider_environment
 
 _project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),
                                default=Path("."), show_default=True)
@@ -19,7 +19,9 @@ def _adapter(project_dir: Path) -> tuple[GitLabBacklog, int]:
     config = load_backlog_config(project_dir.resolve())
     if config.provider != "gitlab":
         raise click.ClickException(f"el backlog de '{config.provider}' está pendiente: de momento solo gitlab")
-    return GitLabBacklog(project_dir.resolve(), config, dict(os.environ)), config.candidates
+    provider = load_gitlab_config(project_dir.resolve(), config.env)
+    environment = load_provider_environment(project_dir.resolve(), provider, dict(os.environ))
+    return GitLabBacklog(project_dir.resolve(), config, environment), config.candidates
 
 
 @click.group(name="backlog")

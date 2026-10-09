@@ -26,7 +26,7 @@ from devtools.runtime.stackdetect import detect_stacks
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workitem import (
     GitLabConfig, GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
-    parse_acceptance_criteria, resolve_work_item_id,
+    load_provider_environment, parse_acceptance_criteria, resolve_work_item_id,
 )
 
 TOKEN_VALUE = "tok-" + "x" * 24
@@ -98,6 +98,51 @@ def test_provider_selection(tmp_path: Path) -> None:
     write_env(tmp_path, "provider: jira\n" + body, "jira")
     with pytest.raises(ValidationError, match="no soportado"):
         load_gitlab_config(tmp_path, "jira")
+
+
+def test_gitlab_token_can_be_loaded_from_configured_env_file(tmp_path: Path) -> None:
+    body = (
+        "gitlab:\n  url: https://g.example.com\n  project: a\n"
+        "  token_ref: GL_TOKEN\n  token_env_file: .env.dev\n"
+    )
+    write_env(tmp_path, body)
+    (tmp_path / ".env.dev").write_text("OTHER=nope\nGL_TOKEN='secret-value'\n", encoding="utf-8")
+    config = load_gitlab_config(tmp_path, "default")
+    environment = load_provider_environment(tmp_path, config, {})
+    assert environment == {"GL_TOKEN": "secret-value"}
+
+
+def test_configured_token_file_never_overrides_exported_token(tmp_path: Path) -> None:
+    body = (
+        "gitlab:\n  url: https://g.example.com\n  project: a\n"
+        "  token_ref: GL_TOKEN\n  token_env_file: .env.dev\n"
+    )
+    write_env(tmp_path, body)
+    (tmp_path / ".env.dev").write_text("GL_TOKEN=file-value\n", encoding="utf-8")
+    config = load_gitlab_config(tmp_path, "default")
+    assert load_provider_environment(tmp_path, config, {"GL_TOKEN": "exported"})["GL_TOKEN"] == "exported"
+
+
+@pytest.mark.parametrize("token_env_file", ["/tmp/.env", "../.env"])
+def test_token_env_file_must_stay_inside_project(tmp_path: Path, token_env_file: str) -> None:
+    body = (
+        "gitlab:\n  url: https://g.example.com\n  project: a\n"
+        f"  token_ref: GL_TOKEN\n  token_env_file: {token_env_file}\n"
+    )
+    write_env(tmp_path, body)
+    with pytest.raises(ValidationError, match="token_env_file"):
+        load_gitlab_config(tmp_path, "default")
+
+
+def test_missing_configured_token_file_is_reported_without_secret(tmp_path: Path) -> None:
+    body = (
+        "gitlab:\n  url: https://g.example.com\n  project: a\n"
+        "  token_ref: GL_TOKEN\n  token_env_file: .env.dev\n"
+    )
+    write_env(tmp_path, body)
+    config = load_gitlab_config(tmp_path, "default")
+    with pytest.raises(WorkItemUnavailable, match="fichero configurado"):
+        load_provider_environment(tmp_path, config, {})
 
 
 def test_gitlab_config_rejects_embedded_secret(tmp_path: Path) -> None:

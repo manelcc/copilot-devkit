@@ -102,6 +102,7 @@ class GitLabConfig:
     base_url: str
     project: str
     token_ref: str
+    token_env_file: str | None = None
 
 
 def load_gitlab_config(project_dir: Path, env: str) -> GitLabConfig:
@@ -130,6 +131,15 @@ def load_gitlab_config(project_dir: Path, env: str) -> GitLabConfig:
         raise ValidationError([f"{path.name}: falta la sección gitlab"])
     problems: list[str] = []
     url, project, ref = (str(section.get(k, "")).strip() for k in ("url", "project", "token_ref"))
+    token_env_file = section.get("token_env_file")
+    if token_env_file is not None and (
+        not isinstance(token_env_file, str)
+        or not token_env_file.strip()
+        or Path(token_env_file).is_absolute()
+        or ".." in Path(token_env_file).parts
+    ):
+        problems.append("gitlab.token_env_file: ruta relativa dentro del proyecto")
+        token_env_file = None
     parsed = urllib.parse.urlparse(url)
     local = parsed.hostname in ("localhost", "127.0.0.1")
     if parsed.scheme != "https" and not (parsed.scheme == "http" and local) or not parsed.hostname:
@@ -140,7 +150,41 @@ def load_gitlab_config(project_dir: Path, env: str) -> GitLabConfig:
         problems.append("gitlab.token_ref: nombre de variable en MAYÚSCULAS, no el valor del token")
     if problems:
         raise ValidationError(problems)
-    return GitLabConfig(url.rstrip("/"), project, ref)
+    return GitLabConfig(url.rstrip("/"), project, ref, token_env_file.strip() if token_env_file else None)
+
+
+def load_provider_environment(project_dir: Path, config: GitLabConfig,
+                              environ: dict[str, str]) -> dict[str, str]:
+    """Añade al entorno solo `token_ref` desde `token_env_file`; nunca expone el contenido del fichero."""
+    if config.token_ref in environ:
+        return environ
+    if not config.token_env_file:
+        return environ
+    path = (Path(project_dir) / config.token_env_file).resolve()
+    try:
+        path.relative_to(Path(project_dir).resolve())
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise WorkItemUnavailable(
+            f"no se pudo leer el fichero configurado para el token ({config.token_env_file})"
+        ) from exc
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].lstrip()
+        name, separator, value = stripped.partition("=")
+        if name.strip() != config.token_ref or not separator:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if value:
+            return {**environ, config.token_ref: value}
+    raise WorkItemUnavailable(
+        f"el fichero configurado ({config.token_env_file}) no contiene la variable {config.token_ref}"
+    )
 
 
 Transport = Callable[[str, dict[str, str]], tuple[int, Any]]
