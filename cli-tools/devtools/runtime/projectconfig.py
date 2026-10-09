@@ -24,6 +24,7 @@ class ProjectSettings:
     agent: AgentSettings = AgentSettings()
     protected_branches: tuple[str, ...] = DEFAULT_PROTECTED_BRANCHES
     lifecycle_mode: str = "legacy"
+    retention_days: int = 30
 
 
 def config_path(project_dir: Path) -> Path:
@@ -71,6 +72,14 @@ def load_settings(project_dir: Path) -> ProjectSettings:
         mode = lifecycle_raw.get("mode", "legacy")
         if mode not in LIFECYCLE_MODES:
             problems.append(f"lifecycle.mode: debe ser uno de {list(LIFECYCLE_MODES)}")
+    days = 30
+    retention_raw = data.get("retention", {})
+    if not isinstance(retention_raw, dict):
+        problems.append("retention: debe ser un mapa")
+    else:
+        days = retention_raw.get("days", 30)
+        if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+            problems.append("retention.days: debe ser un entero >= 1")
     if problems:
         raise ValidationError(problems)
-    return ProjectSettings(AgentSettings(enabled, policy), branches, mode)
+    return ProjectSettings(AgentSettings(enabled, policy), branches, mode, days)

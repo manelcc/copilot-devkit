@@ -463,3 +463,23 @@ def event_cmd(ctx: click.Context, run_id: str, kind: str, data: str) -> None:
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     click.echo(f"registrado: {kind}")
+
+
+@run.command("prune")
+@click.option("--older-than-days", type=click.IntRange(min=1), default=None,
+              help="Ventana en días (por defecto `retention.days` de project.yaml, 30).")
+@click.option("--apply", "apply_", is_flag=True, help="Borra de verdad; sin esto es un dry-run.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def prune_cmd(ctx: click.Context, older_than_days: int | None, apply_: bool, as_json: bool) -> None:
+    """Elimina trazas locales de runs terminados y antiguos. Nunca toca runs activos o pausados."""
+    from devtools.runtime import retention
+    project_dir = ctx.obj["project_dir"]
+    try:
+        days = older_than_days or load_settings(project_dir).retention_days
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    items = retention.prune(FileStateStore(runs_root(project_dir)), days, apply_)
+    verb = "eliminados" if apply_ else "candidatos (dry-run, usa --apply)"
+    _emit({"days": days, "applied": apply_, "runs": items}, as_json,
+          f"{len(items)} runs {verb} con más de {days} días\n" + "\n".join(i["run_id"] for i in items))
