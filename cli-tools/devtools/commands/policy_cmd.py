@@ -67,11 +67,18 @@ def status_cmd(ctx: click.Context, as_json: bool) -> None:
 @click.argument("path")
 @click.option("--op", type=click.Choice([OP_READ, OP_WRITE]), default=OP_WRITE, show_default=True)
 @click.option("--base-ref", default=None, help="Lee las reglas de esta referencia git (p. ej. origin/develop).")
+@click.option("--run-id", default=None, help="Registra la decisión como evento de política en este run.")
 @click.pass_context
-def check_cmd(ctx: click.Context, path: str, op: str, base_ref: str | None) -> None:
+def check_cmd(ctx: click.Context, path: str, op: str, base_ref: str | None, run_id: str | None) -> None:
     """Decide si el agente puede leer o escribir PATH. Sale con 0 (permitido), 2 (aprobación) o 3 (denegado)."""
     decision = _load(ctx, base_ref).evaluate(path, op)
     click.echo(f"{decision.action}: {decision.reason}")
+    if run_id:
+        from devtools.commands.run_cmd import runs_root
+        from devtools.runtime.service import RunService
+        from devtools.runtime.store import FileStateStore
+        RunService(FileStateStore(runs_root(ctx.obj["project_dir"]))).record_event(
+            run_id, "policy", {"decision": decision.action, "path": path, "op": op, "reason": decision.reason})
     if decision.action == "deny":
         ctx.exit(EXIT_DENIED)
     if decision.action == "require_approval":

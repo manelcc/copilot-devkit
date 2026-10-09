@@ -9,7 +9,7 @@ from typing import Any
 
 import click
 
-from devtools.runtime import machine
+from devtools.runtime import machine, observability
 from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
 from devtools.runtime.git import GitPort
 from devtools.runtime.projectconfig import load_settings
@@ -389,3 +389,77 @@ def list_cmd(ctx: click.Context, as_json: bool) -> None:
     for item in runs:
         where = f"{item['area']}/{item['step']}" if "area" in item else item.get("error", "")
         click.echo(f"{item['run_id']:<40} {item['status']:<10} {where}")
+
+
+@run.command("metrics")
+@click.argument("run_id", required=False)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def metrics_cmd(ctx: click.Context, run_id: str | None, as_json: bool) -> None:
+    """Métricas del run calculadas solo desde `events.jsonl` (reproducibles)."""
+    service = _service(ctx)
+    try:
+        run_id = _resolve_run_id(service, run_id)
+        data = observability.compute_metrics(service.store.read_events(run_id), service.status(run_id)["status"])
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    _emit(data, as_json, (
+        f"{data['run_id']}: {data['events']} eventos, {data['total_seconds']:.0f}s "
+        f"(bloqueado {data['blocked_seconds']:.0f}s), checkpoints {data['checkpoints_accepted']} ok / "
+        f"{data['checkpoints_rejected']} rechazados, políticas denegadas {data['policy_denied']}, "
+        f"tokens {data['tokens']['input']}/{data['tokens']['output']}"))
+
+
+@run.command("trace")
+@click.argument("run_id", required=False)
+@click.pass_context
+def trace_cmd(ctx: click.Context, run_id: str | None) -> None:
+    """Traza jerárquica run → área → step (JSON, ya redactada al escribirse)."""
+    service = _service(ctx)
+    try:
+        run_id = _resolve_run_id(service, run_id)
+        click.echo(json.dumps(observability.build_trace(service.store.read_events(run_id)),
+                              ensure_ascii=False, indent=2))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+
+
+@run.command("events")
+@click.argument("run_id", required=False)
+@click.option("--validate", "validate", is_flag=True, help="Comprueba el esquema; sale con 1 si hay problemas.")
+@click.pass_context
+def events_cmd(ctx: click.Context, run_id: str | None, validate: bool) -> None:
+    """Lista los eventos normalizados (JSON por línea) o valida su esquema."""
+    service = _service(ctx)
+    try:
+        run_id = _resolve_run_id(service, run_id)
+        events = service.store.read_events(run_id)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if validate:
+        problems = observability.validate_events(events)
+        click.echo("\n".join(problems) if problems else f"OK: {len(events)} eventos")
+        if problems:
+            sys.exit(1)
+        return
+    for event in events:
+        click.echo(json.dumps(observability.normalize(event), ensure_ascii=False, sort_keys=True))
+
+
+@run.command("event")
+@click.argument("run_id")
+@click.option("--type", "kind", required=True, type=click.Choice(list(observability.RECORDABLE)))
+@click.option("--data", "data", default="{}", help="Payload JSON (se redacta al escribir).")
+@click.pass_context
+def event_cmd(ctx: click.Context, run_id: str, kind: str, data: str) -> None:
+    """Registra un evento (modelo, herramienta, gate, política, handoff, error) en el run."""
+    try:
+        payload = json.loads(data)
+        if not isinstance(payload, dict):
+            raise click.ClickException("--data debe ser un objeto JSON")
+        _service(ctx).record_event(run_id, kind, payload)
+    except json.JSONDecodeError as exc:
+        raise click.ClickException(f"--data no es JSON válido: {exc}") from exc
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"registrado: {kind}")
