@@ -101,7 +101,7 @@ Run `devtools config mode` (reads `lifecycle.mode` from `.devkit/project.yaml`; 
 |---|---|
 | `legacy` | Continue with the phases below unchanged. |
 | `shadow` | Continue with the phases below, and in addition write state through `devtools run checkpoint` after each phase (no enforcement). |
-| `runtime` | Do not execute Phases A–E here. Delegate: INIT to `devkit-run-initialization`, DEV to `devkit-run-development` (skills drive `devtools`); resume at Phase F/H only after the run reaches `DEV.READY`. |
+| `runtime` | Do not execute Phases A–E here. Delegate: INIT to `devkit-run-initialization`, DEV to `devkit-run-development` (skills drive `devtools`); INT to `devkit-run-integration` and QA to `devkit-run-qa` (replacing Phases F and G, which run after integration on a concrete SHA; a minimal local smoke stays in DEV.GATES, ADR-008). Resume at Phase H only after the run reaches `DEV.READY`. |
 
 #### 0.1 Detect config file
 
