@@ -13,7 +13,7 @@ from devtools.runtime import machine, observability
 from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
 from devtools.runtime.git import GitPort
 from devtools.runtime.projectconfig import load_settings
-from devtools.runtime.service import RunService
+from devtools.runtime.service import RunService, is_protected_branch
 from devtools.runtime.store import FileStateStore
 
 
@@ -104,6 +104,8 @@ def run(ctx: click.Context, project_dir: Path) -> None:
 @click.option("--create-branch", is_flag=True,
               help="INIT crea `feature/us-<id>[-<slug>]` desde --base y arranca el run en ella.")
 @click.option("--base", default="develop", show_default=True, help="Rama local de partida con --create-branch.")
+@click.option("--pre-branch", is_flag=True,
+              help="Abre el run de INIT aunque la rama sea protegida (solo lectura); la rama se crea después con `run branch`.")
 @click.option("--slug", default="", help="Descripción corta para el nombre de la rama (con --create-branch).")
 @click.option(
     "--area", type=click.Choice(sorted(machine.AREA_ALIASES)), default="initialization", show_default=True,
@@ -115,8 +117,8 @@ def run(ctx: click.Context, project_dir: Path) -> None:
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
 def start_cmd(
-    ctx: click.Context, work_item: str, branch: str | None, create_branch: bool, base: str, slug: str,
-    area: str, adopt: bool, reason: str, mr: str | None, as_json: bool,
+    ctx: click.Context, work_item: str, branch: str | None, create_branch: bool, base: str, pre_branch: bool,
+    slug: str, area: str, adopt: bool, reason: str, mr: str | None, as_json: bool,
 ) -> None:
     """Crea un run. Se niega en ramas protegidas o si el agente está desactivado."""
     from devtools.runtime import branching
@@ -125,6 +127,8 @@ def start_cmd(
         raise click.ClickException("--create-branch y --branch son excluyentes")
     if create_branch and machine.AREA_ALIASES[area] != machine.AREA_ALIASES["initialization"]:
         raise click.ClickException("--create-branch solo se usa al empezar en initialization")
+    if pre_branch and (create_branch or branch):
+        raise click.ClickException("--pre-branch no se combina con --create-branch ni --branch")
     created: str | None = None
     previous = ""
     try:
@@ -134,7 +138,7 @@ def start_cmd(
             created = branching.create_feature_branch(project_dir, work_item, slug, base)
         state = _service(ctx).start(
             work_item, created or branch or _current_branch(project_dir), settings,
-            area=machine.AREA_ALIASES[area], adopt=adopt, reason=reason, mr=mr,
+            area=machine.AREA_ALIASES[area], adopt=adopt, reason=reason, mr=mr, pre_branch=pre_branch,
         )
     except DevkitRuntimeError as exc:
         if created:
@@ -146,6 +150,37 @@ def start_cmd(
                  f"evidencia exigida: {', '.join(state.adoption['required_evidence'])}")
     _emit({"run_id": state.run_id, "current_state": state.current_state, "adoption": state.adoption,
            "branch": state.branch, "branch_created": bool(created)}, as_json, text)
+
+
+@run.command("branch")
+@click.argument("run_id", required=False)
+@click.option("--slug", default="", help="Título corto de la US para el nombre de la rama.")
+@click.option("--base", default="develop", show_default=True, help="Rama local de partida.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def branch_cmd(ctx: click.Context, run_id: str | None, slug: str, base: str, as_json: bool) -> None:
+    """INIT crea `feature/us-<id>-<slug>` desde la base y la asocia al run (antes de cerrar INIT.PLAN)."""
+    from devtools.runtime import branching
+    project_dir = ctx.obj["project_dir"]
+    service = _service(ctx)
+    created, previous = None, ""
+    try:
+        settings = load_settings(project_dir)
+        state = service.get(_resolve_run_id(service, run_id))
+        if not state.current_state.startswith("INIT."):
+            raise click.ClickException("la rama solo se crea mientras el run está en INIT")
+        previous = _current_branch(project_dir)
+        if previous != state.branch:
+            raise click.ClickException(f"el run es de '{state.branch}' y estás en '{previous}'")
+        if not is_protected_branch(state.branch, settings.protected_branches):
+            raise click.ClickException(f"el run ya está en la rama de feature '{state.branch}'")
+        created = branching.create_feature_branch(project_dir, state.work_item_id, slug, base)
+        state = service.bind_branch(state.run_id, created, settings)
+    except DevkitRuntimeError as exc:
+        if created:
+            branching.discard_branch(project_dir, created, previous)
+        raise _fail(exc) from exc
+    _emit({"run_id": state.run_id, "branch": created, "base": base}, as_json, f"Rama creada: {created} (desde {base})")
 
 
 @run.command("status")
@@ -197,7 +232,7 @@ def checkpoint_cmd(ctx: click.Context, run_id: str, result_path: str, as_json: b
         raise click.ClickException(f"no se pudo leer el resultado: {exc}") from exc
     service = _service(ctx)
     try:
-        state = service.checkpoint(run_id, payload)
+        state = service.checkpoint(run_id, payload, load_settings(ctx.obj["project_dir"]).protected_branches)
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     data = {"run_id": state.run_id, "status": state.status, "current_state": state.current_state,

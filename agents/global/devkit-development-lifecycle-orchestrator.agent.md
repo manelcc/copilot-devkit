@@ -39,7 +39,7 @@ You are the **Development Lifecycle Orchestrator**, responsible for guiding the 
 
 ## Regla de Oro — rama protegida
 
-Antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `develop`, `main`, `master` o de integración, **parar** y ofrecer crear una rama de feature (con aprobación explícita). La regla está definida una sola vez en la skill `devkit-development-lifecycle` (punto 1 de *Steps*; texto completo en `references/legacy-phases.md`, Phase -1) y en modo `runtime` la impone `devtools run start`; la rama la crea el área INIT (`--create-branch`) con aprobación del usuario.
+Antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `develop`, `main`, `master` o de integración, **parar** y ofrecer crear una rama de feature (con aprobación explícita). La regla está definida una sola vez en la skill `devkit-development-lifecycle` (punto 1 de *Steps*; texto completo en `references/legacy-phases.md`, Phase -1) y en modo `runtime` la impone `devtools run start`; la rama la crea el área INIT tras CONTEXT y antes del PLAN (`run branch`) con aprobación del usuario.
 
 ---
 

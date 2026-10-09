@@ -22,7 +22,7 @@ from .models import (
     RunState,
     StepResult,
 )
-from .projectconfig import ProjectSettings
+from .projectconfig import DEFAULT_PROTECTED_BRANCHES, ProjectSettings
 from .reconcile import Finding, Report, reconcile
 from .redact import redact, redact_json
 from .store import FileStateStore
@@ -76,6 +76,7 @@ class RunService:
         adopt: bool = False,
         reason: str = "",
         mr: str | None = None,
+        pre_branch: bool = False,
     ) -> RunState:
         if not settings.agent.enabled:
             raise PolicyViolation("el agente está desactivado en este proyecto (agent.enabled: false)")
@@ -85,7 +86,9 @@ class RunService:
             raise ValidationError(["work item: obligatorio y de hasta 64 caracteres"])
         if not branch:
             raise ValidationError(["rama: obligatoria"])
-        if is_protected_branch(branch, settings.protected_branches):
+        if pre_branch and area != "INIT":
+            raise ValidationError(["--pre-branch solo aplica al empezar en INIT"])
+        if is_protected_branch(branch, settings.protected_branches) and not pre_branch:
             raise PolicyViolation(
                 f"la rama '{branch}' está protegida: el trabajo debe hacerse en una rama de feature"
             )
@@ -151,12 +154,30 @@ class RunService:
 
     # -- checkpoints --------------------------------------------------------
 
-    def checkpoint(self, run_id: str, payload: Any) -> RunState:
+    def bind_branch(self, run_id: str, branch: str, settings: ProjectSettings) -> RunState:
+        """Asocia al run la rama de feature creada por INIT; solo antes de salir de INIT y nunca una protegida."""
+        branch = branch.strip()
+
+        def change(state: RunState) -> None:
+            if not state.current_state.startswith("INIT."):
+                raise TransitionError(["la rama solo se asocia mientras el run está en INIT"])
+            if not branch or is_protected_branch(branch, settings.protected_branches):
+                raise PolicyViolation(f"la rama '{branch}' no es válida: debe ser una rama de feature")
+            state.branch = branch
+
+        return self._mutate(run_id, "branch_bound", change, branch=branch)
+
+    def checkpoint(self, run_id: str, payload: Any, protected_branches: tuple[str, ...] | None = None) -> RunState:
         payload, redacted = redact_json(payload)  # un secreto en un resumen no debe llegar al estado
         result = StepResult.parse(payload)
+        patterns = protected_branches or DEFAULT_PROTECTED_BRANCHES
         with self.store.lock(run_id):
             state = self.store.load(run_id)
             expected = state.version
+            if (state.current_state == "INIT.PLAN" and result.status == "passed"
+                    and is_protected_branch(state.branch, patterns)):
+                raise TransitionError([f"INIT no puede cerrar el plan en la rama protegida '{state.branch}': "
+                                       "crea la rama de feature con `devtools run branch`"])
             problems = gates.evaluate(state, result, self._clock())
             if problems:
                 self.store.append_event(

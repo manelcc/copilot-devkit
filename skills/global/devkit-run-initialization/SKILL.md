@@ -34,25 +34,27 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 ## Inputs
 
 **Contexto requerido:**
-- `run_id`: run activo (`devtools run start`).
-- Rama de feature con la US en su nombre, o `--work-item`. Si estás en una rama protegida, INIT la crea (paso 0, tras resolver la US).
+- `run_id`: run activo (`devtools run start`; con `--pre-branch` si la rama actual es protegida).
+- La US la elige el usuario entre las candidatas del backlog (`backlog candidates`), o la indica con `--us`.
 
 **Contexto opcional:**
 - `--resolve módulo=perfil` para stacks ambiguos; `--env` para el entorno GitLab.
 
 ## Steps
 
-0. **PRE-FLIGHT (antes de abrir el run, solo lectura salvo aprobación):**
-   a. *Config:* si no existe `.devkit/project.yaml`, proponer crearlo (`devtools config init --write`, o `config migrate --write` si hay `.github/devkit-project.config.md`) y esperar aprobación.
-   b. *US:* si el usuario no ha indicado cuál, ayudarle a elegirla del backlog; después `devtools workitem resolve --id <id>` para confirmar que existe y leer su título.
-   c. *Rama:* solo si la rama actual es protegida, proponer `feature/us-<id>-<slug-del-título>` y, con aprobación explícita, `devtools run start --us <id> --create-branch --slug <título> [--base <rama>]`. Crea la rama desde la base local, sin push, exige árbol limpio y la deshace si el arranque falla. Si ya estás en una rama de feature: `devtools run start --us <id>`.
+0. **SELECCIÓN DE US (interactiva aunque el agente sea autónomo):**
+   a. *Config:* si falta `.devkit/project.yaml` (stack guardado y sección `backlog`), proponer `devtools config init --write` (o `config migrate --write`) y esperar aprobación. Ese fichero evita redetectar el stack y dice dónde está el backlog.
+   b. *Candidatas:* si el usuario no ha indicado la US, `devtools backlog candidates --json` y **mostrar 4 candidatas** (las IN-PROGRESS primero, luego BACKLOG por prioridad) con id, título, repo, prioridad y enlace. El usuario elige; el agente nunca elige solo.
+   c. *Mover:* con la elección confirmada, `devtools backlog start <id>` (BACKLOG → IN-PROGRESS en el proveedor, verificado; idempotente). Si falla, informar del estado real y no seguir.
+   d. *Abrir run:* `devtools run start --us <id> --pre-branch` (en una rama protegida el run abre en solo lectura; si ya estás en una rama de feature, sin `--pre-branch`).
 1. **DISCOVER:** `devtools project inventory --evidence` → gate `project_inventory`.
-2. **STACK_DETECT:** `devtools stack detect --evidence`; si hay ambigüedad (exit 1), pedir al usuario `--resolve`.
+2. **STACK_DETECT:** `devtools stack detect --evidence` (usa el stack guardado en `project.yaml`; `--save` guarda decisiones nuevas); si hay ambigüedad (exit 1), pedir al usuario `--resolve`.
 3. **CONFIG:** `devtools config validate --evidence` → `config_valid`.
 4. **CAPABILITIES:** `devtools capabilities resolve --evidence` → `capability_manifest`.
 5. **WORK_ITEM:** `devtools workitem resolve --evidence`. Sin entorno o token → `BLOCKED`, sin inventar la US.
 6. **BASELINE:** `devtools baseline run --evidence`; separa fallos preexistentes de regresiones.
 7. **CONTEXT:** `devtools context build --evidence`; respeta reglas de acceso y redacta secretos.
+7b. **BRANCH (tras CONTEXT, antes de redactar el plan):** ya con US, stack y contexto conocidos, proponer `feature/us-<id>-<título>` y, con aprobación explícita, `devtools run branch <run_id> --slug <título> [--base <rama>]`. Crea la rama desde la base local (sin push, árbol limpio), la asocia al run y la deshace si falla. `INIT.PLAN` no se cierra en una rama protegida.
 8. **PLAN:** redactar el plan JSON v2 y ejecutar `devtools plan validate --evidence`; luego
    `devtools plan request-approval <run_id>`. La aprobación la da una persona con `devtools run approve`.
 9. **Skills remotas (opcional):** `devtools skills resolve <run_id> --origin <origen>`; exit 2 = scripts nuevos a revisar.

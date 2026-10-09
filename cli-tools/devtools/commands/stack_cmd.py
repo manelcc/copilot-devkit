@@ -6,6 +6,7 @@ from pathlib import Path
 
 import click
 
+from devtools.runtime.backlog import load_stack_resolutions, save_stack
 from devtools.runtime.capabilities import manifest_hash, resolve_capabilities
 from devtools.runtime.evidence import build_evidence
 from devtools.runtime.inventory import build_inventory, inventory_hash
@@ -37,7 +38,8 @@ def _write_artifact(project_dir: Path, output: Path | None, payload: dict) -> st
 
 def _detect(project_dir: Path, resolve: tuple[str, ...]) -> dict:
     try:
-        return detect_stacks(project_dir, _parse_resolutions(resolve))
+        saved = load_stack_resolutions(project_dir)
+        return detect_stacks(project_dir, {**saved, **_parse_resolutions(resolve)})
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -80,13 +82,17 @@ def profiles_cmd(as_json: bool) -> None:
 @_evidence_option
 @_output_option
 @click.option("--json", "as_json", is_flag=True)
-def detect_cmd(project_dir: Path, resolve: tuple[str, ...], evidence: bool, output: Path | None, as_json: bool) -> None:
+@click.option("--save", is_flag=True, help="Guarda los perfiles resueltos en `.devkit/project.yaml` (sección `stack`).")
+def detect_cmd(project_dir: Path, resolve: tuple[str, ...], evidence: bool, output: Path | None, as_json: bool,
+               save: bool) -> None:
     """Detecta lenguaje y perfil por módulo (gate `stack_detection`). Sale con 1 si hay ambigüedad o no hay perfil."""
     started = datetime.now(timezone.utc)
     root = project_dir.resolve()
     result = _detect(root, resolve)
     artifact = _write_artifact(root, output, result)
     passed = bool(result["modules"]) and not result["unresolved"]
+    if save and passed:
+        save_stack(root, {m["path"]: m["profile"] for m in result["modules"]}, result["markers_hash"])
     summary = (f"{len(result['modules'])} módulos, perfiles: {', '.join(result['profiles']) or 'ninguno'}; "
                f"sin resolver: {', '.join(result['unresolved']) or 'ninguno'}")
     if evidence:

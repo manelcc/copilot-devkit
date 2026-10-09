@@ -23,7 +23,7 @@ Tú trabajas en el chat con un agente; **el agente ejecuta `devtools` por ti**. 
 
 **Agente de entrada:** `devkit-development-lifecycle-orchestrator`. Si el proyecto tiene orquestador de stack (`devkit-android-project-orchestrator`, `devkit-ios-project-orchestrator`, `devkit-backend-kotlin-project-orchestrator`, `devkit-backend-python-project-orchestrator`, `devkit-backend-java-project-orchestrator`), también puedes entrar por él: comprueba la rama y enruta al ciclo.
 
-1. Rama: no hace falta crearla a mano. Si estás en `develop`, el área INIT primero crea `.devkit/project.yaml` si falta (`config init`), te ayuda a elegir la US y la confirma (`workitem resolve`), y solo entonces propone `feature/us-XXX-<título>` y la crea desde `develop` con tu aprobación (`devtools run start --us XXX --create-branch --slug <título>`; árbol limpio, sin push). Nunca se trabaja en `develop`, `main`, `master` ni `release/*`: `run start` sin `--create-branch` se niega allí.
+1. US y rama: no hace falta indicar nada. INIT lee `.devkit/project.yaml` (stack y backlog; lo crea con `config init` si falta), te muestra **4 US candidatas** y tú eliges; mueve la elegida a IN-PROGRESS (`backlog start`), y abre el run en solo lectura. La rama `feature/us-XXX-<título>` la crea INIT **después de CONTEXT y antes del PLAN** (`run branch`, con tu aprobación, desde `develop`, sin push). Nunca se trabaja en `develop`, `main`, `master` ni `release/*`.
 2. En Copilot Chat selecciona ese agente y escribe, por ejemplo: «ejecuta el ciclo completo de la US-123».
 3. El agente invoca la skill `devkit-development-lifecycle`, que lee el modo (`devtools config mode`) y enruta:
    - `legacy`/`shadow`: sigue las fases clásicas; en `shadow` además registra el estado.
