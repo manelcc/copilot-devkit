@@ -139,11 +139,11 @@ Dependencias: 02 → todo · 03 → 05, 06 · 04 → 05 · 05 → 06 · 06 → 0
 | 010 | Skills oficiales frente a skills DevKit con solape | **Aprobado**: composición en runtime, sin fusionar ficheros; el manifiesto carga el oficial (procedimiento) y el DevKit (convenciones del equipo) | `10-stack-profiles.md` §2.2 |
 | 011 | Origen de los skills oficiales | **Aprobado**: siempre desde la web (última versión oficial al crear el run), fijada con tag, SHA y hash en el manifiesto; la copia instalada solo es fallback sin versión conocida | Lista blanca de orígenes; no amplían permisos; scripts con aprobación |
 | 012 | QA agéntico en iOS (T3) | **Aprobado (opción a)**: MCP de Xcode (`xcrun mcpbridge`), solo en local y con aprobación; sin T3 en CI. El helper propio (opción b) se reevalúa si se necesita T3 en CI | Herramientas MCP sin verificar; Xcode abierto con el proyecto |
-| 002 | Store: JSON+JSONL vs SQLite vs Postgres | JSON+JSONL con lock de fichero; interfaz `StateStore` | Decisión de diseño |
-| 003 | Fuente de US y transiciones | Ficheros `docs/implementation/user-stories` + GitLab Issues (skill existente) | Confirmar con equipo |
-| 004 | Proveedor LLM / residencia de código | A definir por política corporativa | Requiere input |
-| 005 | Catálogo de paths protegidos | Ver 03 | Revisión de seguridad |
-| 006 | Ejecución de tests mobile en emulador/simulador | Local primero; CI después | Confirmar infra |
+| 002 | Store: JSON+JSONL vs SQLite vs Postgres | **Aprobado** (recomendación aceptada): JSON + eventos `.jsonl` con lock de fichero, tras interfaz `StateStore` | Cambiable sin tocar el resto |
+| 003 | Fuente de US y transiciones | **Aprobado**: solo GitLab Issues (lectura); cambiar estado exige aprobación | Requiere token en todos los entornos; ver 04 WP-04.3 y WP-04.4 |
+| 004 | Proveedor LLM / residencia de código | **Aprobado**: los modelos que ya usáis en Copilot/VS Code, con redacción de secretos; el permiso actual cubre un agente con contexto amplio (confirmado por el equipo); **interruptor por proyecto** (`agent.enabled`, `data_policy`) para desactivar o restringir | Ver 03 §2.3c; un agente de chat podría ignorar el interruptor si no pasa por `devtools run` |
+| 005 | Catálogo de paths protegidos | **Aprobado**: reglas por proyecto en `.devkit/policies/access.rules`, estilo `.gitignore` con excepciones, sobre un catálogo base y un suelo no negociable | Ver 03 §2.3b; revisión del catálogo base con seguridad sin hacer |
+| 006 | Ejecución de tests mobile en emulador/simulador | **Aprobado**: solo en local por ahora; CI con emulador queda fuera de alcance | Sin T3 ni regresión en dispositivo en CI |
 
 Hechos sensibles al tiempo (APIs GitLab/GitHub, scopes, MCP auth, frameworks de agentes) **no se dan por verificados** en estos planes; WP de Ola 0 los contrasta con documentación oficial antes de fijar adaptadores.
 

@@ -96,8 +96,8 @@ Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiest
 |---|---|---|
 | WP-04.1 | Detector de proyecto (Android/iOS/KMP) como módulo del runtime | Fixtures de los 4 tipos detectados correctamente; ambigüedad → pregunta |
 | WP-04.2 | Esquema y generador de `project-inventory.json` | Validado por esquema; sin secretos |
-| WP-04.3 | `WorkItemPort` + adaptador de ficheros (`docs/implementation/user-stories`) | Resuelve ID desde argumento o rama; error si ambiguo |
-| WP-04.4 | Adaptador GitLab Issues (reutiliza `devkit-gitlab-backlog-us`) en solo lectura | Obtiene AC; no cambia estado sin aprobación |
+| WP-04.3 | `WorkItemPort` y resolución del ID desde argumento, rama o configuración (ADR-003) | Error si es ambiguo; el adaptador de ficheros `docs/implementation/user-stories` queda fuera de alcance |
+| WP-04.4 | Adaptador GitLab Issues (reutiliza `devkit-gitlab-backlog-us`): **fuente única** de US, lectura de título, descripción y criterios de aceptación | Detecta cambios posteriores por `updated_at` y hash (plan `stale`); no cambia estado sin aprobación |
 | WP-04.5 | Runner de baseline en sandbox con clasificación de fallos previos | Fallos preexistentes no se atribuyen al cambio |
 | WP-04.6 | Constructor de contexto con presupuesto y trazabilidad de fuentes | Registro de qué ficheros se leyeron |
 | WP-04.7 | Plantilla de plan v2 (md + json con matriz AC→cambio→test→riesgo) | Evoluciona `_TEMPLATE-implementation-plan.md` sin romper el actual |

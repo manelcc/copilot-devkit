@@ -36,6 +36,48 @@ Clasificación de riesgo:
 
 Las rutas específicas por stack (Android, iOS, KMP, CMP, Python) se definen en `10-stack-profiles.md` §3 y se combinan con este catálogo común.
 
+### 2.3b Reglas de acceso por proyecto (estilo `.gitignore`, ADR-005)
+
+Cada proyecto mantiene su propia lista de qué puede y no puede tocar el agente, con excepciones, en un fichero versionado `.devkit/policies/access.rules`. Sintaxis tipo `.gitignore`: globs relativos a la raíz, `#` para comentarios y **la última regla que coincide gana**. Cada línea lleva un modo:
+
+```
+# modo     patrón
+protect    src/main/resources/config/*.yaml   # no se escribe
+protect    **/secrets/**
+approve    gradle/libs.versions.toml          # se puede editar con aprobación (R3)
+hidden     src/test/fixtures/customers/**     # no se lee ni se envía al modelo
+allow      src/main/resources/config/*.example # excepción
+```
+
+| Modo | Efecto |
+|---|---|
+| `protect` | Solo lectura: el agente no escribe |
+| `approve` | Escritura permitida con aprobación ligada al fichero (R3) |
+| `hidden` | No se lee ni se envía al modelo (datos personales en fixtures o logs, código con restricción contractual) |
+| `allow` | Excepción: vuelve a permitir lo que una regla anterior bloqueó |
+
+Capas de menor a mayor prioridad: (1) catálogo base (§2.3 y `10-stack-profiles.md` §3), (2) reglas del proyecto, (3) **suelo no negociable**.
+
+- **Suelo no negociable**: llaves y certificados de firma, `.env*` reales, ficheros de CI, `CODEOWNERS` y `.devkit/policies/**` con `.devkit/project.yaml`. Ningún `allow` del proyecto los desbloquea; levantarlos exige aprobación R3 caso a caso. Así el agente no puede editar sus propias reglas.
+- **Placeholders permitidos por defecto**: `*.example`, `*.sample`, `*.template` y `.env.example`; los ficheros de configuración reales quedan protegidos.
+- Las reglas se leen de la rama base, nunca de la rama de trabajo.
+- `hidden` también alimenta el redactor del contexto (ADR-004): lo oculto no llega al modelo.
+- `devtools policy explain <ruta>` muestra qué regla decide y por qué.
+
+### 2.3c Interruptor por proyecto (ADR-004)
+
+En `project.yaml`:
+
+```
+agent:
+  enabled: true          # false: el runtime se niega a iniciar runs
+  data_policy: standard  # standard | restricted
+```
+
+- `restricted`: al modelo solo llega lo que no esté `hidden`; logs de CI y fixtures no se envían salvo aprobación.
+- `enabled: false`: `devtools run start` falla con un mensaje claro.
+- Límite conocido: un agente de chat que no pase por `devtools run` podría ignorar el interruptor. Mitigación: los orquestadores consultan `devtools policy status` antes de actuar, como ya hacen con la Regla de Oro de la rama.
+
 ### 2.4 ApprovalService
 
 Aprobación = `{id, run_id, action_hash, params_hash, actor, expires_at, consumed}`. Un solo uso; si cambian parámetros, se invalida. `devtools run approve <id>` lo ejecuta el humano, nunca el agente.
@@ -103,6 +145,9 @@ Telemetría: el CLI `android` envía nombres de comandos y opciones y trazas ano
 | WP-03.9 | Evolución del wizard para emitir `project.yaml` | Round-trip con el md actual sin pérdida |
 | WP-03.10 | Lista blanca de adb/`android` CLI y regla de dispositivo físico (§2.9) | Test: shell arbitrario e instalación en físico denegados; emulador permitido |
 | WP-03.11 | Política de skills remotos (§2.10): lista blanca de orígenes, fijado por SHA y hash, scripts con aprobación | Test: origen no permitido y script no aprobado denegados; cambio de versión con scripts nuevos exige revisión |
+| WP-03.12 | Entorno de datos y credenciales (ADR-003): `.devkit/environments/<env>.yaml` con la URL y el proyecto de GitLab y referencias `*_REF` al token; `devtools config doctor` comprueba que existen y tienen los permisos necesarios sin mostrar su valor | El valor del token nunca aparece en estado, logs ni prompts; falta de entorno → `BLOCKED` con instrucciones |
+| WP-03.13 | Motor de reglas de acceso estilo `.gitignore` (§2.3b): modos `protect`, `approve`, `hidden`, `allow`, suelo no negociable y `devtools policy explain` | Tests: última regla gana; `allow` no levanta el suelo; reglas leídas de la rama base; `hidden` no llega al contexto del modelo |
+| WP-03.14 | Interruptor `agent.enabled` y `data_policy` (§2.3c) y `devtools policy status` | `enabled: false` impide `run start`; `restricted` excluye lo oculto y los logs de CI sin aprobación |
 
 ## 4. Criterios de aceptación del área
 
