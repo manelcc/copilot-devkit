@@ -124,6 +124,13 @@ def init_config(project_dir: Path, write: bool) -> tuple[str, bool]:
         raise ValidationError([f"{target.name} ya existe: no se sobrescribe (usa `config set-mode` para cambiar el modo)"])
     data: dict =     {"agent": {"enabled": True}, "lifecycle": {"mode": "runtime"},
                   "backlog": {"provider": "gitlab", "env": "default", "candidates": 4}}
+    children = {
+        child.name: child.relative_to(project_dir).as_posix()
+        for child in Path(project_dir).iterdir()
+        if child.is_dir() and (child / ".git").exists()
+    }
+    if children:
+        data["repository"] = {"role": "coordinator", "repos": dict(sorted(children.items()))}
     detection = detect_stacks(Path(project_dir))
     resolved = {m["path"]: m["profile"] for m in detection["modules"] if m["profile"]}
     if resolved:

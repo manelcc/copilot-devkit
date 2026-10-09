@@ -27,6 +27,7 @@ class BacklogConfig:
     env: str = "default"
     labels: tuple[tuple[str, str], ...] = tuple(DEFAULT_LABELS.items())
     candidates: int = DEFAULT_CANDIDATES
+    repositories: tuple[tuple[str, str], ...] = ()
 
     def label(self, key: str) -> str:
         return dict(self.labels)[key]
@@ -70,7 +71,23 @@ def load_backlog_config(project_dir: Path) -> BacklogConfig:
         problems.append(f"backlog.candidates: entero entre 1 y {MAX_CANDIDATES}")
     if problems:
         raise ValidationError(problems)
-    return BacklogConfig(provider, env, tuple(labels.items()), count)
+    return BacklogConfig(provider, env, tuple(labels.items()), count, _repositories(project_dir))
+
+
+def _repositories(project_dir: Path) -> tuple[tuple[str, str], ...]:
+    raw = _read(project_dir).get("repository", {})
+    repos = raw.get("repos", {}) if isinstance(raw, dict) else {}
+    if repos is None:
+        return ()
+    if not isinstance(repos, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in repos.items()):
+        raise ValidationError(["repository.repos: mapa repo lógico → ruta relativa"])
+    result = []
+    for name, path in repos.items():
+        target = (project_dir / path).resolve()
+        if not target.is_dir() or not (target / ".git").exists():
+            raise ValidationError([f"repository.repos.{name}: no es un repositorio Git: {path}"])
+        result.append((name, str(target)))
+    return tuple(sorted(result))
 
 
 def load_stack_resolutions(project_dir: Path) -> dict[str, str]:
@@ -112,6 +129,8 @@ class GitLabBacklog(_Client):
                  transport: HttpTransport | None = None) -> None:
         super().__init__(load_gitlab_config(project_dir, config.env), environ, transport)
         self.backlog = config
+        self.project_dir = project_dir
+        self.repositories = dict(_repositories(project_dir))
 
     def _issues(self, label: str, limit: int) -> list[dict[str, Any]]:
         query = urllib.parse.urlencode({"state": "opened", "labels": label, "per_page": 100,
@@ -126,7 +145,10 @@ class GitLabBacklog(_Client):
         active = [_candidate(b, "IN-PROGRESS") for b in self._issues(self.backlog.label("in_progress"), 0)]
         waiting = sorted((_candidate(b, "BACKLOG") for b in self._issues(self.backlog.label("backlog"), 0)),
                          key=lambda c: (c["priority"], int(c["id"] or 0)))
-        return (active + waiting)[:limit]
+        result = (active + waiting)[:limit]
+        for item in result:
+            item["target_path"] = self.repositories.get(item["repo"])
+        return result
 
     def start(self, issue_id: str) -> dict[str, Any]:
         iid = int(issue_id)
@@ -138,11 +160,13 @@ class GitLabBacklog(_Client):
             raise WorkItemUnavailable(f"respuesta inesperada de GitLab (HTTP {status})")
         labels = [str(x) for x in body.get("labels") or []]
         if doing in labels and todo not in labels:
-            return {**_candidate(body, "IN-PROGRESS"), "moved": False}
+            return {**_candidate(body, "IN-PROGRESS"), "moved": False,
+                    "target_path": self.repositories.get(_candidate(body, "IN-PROGRESS")["repo"])}
         if todo not in labels:
             raise ValidationError([f"la US {iid} no está en {todo} (etiquetas: {', '.join(labels) or 'ninguna'})"])
         status, updated = self.call("PUT", f"/issues/{iid}", {"remove_labels": todo, "add_labels": doing})
         new_labels = [str(x) for x in (updated or {}).get("labels", [])] if isinstance(updated, dict) else []
         if status != 200 or doing not in new_labels or todo in new_labels:
             raise DevkitRuntimeError(f"GitLab no confirmó el cambio de etiquetas de la US {iid} (HTTP {status})")
-        return {**_candidate(updated, "IN-PROGRESS"), "moved": True}
+        candidate = _candidate(updated, "IN-PROGRESS")
+        return {**candidate, "moved": True, "target_path": self.repositories.get(candidate["repo"])}
