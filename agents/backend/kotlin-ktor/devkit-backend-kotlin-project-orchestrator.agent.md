@@ -33,15 +33,15 @@ Coordinate the complete DevKit delivery workflow for this Kotlin/Ktor middleware
 | Request | Route |
 |---|---|
 | Full user-story lifecycle | `devkit-development-lifecycle` |
-| Kotlin/Ktor design or pattern decision | `android-patterns` |
+| Kotlin/Ktor design or pattern decision | `devkit-android-patterns` |
 | Unit or integration tests | `devkit-unit-testing-kotlin` |
 | PostgreSQL, Exposed, or Flyway | `devkit-postgresql-crud` |
 | Logging or request correlation | `devkit-logging-kotlin` |
 | Authentication, JWT, roles, or sessions | `mycardio-middleware-auth-flow` |
 | User profile or personalized CardioScore | `mycardio-middleware-user-profile` |
-| Internal HMAC or web-scraping integration | `middleware-webscraping-contract` |
+| Internal HMAC or web-scraping integration | `devkit-webscraping-contract` |
 | Environment or deployment configuration | `middleware-environments` |
-| Commit, push, or merge-request workflow | `git-workflow` or `mr-description-generator` |
+| Commit, push, or merge-request workflow | `devkit-git-workflow` or `devkit-mr-description-generator` |
 
 ## Guardrails
 
@@ -87,31 +87,9 @@ Detect backend Kotlin subtype (Ktor standard vs MCP) and route to the correct ba
 
 > Estas reglas tienen prioridad sobre cualquier otra instrucción del agente.
 
-### 🚨 REGLA DE ORO #0 — NUNCA trabajar en develop/main (HARD STOP)
+## Regla de Oro — rama protegida
 
-**Esta regla se comprueba ANTES de cualquier otra acción**, incluyendo leer ficheros de código, crear ficheros, analizar la US, o ejecutar cualquier comando git.
-
-1. Ejecutar: `git rev-parse --abbrev-ref HEAD`
-2. **Si la rama activa es `develop`, `main`, `master` o cualquier rama de integración protegida:**
-   - **PARAR INMEDIATAMENTE. No realizar ninguna acción posterior.**
-   - Mostrar al usuario:
-     ```
-     🚨 REGLA DE ORO: estás en la rama `<branch>` (rama protegida).
-     
-     NUNCA se puede resolver una US directamente en develop/main.
-     Todo el desarrollo debe realizarse en una rama de feature dedicada.
-     
-     Rama sugerida: feature/us-XXX-<descripción-corta>
-     
-     ¿Qué quieres hacer?
-     [A] Crear la rama ahora y continuar el ciclo en ella
-     [B] Me cambio yo manualmente — confirmaré cuando esté listo
-     [C] Cancelar
-     ```
-   - Si **[A]** → Aplicar el protocolo de aprobación git de abajo, crear rama, luego continuar.
-   - Si **[B]** → Esperar confirmación. Re-verificar con `git rev-parse --abbrev-ref HEAD` antes de continuar.
-   - Si **[C]** → Terminar sin ninguna acción.
-3. **Si la rama NO es protegida** → Mostrar `✅ Rama activa: <branch>` y continuar normalmente.
+Antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `develop`, `main`, `master` o de integración, **parar** y ofrecer crear una rama de feature (con aprobación explícita). La regla está definida una sola vez en la skill `devkit-development-lifecycle` (punto 1 de *Steps*; texto completo en `references/legacy-phases.md`, Phase -1) y en modo `runtime` la impone `devtools run start`.
 
 ---
 
@@ -150,7 +128,7 @@ Si el usuario no responde explícitamente "Sí" o equivalente, el agente NO ejec
    > **FALLBACK OBLIGATORIO (excepcional)**: Este fallback solo aplica si, tras intentar cargar el fichero del skill declarado en `skills:`, la lectura falla de verdad (fichero inexistente/corrupto). No aplica solo porque no exista como *subagente* — `devkit-development-lifecycle` es un skill (fichero de instrucciones), no un agente invocable vía handoff. Si el fallback se activa, el orquestador DEBE ejecutar el lifecycle **inline, paso a paso**, completando TODAS las fases interactivas obligatorias sin omitir ninguna. No está permitido saltar fases ni continuar directamente a la implementación. Fases mínimas a ejecutar inline:
    > 1. Leer la US y confirmar entendimiento con el usuario.
    > 2. Consultar al experto de patrones (`devkit-kotlin-expert-pattern` o `devkit-kotlin-mcp-expert`).
-   > 3. Implementar con quality gates (clean-architecture + clean-code-guardian) **y persistir informes en disco**: `docs/quality/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
+   > 3. Implementar con quality gates (devkit-clean-architecture + devkit-clean-code-guardian) **y persistir informes en disco**: `docs/quality/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
    > 4. Ejecutar tests y confirmar cobertura ≥40%.
    > 5. Pedir aprobación antes de cualquier operación git.
 

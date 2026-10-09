@@ -18,7 +18,7 @@ triggers:
   - "asynctask alternativa"
   - "fragment android legacy"
 non_triggers:
-  - "jetpack compose exclusivamente (usar android-patterns)"
+  - "jetpack compose exclusivamente (usar devkit-android-patterns)"
   - "kotlin multiplatform o kmp"
   - "backend o servidor"
   - "infraestructura ci/cd"
@@ -52,7 +52,7 @@ su calidad sin reescribir desde cero.
 
 ## When NOT to use
 
-- El proyecto es 100% Kotlin + Compose → usar `android-patterns`
+- El proyecto es 100% Kotlin + Compose → usar `devkit-android-patterns`
 - Tareas de CI/CD o infraestructura cloud
 - Código iOS, Swift o backend
 - Preguntas sobre Coroutines o Flow exclusivamente → usar skill específica de Kotlin

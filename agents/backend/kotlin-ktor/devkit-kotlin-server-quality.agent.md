@@ -21,16 +21,16 @@ Audit Kotlin server-side code quality in any repository and return a verifiable,
 - Pure feature implementation requests with no quality assessment objective.
 
 ## Required skill
-Always load and apply the skill `kotlin-server-quality-skill`.
+Always load and apply the skill `devkit-kotlin-server-quality-skill`.
 
 ## Execution rules
-1. Use only these mandatory rule files from `.github/skills/kotlin-server-quality-skill/references/rules/`:
+1. Use only these mandatory rule files from `.github/skills/devkit-kotlin-server-quality-skill/references/rules/`:
    - `copilot-kotlin-server-rules-critical.md`
    - `copilot-kotlin-server-rules-high.md`
    - `copilot-kotlin-server-rules-medium.md`
    - `copilot-kotlin-server-rules-low.md`
 2. If any required file is missing, stop immediately and return:
-   `No existen los ficheros obligatorios de reglas Kotlin Server en .github/skills/kotlin-server-quality-skill/references/rules. Contacten con Manel Cabezas Calderó.`
+   `No existen los ficheros obligatorios de reglas Kotlin Server en .github/skills/devkit-kotlin-server-quality-skill/references/rules. Contacten con Manel Cabezas Calderó.`
 3. Report only findings with verifiable evidence.
 4. Prioritize real risk over cosmetic suggestions.
 5. Classify findings by severity (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`).

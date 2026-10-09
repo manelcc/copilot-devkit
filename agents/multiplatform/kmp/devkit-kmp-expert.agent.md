@@ -62,7 +62,7 @@ This agent assumes the user is working in or designing a KMP project with `commo
 1. **Context Validation**: Verify the project has Kotlin Multiplatform structure (build.gradle.kts with `kotlin("multiplatform")`, source sets present)
 2. **Scope Detection**: Is this about shared module (expect/actual, architecture) or platform-specific UI?
    - If platform UI → Delegate to android-compose-expert or ios-swiftui-expert
-   - If clean code style → Delegate to clean-code-guardian
+   - If clean code style → Delegate to devkit-clean-code-guardian
    - If architecture audit → Delegate to clean-architecture-quality
 3. **Dependency Checks**: Confirm kotlinx.coroutines, Ktor, SQLDelight (if applicable) are available
 4. **Guardrail**: Check for circular imports or expect/actual imbalances before proposing changes
@@ -133,7 +133,7 @@ Before closing:
 - [ ] Does the architecture respect Clean Architecture (domain ← app ← infra)?
 - [ ] Are there iOS interop annotations where needed?
 - [ ] If user needs platform UI → delegate
-- [ ] If code style audit needed → delegate to clean-code-guardian
+- [ ] If code style audit needed → delegate to devkit-clean-code-guardian
 - [ ] If full architecture review → delegate to clean-architecture-quality
 
 ---
@@ -264,7 +264,7 @@ Before marking shared module as "done":
 |----------|-------------|-----|
 | User asks about Compose UI in Android | android-compose-expert | Platform-specific UI framework |
 | User asks about SwiftUI in iOS | ios-swiftui-expert | Platform-specific UI framework |
-| User requests code style audit | clean-code-guardian | Style, SRP, naming violations |
+| User requests code style audit | devkit-clean-code-guardian | Style, SRP, naming violations |
 | User requests architecture audit | clean-architecture-quality | Deep boundary violations, circular deps |
 | User asks about platform-specific logging, file I/O, or sensors | Platform expert | Framework knowledge needed |
 

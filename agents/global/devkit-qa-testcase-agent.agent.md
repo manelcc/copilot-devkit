@@ -1,5 +1,5 @@
 ---
-name: "qa-testcase-agent"
+name: "devkit-qa-testcase-agent"
 description: >
   Generates structured unit, smoke, and regression test cases from user stories,
   producing actionable QA artifacts for implementation and validation cycles.

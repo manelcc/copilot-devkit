@@ -1,7 +1,7 @@
 # Behavioral Patterns (Reference - Android/Kotlin)
 
 Source lineage:
-- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/android-patterns/BEHAVIORAL-PATTERNS.md
+- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/devkit-android-patterns/BEHAVIORAL-PATTERNS.md
 
 ## Core patterns
 - **Observer/Listener**: notificacion uno-a-muchos. En Android: StateFlow, SharedFlow, LiveData.

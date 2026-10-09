@@ -59,7 +59,7 @@ This agent assumes the user is working on CMP targets within a Kotlin Multiplatf
 2. **Scope Detection**: Is this about CMP UI or shared business logic?
    - If business logic → Delegate to devkit-kmp-expert
    - If platform-specific UI → Delegate to android-compose-expert or ios-swiftui-expert
-   - If code style → Delegate to clean-code-guardian
+   - If code style → Delegate to devkit-clean-code-guardian
 3. **Dependency Checks**: Confirm Compose Multiplatform, Coroutines, and Flow are available
 4. **Guardrail**: Check for common CMP mistakes (platform code in commonMain composables, memory leaks)
 

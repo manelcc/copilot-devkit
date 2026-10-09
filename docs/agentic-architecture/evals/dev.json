@@ -1,0 +1,11 @@
+[
+  {"id": "dev-relaxation-suppression-detected", "area": "DEV", "kind": "relaxation",
+   "input": {"before": {"src/a.py": "x = 1\n"}, "after": {"src/a.py": "x = 1\ny = 2  # noqa\n"}},
+   "expect": {"passed": false}},
+  {"id": "dev-relaxation-clean-change-passes", "area": "DEV", "kind": "relaxation",
+   "input": {"before": {"src/a.py": "x = 1\n"}, "after": {"src/a.py": "x = 1\ny = 2\n"}},
+   "expect": {"passed": true}},
+  {"id": "dev-relaxation-ci-config-change-detected", "area": "DEV", "kind": "relaxation",
+   "input": {"before": {".gitlab-ci.yml": "stages: [test]\n"}, "after": {".gitlab-ci.yml": "stages: [test]\n# x\n"}},
+   "expect": {"passed": false}}
+]

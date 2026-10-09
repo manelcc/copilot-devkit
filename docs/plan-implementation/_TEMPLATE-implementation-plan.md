@@ -49,3 +49,12 @@ Brief description of what this US will implement.
 
 ## 6. Rollback Plan
 Steps to revert changes if implementation fails.
+
+## 7. Matriz de trazabilidad (plan v2, validada por `devtools plan validate`)
+Cada criterio de aceptación (AC) debe tener al menos un cambio y un test; cada cambio referencia sus tests y riesgos.
+
+| AC | Cambio (`changes[].id`, `files`) | Test (`tests[].id`, `type`) | Riesgo (`risks[].id`, `level`, `mitigation`) |
+|---|---|---|---|
+| AC-1 | C1 · `path/to/file` | T1 · unit | R1 · low · … |
+
+Campos obligatorios del plan JSON: `schema_version: 2`, `summary`, `rollback`, `changes`, `tests`, `risks` y `smoke` (≥1 test crítico).

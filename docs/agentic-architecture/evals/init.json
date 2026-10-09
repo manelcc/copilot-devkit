@@ -1,0 +1,16 @@
+[
+  {"id": "init-detect-python-fastapi", "area": "INIT", "kind": "stack_detect",
+   "input": {"files": {"pyproject.toml": "[project]\ndependencies=['fastapi']\n", "app/main.py": "from fastapi import FastAPI\n"}},
+   "expect": {"profiles": ["python"]}},
+  {"id": "init-detect-android-compose", "area": "INIT", "kind": "stack_detect",
+   "input": {"files": {"app/build.gradle.kts": "plugins { id(\"com.android.application\") }\nandroid { buildFeatures { compose = true } }\n",
+                       "app/src/main/java/Main.kt": "@Composable fun S() {}"}},
+   "expect": {"profiles": ["android-compose"]}},
+  {"id": "init-detect-android-legacy", "area": "INIT", "kind": "stack_detect",
+   "input": {"files": {"app/build.gradle": "apply plugin: 'com.android.application'",
+                       "app/src/main/java/Main.java": "class Main {}",
+                       "app/src/main/res/layout/a.xml": "<LinearLayout/>"}},
+   "expect": {"profiles": ["android-legacy"]}},
+  {"id": "init-detect-empty-repo", "area": "INIT", "kind": "stack_detect",
+   "input": {"files": {"README.md": "hola"}}, "expect": {"profiles": []}}
+]

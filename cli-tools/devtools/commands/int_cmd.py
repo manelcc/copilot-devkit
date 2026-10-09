@@ -16,6 +16,7 @@ from devtools.runtime import scm_git
 from devtools.runtime.cifailure import DEFAULT_MAX_REPAIR_CYCLES, RepairJournal, classify
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.git import GitPort
+from devtools.runtime.github_api import GitHubCi, GitHubScm, env_provider, load_github_config
 from devtools.runtime.gitlab_api import GitLabCi, GitLabScm
 from devtools.runtime.mrtemplate import render_mr
 from devtools.runtime.scope import check_no_relaxation
@@ -33,8 +34,11 @@ def _service(root: Path) -> RunService:
     return RunService(FileStateStore(runs_root(root)), git=GitPort(root))
 
 
-def _adapters(root: Path, env: str) -> tuple[GitLabScm, GitLabCi]:
+def _adapters(root: Path, env: str) -> tuple[Any, Any]:
     try:
+        if env_provider(root, env) == "github":
+            gh = load_github_config(root, env)
+            return GitHubScm(gh, dict(os.environ), TRANSPORT), GitHubCi(gh, dict(os.environ), TRANSPORT)
         config = load_gitlab_config(root, env)
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc

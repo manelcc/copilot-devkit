@@ -65,7 +65,7 @@ def test_findings_report_the_line_but_never_the_value():
 
 
 def test_redact_hides_values_and_keeps_context():
-    clean, count = redact(f'password = "hunter2hunter2"\ncurl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345"')
+    clean, count = redact('password = "hunter2hunter2"\ncurl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345"')
     assert "hunter2hunter2" not in clean and "abcdefghij" not in clean
     assert "password" in clean and "[REDACTED:credential_assignment]" in clean and count == 2
 

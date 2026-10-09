@@ -127,6 +127,6 @@ Diagnóstico:
 ```
 
 ## Sources
-- Source origin: /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/android-patterns/
+- Source origin: /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/devkit-android-patterns/
 - Android official docs: https://developer.android.com/topic/architecture
 - Kotlin official docs: https://kotlinlang.org/docs/home.html

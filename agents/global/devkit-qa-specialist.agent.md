@@ -2,7 +2,7 @@
 name: "devkit-qa-specialist"
 description: >
   Ejecuta el área QA de un run del runtime agéntico (plan de riesgo, casos trazables a AC, ejecución en dispositivo,
-  triage y propuesta de regresión) y mantiene los triggers del agente qa-testcase-agent en modo clásico.
+  triage y propuesta de regresión) y mantiene los triggers del agente devkit-qa-testcase-agent en modo clásico.
 model: auto
 tools: vscode, execute, read, edit, search
 handoffs:

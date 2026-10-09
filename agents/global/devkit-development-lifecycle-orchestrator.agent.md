@@ -37,31 +37,9 @@ You are the **Development Lifecycle Orchestrator**, responsible for guiding the 
 
 ## Pre-Execution Checks
 
-### 🚨 REGLA DE ORO — Verificación de rama (PRIMER CHECK — HARD STOP)
+## Regla de Oro — rama protegida
 
-> **Este check se ejecuta antes que cualquier otro. No existe excepción.**
-
-1. Ejecutar: `git rev-parse --abbrev-ref HEAD`
-2. **Si la rama activa es `develop`, `main`, `master` o cualquier rama de integración protegida:**
-   - **PARAR INMEDIATAMENTE.** No continuar con ninguna otra fase o check.
-   - Mostrar al usuario:
-     ```
-     🚨 REGLA DE ORO: estás en la rama `<branch>` (rama protegida).
-     
-     NUNCA se puede resolver una US directamente en develop/main.
-     Todo el desarrollo debe realizarse en una rama de feature dedicada.
-     
-     Rama sugerida: feature/us-XXX-<descripción-corta>
-     
-     ¿Qué quieres hacer?
-     [A] Crear la rama ahora y continuar el ciclo en ella
-     [B] Me cambio yo manualmente — confirmaré cuando esté listo
-     [C] Cancelar
-     ```
-   - Si **[A]** → Mostrar protocolo de aprobación git, crear rama con permiso explícito, luego continuar desde Check A.
-   - Si **[B]** → Esperar confirmación del usuario. Re-verificar rama antes de continuar.
-   - Si **[C]** → Terminar.
-3. **Si la rama activa NO es protegida** → Mostrar `✅ Rama activa: <branch>` y continuar con Check A.
+Antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `develop`, `main`, `master` o de integración, **parar** y ofrecer crear una rama de feature (con aprobación explícita). La regla está definida una sola vez en la skill `devkit-development-lifecycle` (punto 1 de *Steps*; texto completo en `references/legacy-phases.md`, Phase -1) y en modo `runtime` la impone `devtools run start`.
 
 ---
 
@@ -78,7 +56,7 @@ Before anything else, check if `.github/devkit-project.config.md` exists in the 
   ⚠️  No se encontró `.github/devkit-project.config.md`.
   Sin este fichero, el ciclo usará defaults conservadores:
     · Unit tests: sí · E2E: no · Smoke: no · Cobertura mínima: 40%
-    · Quality gates: clean-code + clean-architecture
+    · Quality gates: clean-code + devkit-clean-architecture
 
   ¿Quieres configurar el ciclo para este proyecto antes de empezar? [S/n]
   ```
@@ -120,7 +98,7 @@ If checks pass and no stack-specific orchestrator, invoke `devkit-development-li
 - **Phase A**: Planning with expert consultation (architecture, patterns, quality) → **ends with HARD STOP A.1.4**: show full plan to user, wait for implementation mode choice [A/B/C] — NO CODE before user responds
 - **Phase B**: Implementation — starts ONLY after user chooses mode in A.1.4
 - **Phase C**: Unit test generation (coverage ≥40%)
-- **Phase D**: Quality gates (clean-code **AND** clean-architecture — **ambas obligatorias**; HIGH y MEDIUM bloqueantes; LOW/code-smell → consulta desarrollador en D.5)
+- **Phase D**: Quality gates (clean-code **AND** devkit-clean-architecture — **ambas obligatorias**; HIGH y MEDIUM bloqueantes; LOW/code-smell → consulta desarrollador en D.5)
   - **D.1 Clean Code**: MUST run. HIGH/MEDIUM → HARD STOP + fix + re-run. Zero HIGH/MEDIUM required to advance to D.2.
   - **D.2 Clean Architecture**: MUST run (independent of D.1). HIGH/MEDIUM → HARD STOP + fix + re-run. Zero HIGH/MEDIUM required to advance to D.3.
   - **D.3 Coverage**: validate threshold.

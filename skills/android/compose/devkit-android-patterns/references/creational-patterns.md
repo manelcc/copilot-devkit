@@ -1,7 +1,7 @@
 # Creational Patterns (Reference - Android/Kotlin)
 
 Source lineage:
-- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/android-patterns/CREATIONAL-PATTERNS.md
+- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/devkit-android-patterns/CREATIONAL-PATTERNS.md
 
 ## Core patterns
 - **Singleton**: instancia única. En Android: object Kotlin, o mejor: Hilt @Singleton.

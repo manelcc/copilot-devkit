@@ -62,8 +62,8 @@ def validate_plan(plan: Any, acceptance_criteria: list[str]) -> list[str]:
         if not isinstance(plan.get(key), str) or not plan[key].strip():
             problems.append(f"{key}: obligatorio y no vacío")
     changes, tests, risks = (_items(plan, k, problems) for k in ("changes", "tests", "risks"))
-    change_ids, test_ids, risk_ids = _ids(changes, "changes", problems), _ids(tests, "tests", problems), \
-        _ids(risks, "risks", problems)
+    _ids(changes, "changes", problems)  # valida unicidad; los ids de cambios no se referencian después
+    test_ids, risk_ids = _ids(tests, "tests", problems), _ids(risks, "risks", problems)
     ac_ids = set(acceptance_criteria)
 
     covered_by_change: dict[str, set[str]] = {ac: set() for ac in ac_ids}

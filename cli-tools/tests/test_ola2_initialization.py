@@ -25,7 +25,7 @@ from devtools.runtime.skillsource import (
 from devtools.runtime.stackdetect import detect_stacks
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workitem import (
-    GitLabConfig, GitLabIssuesAdapter, WorkItem, WorkItemUnavailable, check_stale, load_gitlab_config,
+    GitLabConfig, GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
     parse_acceptance_criteria, resolve_work_item_id,
 )
 

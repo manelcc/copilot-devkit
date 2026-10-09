@@ -12,7 +12,7 @@ handoffs:
   - target: "devkit-clean-code-guardian"
     when: "La peticion es de estilo, naming, funciones largas o SRP sin foco arquitectonico"
     context: "Ficheros y problemas de clean code detectados"
-  - target: "android-patterns"
+  - target: "devkit-android-patterns"
     when: "La remediacion requiere seleccionar o corregir un patron de diseno"
     context: "Hallazgo de arquitectura que exige cambio de patron"
 ---

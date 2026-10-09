@@ -143,6 +143,10 @@ def test_no_divergent_copies_in_this_repository() -> None:
     assert report["agents"]["divergent"] == [] and report["skills"]["divergent"] == []
 
 
+def test_repository_audit_is_strictly_clean() -> None:
+    assert audit_problems(audit_repo(ROOT)) == []
+
+
 # -- Portabilidad multi-stack (WP-09.4 / 09.5) ---------------------------------
 
 _FIXTURES = {

@@ -19,7 +19,7 @@ triggers:
   - "añade tests para"
   - "test del repositorio"
 non_triggers:
-  - Implementación de lógica de negocio (usar clean-architecture o devkit-kotlin-mcp-expert)
+  - Implementación de lógica de negocio (usar devkit-clean-architecture o devkit-kotlin-mcp-expert)
   - Configuración de pipelines CI/CD (usar las skills *-cicd)
   - Revisión de calidad de código (usar devkit-clean-code-guardian)
 ---
@@ -41,7 +41,7 @@ con tests de repositorio usando H2 in-memory.
 
 ## Cuándo NO usar esta skill
 
-- Para implementar lógica de negocio → `clean-architecture`.
+- Para implementar lógica de negocio → `devkit-clean-architecture`.
 - Para configurar pipelines → skills `*-cicd`.
 
 ---

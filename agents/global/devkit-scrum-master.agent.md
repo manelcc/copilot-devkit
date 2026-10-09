@@ -8,7 +8,7 @@ description: >
 model: auto
 tools: vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
-  - qa-testcase-agent
+  - devkit-qa-testcase-agent
   - devkit-gitlab-backlog-us-agent
   - devkit-development-lifecycle-orchestrator
   - devkit-backend-kotlin-project-orchestrator
@@ -48,7 +48,7 @@ whenever backlog or User Story work falls outside their own expertise.
 
 - Implementing approved user stories — delegate to the relevant stack project orchestrator.
 - Generating unit or regression test cases scoped to a single user story — delegate to
-  `qa-testcase-agent`.
+  `devkit-qa-testcase-agent`.
 - Architecture, technology, or AI/LLM decisions — delegate to `devkit-ai-architecture-expert`.
 
 ---
@@ -79,7 +79,7 @@ whenever backlog or User Story work falls outside their own expertise.
 |---|---|---|
 | `devkit-development-lifecycle-orchestrator` y orquestadores de stack | Delegan aquí cuando el scope de una US no está claro | Antes de iniciar el ciclo de implementación |
 | `devkit-gitlab-backlog-us-agent` | Recibe una US validada para publicarla o sincronizarla | Cuando el usuario confirma la publicación en GitLab |
-| `qa-testcase-agent` | Recibe el backlog priorizado o la US refinada | Para generar casos unitarios/regresión por historia |
+| `devkit-qa-testcase-agent` | Recibe el backlog priorizado o la US refinada | Para generar casos unitarios/regresión por historia |
 | `devkit-ai-architecture-expert` | Recibe US técnicas que requieren decisión de arquitectura | Cuando una historia prescribe una decisión de stack o IA |
 
 ---
@@ -136,7 +136,7 @@ historia, o una decisión de arquitectura, sugiere el handoff correspondiente.
 
 1. **Validation**: confirmar que el artefacto cumple la validación de la skill invocada (INVEST/DoR, dependencias, cobertura).
 2. **Reporting**: comunicar el veredicto (`ready`, `ready with pending decisions`, `not ready`) cuando aplique.
-3. **Next actions**: recomendar el agente o skill siguiente (implementación, `qa-testcase-agent`, o revisión de arquitectura).
+3. **Next actions**: recomendar el agente o skill siguiente (implementación, `devkit-qa-testcase-agent`, o revisión de arquitectura).
 
 ---
 
@@ -145,4 +145,4 @@ historia, o una decisión de arquitectura, sugiere el handoff correspondiente.
 - No genera código ni implementa la solución técnica.
 - No decide arquitectura ni selección de tecnología; delega en `devkit-ai-architecture-expert`.
 - No sustituye la priorización de negocio del Product Owner; documenta la recomendación y deja la decisión final al equipo.
-- No mezcla la generación de casos de prueba unitarios por historia (responsabilidad de `qa-testcase-agent`) con la estrategia de smoke/E2E de release.
+- No mezcla la generación de casos de prueba unitarios por historia (responsabilidad de `devkit-qa-testcase-agent`) con la estrategia de smoke/E2E de release.

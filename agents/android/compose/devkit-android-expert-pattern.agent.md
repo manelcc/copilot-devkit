@@ -40,7 +40,7 @@ Diagnosticar problemas en código Android/Kotlin, recomendar 2-3 patrones candid
 ## Skills consumidas
 | Skill | Cuándo | Propósito |
 |---|---|---|
-| `android-patterns` | Planning, diseño o revisión | Candidatos, patrón aplicado, antipatrones |
+| `devkit-android-patterns` | Planning, diseño o revisión | Candidatos, patrón aplicado, antipatrones |
 | `devkit-android-clean-architecture-quality` | Auditoría de módulo o repo | Hallazgos priorizados por severidad |
 
 ## Output format
