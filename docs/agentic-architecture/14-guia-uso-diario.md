@@ -18,17 +18,28 @@ Para cualquier desarrollador que use el ciclo en un proyecto consumidor. Resumen
 
 Consulta el modo con `devtools config mode`; cámbialo con `devtools config set-mode <modo>`.
 
-## 3. Flujo de una US
-1. Crea una rama `feature/us-XXX-…` desde `develop`. Nunca se trabaja en `develop`, `main`, `master` ni `release/*`; `run start` se niega.
-2. Pide al orquestador: «ejecuta el ciclo de la US-XXX».
-3. En `runtime` el trabajo pasa por cuatro áreas: **INIT → DEV → INT → QA**.
+## 3. Flujo de una US por chat (forma habitual)
+Tú trabajas en el chat con un agente; **el agente ejecuta `devtools` por ti**. No lanzas los comandos del ciclo, solo respondes a sus preguntas.
 
-| Área | Qué hace | Skill |
-|---|---|---|
-| INIT | Lee la US, detecta stack, genera el plan con matriz AC → cambio → test → riesgo | `devkit-run-initialization` |
-| DEV | Implementa, tests, gates de calidad, escaneo de secretos | `devkit-run-development` |
-| INT | Commits, push, MR (borrador) y CI | `devkit-run-integration` |
-| QA | Plan de riesgo, ejecución y clasificación de fallos | `devkit-run-qa` |
+**Agente de entrada:** `devkit-development-lifecycle-orchestrator`. Si el proyecto tiene orquestador de stack (`devkit-android-project-orchestrator`, `devkit-ios-project-orchestrator`, `devkit-backend-kotlin-project-orchestrator`, `devkit-backend-python-project-orchestrator`, `devkit-backend-java-project-orchestrator`), también puedes entrar por él: comprueba la rama y enruta al ciclo.
+
+1. Crea una rama `feature/us-XXX-…` desde `develop`. Nunca se trabaja en `develop`, `main`, `master` ni `release/*`; el agente se detiene y `run start` se niega.
+2. En Copilot Chat selecciona ese agente y escribe, por ejemplo: «ejecuta el ciclo completo de la US-123».
+3. El agente invoca la skill `devkit-development-lifecycle`, que lee el modo (`devtools config mode`) y enruta:
+   - `legacy`/`shadow`: sigue las fases clásicas; en `shadow` además registra el estado.
+   - `runtime`: delega por áreas en los especialistas.
+4. Responde a lo que te pida (aprobar el plan, decidir hallazgos, confirmar commit/push/MR). Para ver el estado: pregúntale «¿cómo va el run?» o ejecuta `devtools run status` en terminal.
+
+En `runtime` el trabajo pasa por cuatro áreas: **INIT → DEV → INT → QA**, cada una con su especialista (puedes invocarlo directamente para retomar un área):
+
+| Área | Qué hace | Agente | Skill |
+|---|---|---|---|
+| INIT | Lee la US, detecta stack, genera el plan con matriz AC → cambio → test → riesgo | `devkit-initialization-specialist` | `devkit-run-initialization` |
+| DEV | Implementa, tests, gates de calidad, escaneo de secretos | `devkit-development-specialist` | `devkit-run-development` |
+| INT | Commits, push, MR (borrador) y CI | `devkit-integration-specialist` | `devkit-run-integration` |
+| QA | Plan de riesgo, ejecución y clasificación de fallos | `devkit-qa-specialist` | `devkit-run-qa` |
+
+Entrar a mitad (p. ej. QA sobre un MR existente) exige adopción explícita con motivo (`run start --area qa --adopt --reason … --mr …`); el agente te lo pedirá.
 
 ## 4. Qué decides tú (nunca lo hace el agente solo)
 - Aprobar el plan (`devtools plan request-approval` y `devtools run approve`).
@@ -36,7 +47,8 @@ Consulta el modo con `devtools config mode`; cámbialo con `devtools config set-
 - Publicar el MR/PR y hacer push. El agente nunca fusiona ni modifica la CI.
 - Cualquier acción con efecto externo pide una aprobación de un solo uso.
 
-## 5. Comandos útiles
+## 5. Comandos útiles (apoyo en terminal)
+Normalmente los ejecuta el agente; úsalos tú para comprobar el estado o desbloquear.
 ```
 devtools run list                    # runs del proyecto
 devtools run status [RUN_ID]         # dónde estaba y qué falta
