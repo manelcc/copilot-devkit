@@ -128,7 +128,7 @@ Fuente única de seguimiento. El detalle por WP vive en la sección "Estado de i
 |---|---|---|---|---|
 | 0 | 01, ADR-001..006 | Hecha | — | — |
 | 1 | 02, 03 | Cerrada con excepciones (en `develop` local) | `feature/agentic-runtime-foundation` · `b873e2f` | `run gate`, `run export`, `.gitignore` de scaffold (WP-02.8), JSON Schema (WP-02.1); WP-03.7 a 03.14 salvo redactor y aprobaciones |
-| 2 | 04 (+10) | Implementada en rama (pendiente de merge); verificada contra GitLab y GitHub reales; falta ejercitar la aprobación interactiva | `feature/agentic-ola2-initialization` | Ver 04 §6b |
+| 2 | 04 (+10) | Cerrada (en `develop` local); verificada contra GitLab y GitHub reales | `feature/agentic-ola2-initialization` | Aprobación interactiva del plan sin ejercitar; `lifecycle.mode` y delegación del ciclo legado; proveedor `github` para US; JSON Schemas publicados |
 | 3 a 7 | 05, 06, 07, 09 | No iniciadas | — | — |
 | 6 | 08 | Transversal; sin escenarios aún | — | — |
 
