@@ -90,6 +90,19 @@ class FileStateStore:
             return []
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
+    def append_action(self, run_id: str, action: dict[str, Any]) -> None:
+        path = self._dir(run_id) / "external-actions.jsonl"
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(action, ensure_ascii=False, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def read_actions(self, run_id: str) -> list[dict[str, Any]]:
+        path = self._dir(run_id) / "external-actions.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
     def list_ids(self) -> list[str]:
         if not self.root.exists():
             return []

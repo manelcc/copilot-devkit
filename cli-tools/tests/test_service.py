@@ -7,17 +7,14 @@ from devtools.runtime.errors import NotFound, PolicyViolation, TransitionError, 
 from devtools.runtime.projectconfig import AgentSettings, ProjectSettings
 from devtools.runtime.service import RunService, is_protected_branch
 
-from .helpers import evidence, result
+from .helpers import evidence, result, walk_to
 
 
 def _start(service: RunService, settings: ProjectSettings) -> str:
     return service.start("US-123", "feature/us-123", settings).run_id
 
 
-def _walk_to(service: RunService, run_id: str, target: str) -> None:
-    while service.get(run_id).current_state != target:
-        current = service.get(run_id).current_state
-        service.checkpoint(run_id, result(run_id, current))
+_walk_to = walk_to
 
 
 # -- inicio -----------------------------------------------------------------

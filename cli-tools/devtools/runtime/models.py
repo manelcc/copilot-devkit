@@ -107,6 +107,7 @@ class StepResult:
     next_state: str | None = None
     resume_hint: str | None = None
     blocker: dict[str, str] | None = None
+    approval_params: dict[str, str] | None = None
 
     @classmethod
     def parse(cls, data: Any) -> StepResult:
@@ -145,6 +146,13 @@ class StepResult:
         for key in ("next_state", "resume_hint"):
             if data.get(key) is not None and not isinstance(data[key], str):
                 problems.append(f"'{key}' debe ser una cadena")
+        approval_params = data.get("approval_params")
+        if approval_params is not None:
+            if not isinstance(approval_params, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) and HASH_RE.match(v)
+                for k, v in approval_params.items()
+            ):
+                problems.append("'approval_params' debe mapear acción -> 'sha256:<64 hex>'")
         if problems:
             raise ValidationError(problems)
         return cls(
@@ -159,6 +167,7 @@ class StepResult:
             next_state=data.get("next_state"),
             resume_hint=data.get("resume_hint"),
             blocker=dict(blocker) if isinstance(blocker, dict) else None,
+            approval_params=dict(approval_params) if isinstance(approval_params, dict) else None,
         )
 
 
@@ -183,9 +192,13 @@ class RunState:
     pending_items: list[str] = field(default_factory=list)
     blockers: list[dict[str, str]] = field(default_factory=list)
     approvals: list[dict[str, Any]] = field(default_factory=list)
+    approval_requirements: dict[str, list[str]] = field(default_factory=dict)
     requirements: dict[str, list[str]] = field(default_factory=dict)
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     recovery: dict[str, Any] = field(default_factory=dict)
+    head_sha: str | None = None
+    adoption: dict[str, Any] | None = None
+    stale_gates: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

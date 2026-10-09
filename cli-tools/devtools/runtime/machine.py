@@ -91,3 +91,47 @@ def allowed_next(state: str, outcome: str) -> tuple[str, ...]:
 
 def default_requirements() -> dict[str, list[str]]:
     return {state: list(gates) for state, gates in DEFAULT_REQUIREMENTS.items()}
+
+
+# Acciones que requieren una aprobación humana vigente y ligada a parámetros exactos (R3).
+APPROVAL_REQUIRED: dict[str, tuple[str, ...]] = {
+    "INIT.PLAN": ("plan_approval",),
+}
+
+
+def default_approval_requirements() -> dict[str, list[str]]:
+    return {state: list(actions) for state, actions in APPROVAL_REQUIRED.items()}
+
+
+# Evidencias extra que exige el primer step de un área cuando se entra por adopción.
+# Detección de stack y capacidades se repiten siempre: sin ellas no se sabe qué cargar (04 §3.1).
+_ADOPTION_BASE = ("stack_detection", "capability_manifest")
+ADOPTION_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    "DEV": (*_ADOPTION_BASE, "work_item_resolved", "plan_current"),
+    "INT": (*_ADOPTION_BASE, "build", "static_analysis", "unit_tests", "secrets_scan"),
+    "QA": (*_ADOPTION_BASE, "mr_recorded", "ci_green"),
+}
+
+AREA_ALIASES = {
+    "initialization": "INIT", "init": "INIT",
+    "development": "DEV", "dev": "DEV",
+    "integration": "INT", "int": "INT",
+    "qa": "QA",
+}
+
+
+def first_state_of(area: str) -> str:
+    return f"{area}.{AREA_STEPS[area][0]}"
+
+
+def states_before(target: str) -> list[str]:
+    """Steps que se dan por hechos al entrar directamente en `target` (cadena de pasos superados)."""
+    chain: list[str] = []
+    current = FIRST_STATE
+    while current != target:
+        chain.append(current)
+        options = allowed_next(current, "passed")
+        if not options:
+            raise ValueError(f"estado inalcanzable: {target}")
+        current = options[0]
+    return chain
