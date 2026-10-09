@@ -113,14 +113,14 @@ Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiest
 |---|---|---|
 | WP-04.1 | Hecho | Cubierto por WP-04.10; `devtools stack detect` |
 | WP-04.2 | Parcial | `devtools project inventory` (`project_inventory`); solo rutas, sin contenido; sin esquema JSON publicado |
-| WP-04.3 a 04.4 | Hecho (sin GitLab real) | `runtime/workitem.py`, `devtools workitem resolve`: puerto, adaptador GitLab Issues solo lectura con transporte inyectable, token por `token_ref` (nombre de variable), AC parseados, hash y detección de US modificada. Sin entorno o token → `BLOCKED`. Validado solo con transporte simulado |
+| WP-04.3 a 04.4 | Hecho (verificado contra gitlab.com: US válida, sin AC → failed, inexistente, sin token, 401 y stale) | `runtime/workitem.py`, `devtools workitem resolve`: puerto, adaptador GitLab Issues solo lectura con transporte inyectable, token por `token_ref` (nombre de variable), AC parseados, hash y detección de US modificada. Sin entorno o token → `BLOCKED`. Token no presente en artefactos ni salida |
 | WP-04.5 | Hecho | `runtime/baseline.py`, `devtools baseline run`: `baseline.commands` en `project.yaml`, sin shell, entorno depurado, timeout, salida redactada; fallos preexistentes separados de regresiones. No es sandbox de SO |
 | WP-04.6 | Hecho | `runtime/context.py`, `devtools context build`: presupuesto en bytes, reglas de acceso, extractos redactados, hash |
 | WP-04.7 a 04.8 | Hecho | `runtime/plan.py`, `devtools plan validate|render|approval-params|request-approval`: matriz AC→cambio→test→riesgo y solicitud de aprobación ligada al hash. La aprobación interactiva no se ha ejercitado |
 | WP-04.9 | Hecho | `agents/global/devkit-initialization-specialist.agent.md`, `skills/global/devkit-run-initialization/`; `devtools config validate` (`config_valid`). Pendiente: flag `lifecycle.mode` y delegación del ciclo legado |
 | WP-04.10 | Hecho | `runtime/stackdetect.py`: Kotlin (Android Compose/Legacy, KMP, CMP, Ktor, Spring), Swift (SwiftUI/UIKit) y Python; monorepo con un perfil por módulo; ambigüedad → `needs decision`, se cierra con `--resolve módulo=perfil`; `markers_hash` para invalidar |
 | WP-04.11 | Hecho | `devtools capabilities resolve`: requerido ausente → `BLOCKED` con acción (`devtools sync`, instalar herramienta); opcional ausente → degradación registrada |
-| WP-04.12 | Hecho (sin red real) | `runtime/skillsource.py`, `devtools skills resolve`: allowlist, tag+SHA+hash fijados por run en `skills-lock.json`, refresh explícito, scripts nuevos → revisión (exit 2), fallback local marcado `version_known=false`. Solo probado con GitHub simulado |
+| WP-04.12 | Hecho (verificado contra github.com/android/skills: tag, SHA, hash y materialize sin scripts; `GITHUB_TOKEN` opcional por límite de peticiones) | `runtime/skillsource.py`, `devtools skills resolve`: allowlist, tag+SHA+hash fijados por run en `skills-lock.json`, refresh explícito, scripts nuevos → revisión (exit 2), fallback local marcado `version_known=false`. |
 
 Los tres comandos emiten evidencia (`--evidence`) para los gates `stack_detection`, `project_inventory` y `capability_manifest`, con `--output` para guardar el artefacto y enlazarlo como `artifact_uri`. Límite conocido: la detección es heurística por texto de build y código; los módulos sin señales se marcan `unknown` y no se asume perfil.
 
