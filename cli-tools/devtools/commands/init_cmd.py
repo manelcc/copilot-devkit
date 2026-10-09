@@ -17,7 +17,8 @@ from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.evidence import build_evidence
 from devtools.runtime.git import GitPort
 from devtools.runtime.inventory import build_inventory
-from devtools.runtime.projectconfig import config_path, load_settings
+from devtools.runtime.migrate import migrate, set_mode
+from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
 from devtools.runtime.plan import plan_hash, render_markdown, validate_plan
 from devtools.runtime.redact import find_secrets, redact
 from devtools.runtime.service import RunService
@@ -336,6 +337,32 @@ def config_mode(project_dir: Path) -> None:
         click.echo(load_settings(project_dir.resolve()).lifecycle_mode)
     except DevkitRuntimeError as exc:
         raise click.ClickException("\n".join(getattr(exc, "problems", [str(exc)]))) from exc
+
+
+@config.command("migrate")
+@_project_option
+@click.option("--write", is_flag=True, help="Escribe .devkit/project.yaml (por defecto solo lo muestra).")
+@click.option("--force", is_flag=True, help="Fusiona con un project.yaml existente conservando sus claves.")
+def config_migrate(project_dir: Path, write: bool, force: bool) -> None:
+    """Genera `.devkit/project.yaml` desde `.github/devkit-project.config.md` (modo `legacy` por defecto)."""
+    try:
+        text, written = migrate(project_dir.resolve(), write, force)
+    except DevkitRuntimeError as exc:
+        raise click.ClickException("\n".join(getattr(exc, "problems", [str(exc)]))) from exc
+    click.echo(text)
+    click.echo("escrito .devkit/project.yaml" if written else "(simulación: usa --write para escribirlo)")
+
+
+@config.command("set-mode")
+@click.argument("mode", type=click.Choice(list(LIFECYCLE_MODES)))
+@_project_option
+def config_set_mode(mode: str, project_dir: Path) -> None:
+    """Cambia `lifecycle.mode`; `legacy` revierte al ciclo por chat sin perder el resto de la configuración."""
+    try:
+        set_mode(project_dir.resolve(), mode)
+    except DevkitRuntimeError as exc:
+        raise click.ClickException("\n".join(getattr(exc, "problems", [str(exc)]))) from exc
+    click.echo(f"lifecycle.mode = {mode}")
 
 
 @config.command("validate")
