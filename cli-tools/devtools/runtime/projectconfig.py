@@ -10,6 +10,7 @@ from .errors import ValidationError
 
 DEFAULT_PROTECTED_BRANCHES = ("develop", "main", "master", "release/*")
 DATA_POLICIES = ("standard", "restricted")
+LIFECYCLE_MODES = ("legacy", "shadow", "runtime")
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class AgentSettings:
 class ProjectSettings:
     agent: AgentSettings = AgentSettings()
     protected_branches: tuple[str, ...] = DEFAULT_PROTECTED_BRANCHES
+    lifecycle_mode: str = "legacy"
 
 
 def config_path(project_dir: Path) -> Path:
@@ -61,6 +63,14 @@ def load_settings(project_dir: Path) -> ProjectSettings:
             problems.append("repository.protected_branches: debe ser una lista de cadenas")
         else:
             branches = tuple(dict.fromkeys((*DEFAULT_PROTECTED_BRANCHES, *extra)))
+    mode = "legacy"
+    lifecycle_raw = data.get("lifecycle", {})
+    if not isinstance(lifecycle_raw, dict):
+        problems.append("lifecycle: debe ser un mapa")
+    else:
+        mode = lifecycle_raw.get("mode", "legacy")
+        if mode not in LIFECYCLE_MODES:
+            problems.append(f"lifecycle.mode: debe ser uno de {list(LIFECYCLE_MODES)}")
     if problems:
         raise ValidationError(problems)
-    return ProjectSettings(AgentSettings(enabled, policy), branches)
+    return ProjectSettings(AgentSettings(enabled, policy), branches, mode)

@@ -118,7 +118,14 @@ Generar un informe de calidad auditable con evidencia verificable, impacto y rem
 Si falta algun fichero obligatorio, detener y devolver exactamente:
 `No existen los ficheros obligatorios de reglas en skills/global/devkit-clean-architecture-quality/references/rules. Contacten con el equipo de Bankinter DevTools.`
 
+## Machine-readable output (findings.json)
+- Además del informe md, escribe `<mismo nombre>.findings.json` junto a él (el md sigue siendo el contrato principal).
+- Esquema v1: `{"schema_version": 1, "source": "architecture", "findings": [{"id": "F-<10hex>", "severity": "HIGH|MEDIUM|LOW|SMELL", "status": "open|resolved", "file": "ruta", "line": 0, "rule": "regla", "message": "texto"}]}`.
+- Mapea CRITICAL a HIGH. No incluyas fragmentos de código con secretos.
+- El runtime lo consume con `devtools findings check <run> <fichero> --source architecture --evidence`; si solo existe el md, `devtools findings convert` lo traduce como compatibilidad.
+
 ## Expected outputs
+- Companion `findings.json` (esquema v1) next to the md report.
 - Resumen ejecutivo por severidad.
 - `rules_status`: `ok` o `missing`.
 - `missing_rules`: lista de reglas ausentes si aplica.

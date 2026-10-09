@@ -366,3 +366,14 @@ def test_cli_plan_current_passes_when_approved_with_units(repo: Path) -> None:
     result = cli(repo, "gate", "plan-current", run_id, "--plan", str(plan), "--evidence")
     assert result.exit_code == 0, result.output
     assert_valid_evidence(result.output)
+
+
+# ---------------------------------------------------------------- lifecycle.mode
+
+def test_lifecycle_mode_default_and_validation(repo: Path) -> None:
+    assert cli(repo, "config", "mode").output.strip() == "legacy"
+    _write_project(repo, "lifecycle:\n  mode: runtime\n")
+    assert cli(repo, "config", "mode").output.strip() == "runtime"
+    _write_project(repo, "lifecycle:\n  mode: turbo\n")
+    assert cli(repo, "config", "mode").exit_code != 0
+    assert cli(repo, "config", "validate").exit_code == 1

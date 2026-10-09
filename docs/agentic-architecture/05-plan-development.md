@@ -93,7 +93,7 @@ Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrolla
 |---|---|---|---|
 | 05.1 | Hecho | `runtime/workspace.py`, `devtools workspace create\|status\|remove`; `run abort` limpia el worktree | Probado con git real en repos temporales |
 | 05.2 | Hecho | `runtime/units.py`, `devtools unit init\|list\|set` | `done` exige `diff_hash` |
-| 05.3 | Parcial | `runtime/findings.py`, `devtools findings convert\|check`; parser de informes md antiguos | Los 2 skills de calidad aún no emiten json |
+| 05.3 | Hecho | `runtime/findings.py`, `devtools findings convert\|check`; los 2 skills de calidad documentan la salida `findings.json` junto al md; parser para informes antiguos | La emisión del json depende de que el agente siga el skill; sin él, `convert` traduce el md |
 | 05.4 / 05.6 / 05.6b | Hecho (genérico) | `runtime/gaterun.py`, `devtools gate run`; perfiles gradle y python con valores por defecto | Sin ejecución real de Gradle; iOS y Spring requieren `gates.<gate>` en `project.yaml` |
 | 05.5 | Pendiente de proyecto | Declarar `xcodebuild` en `project.yaml`; sin `xcresult` propio | Sin Xcode en el entorno de pruebas |
 | 05.7 | Hecho | `devtools gate scope\|relaxation`; `no_quality_relaxation` exigido en `DEV.IMPLEMENT` | Heurístico por patrones de diff |
