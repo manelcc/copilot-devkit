@@ -87,3 +87,11 @@ No hay un repositorio de skills oficial equivalente a `android/skills` en lo con
 ## 6. Dependencias
 
 10 se diseña en la Ola 1 (junto a 02 y 03) para que 04–07 nazcan stack-agnósticos; los runners (WP-10.3) se entregan con cada área.
+
+### 5b. Estado de implementación
+
+| WP | Estado | Notas |
+|---|---|---|
+| WP-10.1 | Hecho | `runtime/stacks.py`: perfiles Android Compose/Legacy, iOS SwiftUI/UIKit, KMP, CMP, Python, Backend Kotlin y Spring, con capacidades por área y rutas protegidas; `validate_registry()` y `devtools stack profiles` |
+| WP-10.2 | Hecho | Detector multi-stack con fixtures de los perfiles y un monorepo mixto (ver 04 §6b) |
+| WP-10.3 a 10.8 | Pendiente | Gate runners, skills de testing, perfiles opcionales y deltas de skills |

@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Protocol
+
+import yaml
+
+from devtools.runtime.errors import DevkitRuntimeError, ValidationError
+from devtools.runtime.redact import find_secrets
+
+HTTP_TIMEOUT_SECONDS = 15
+MAX_RESPONSE_BYTES = 1_000_000
+_AC_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s*(criterios? de aceptaci[oó]n|acceptance criteria)\b", re.IGNORECASE)
+_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s")
+_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.+?)\s*$")
+_ID_RE = re.compile(r"^(?:US-)?#?(\d+)$", re.IGNORECASE)
+_BRANCH_ID_RE = re.compile(r"(?:^|[/_-])(?:us-?)?(\d{1,7})(?=$|[-_/])", re.IGNORECASE)
+_TOKEN_REF_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+
+
+class WorkItemUnavailable(DevkitRuntimeError):
+    """Faltan credenciales, entorno o acceso: el step queda BLOCKED con una acción humana concreta."""
+
+
+@dataclass(frozen=True)
+class WorkItem:
+    id: str
+    title: str
+    description: str
+    acceptance_criteria: list[dict[str, str]]
+    updated_at: str
+    url: str
+    state: str
+    labels: list[str] = field(default_factory=list)
+
+    @property
+    def content_hash(self) -> str:
+        canonical = json.dumps(
+            {"title": self.title, "description": self.description, "ac": self.acceptance_criteria},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+
+    def to_json(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["content_hash"] = self.content_hash
+        return data
+
+
+class WorkItemPort(Protocol):
+    def fetch(self, work_item_id: str) -> WorkItem: ...
+
+
+def parse_acceptance_criteria(markdown: str) -> list[dict[str, str]]:
+    """Extrae los criterios de la sección «Criterios de aceptación»; lista vacía si no hay sección o ítems."""
+    criteria: list[dict[str, str]] = []
+    inside = False
+    for line in markdown.splitlines():
+        if _AC_HEADING_RE.match(line):
+            inside = True
+            continue
+        if inside and _HEADING_RE.match(line):
+            break
+        match = _ITEM_RE.match(line) if inside else None
+        if match:
+            criteria.append({"id": f"AC-{len(criteria) + 1}", "text": match.group(1)})
+    return criteria
+
+
+def resolve_work_item_id(explicit: str | None, branch: str | None, configured: str | None = None) -> tuple[str, str]:
+    """Devuelve (iid, origen). Error si no hay ningún candidato o si las fuentes se contradicen."""
+    candidates: dict[str, str] = {}
+    for source, raw in (("argumento", explicit), ("configuración", configured)):
+        if raw:
+            match = _ID_RE.match(raw.strip())
+            if not match:
+                raise ValidationError([f"identificador de US no válido en {source}: {raw!r} (usa US-123, #123 o 123)"])
+            candidates[source] = match.group(1)
+    if branch:
+        ids = {m.group(1) for m in _BRANCH_ID_RE.finditer(branch)}
+        if len(ids) > 1:
+            raise ValidationError([f"la rama {branch!r} contiene varios números ({', '.join(sorted(ids))}); indica la US"])
+        if ids:
+            candidates["rama"] = ids.pop()
+    if not candidates:
+        raise ValidationError(["no se pudo determinar la US: indica --id, usa una rama feature/us-<n>-... o configúrala"])
+    if len(set(candidates.values())) > 1:
+        detail = ", ".join(f"{src}={val}" for src, val in candidates.items())
+        raise ValidationError([f"fuentes de US en conflicto ({detail}); indica cuál es la correcta"])
+    source = next(iter(candidates))
+    return next(iter(candidates.values())), source
+
+
+@dataclass(frozen=True)
+class GitLabConfig:
+    base_url: str
+    project: str
+    token_ref: str
+
+
+def load_gitlab_config(project_dir: Path, env: str) -> GitLabConfig:
+    """Lee `.devkit/environments/<env>.yaml`; el token solo se referencia por nombre de variable."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", env):
+        raise ValidationError([f"entorno no válido: {env!r}"])
+    path = Path(project_dir) / ".devkit" / "environments" / f"{env}.yaml"
+    if not path.is_file():
+        raise WorkItemUnavailable(
+            f"falta {path.relative_to(project_dir)}: crea el fichero con gitlab.url, gitlab.project y "
+            "gitlab.token_ref (nombre de la variable de entorno con el token)")
+    text = path.read_text(encoding="utf-8")
+    if find_secrets(text):
+        raise ValidationError([f"{path.name} contiene un posible secreto; usa token_ref con el nombre de una variable"])
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise ValidationError([f"{path.name} no es YAML válido: {exc}"]) from exc
+    provider = str(data.get("provider", "gitlab")).strip().lower() if isinstance(data, dict) else "gitlab"
+    if provider == "github":
+        raise WorkItemUnavailable("provider 'github' pendiente de implementar; de momento solo 'gitlab'")
+    if provider != "gitlab":
+        raise ValidationError([f"{path.name}: provider '{provider}' no soportado (gitlab; github pendiente)"])
+    section = data.get("gitlab") if isinstance(data, dict) else None
+    if not isinstance(section, dict):
+        raise ValidationError([f"{path.name}: falta la sección gitlab"])
+    problems: list[str] = []
+    url, project, ref = (str(section.get(k, "")).strip() for k in ("url", "project", "token_ref"))
+    parsed = urllib.parse.urlparse(url)
+    local = parsed.hostname in ("localhost", "127.0.0.1")
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and local) or not parsed.hostname:
+        problems.append("gitlab.url: debe ser https://… (http solo para localhost)")
+    if not project:
+        problems.append("gitlab.project: obligatorio (id numérico o ruta grupo/proyecto)")
+    if not _TOKEN_REF_RE.match(ref):
+        problems.append("gitlab.token_ref: nombre de variable en MAYÚSCULAS, no el valor del token")
+    if problems:
+        raise ValidationError(problems)
+    return GitLabConfig(url.rstrip("/"), project, ref)
+
+
+Transport = Callable[[str, dict[str, str]], tuple[int, Any]]
+
+
+def _urllib_transport(url: str, headers: dict[str, str]) -> tuple[int, Any]:
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310 - esquema validado
+            return response.status, json.loads(response.read(MAX_RESPONSE_BYTES))
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise WorkItemUnavailable(f"no se pudo contactar con GitLab: {type(exc).__name__}") from exc
+
+
+class GitLabIssuesAdapter:
+    """Lectura de Issues de GitLab (ADR-003). Solo GET: no cambia estado ni escribe comentarios."""
+
+    def __init__(self, config: GitLabConfig, environ: dict[str, str], transport: Transport | None = None) -> None:
+        self.config = config
+        self._token = environ.get(config.token_ref, "")
+        self._transport = transport or _urllib_transport
+
+    def fetch(self, work_item_id: str) -> WorkItem:
+        if not self._token:
+            raise WorkItemUnavailable(
+                f"falta la variable de entorno {self.config.token_ref}: expórtala con un token de solo lectura "
+                "(read_api) y repite el step")
+        project = urllib.parse.quote(self.config.project, safe="")
+        url = f"{self.config.base_url}/api/v4/projects/{project}/issues/{int(work_item_id)}"
+        status, body = self._transport(url, {"PRIVATE-TOKEN": self._token, "Accept": "application/json"})
+        if status in (401, 403):
+            raise WorkItemUnavailable(f"GitLab rechazó el token {self.config.token_ref} (HTTP {status}); revisa su alcance")
+        if status == 404:
+            raise WorkItemUnavailable(f"la US {work_item_id} no existe o el token no tiene acceso al proyecto")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkItemUnavailable(f"respuesta inesperada de GitLab (HTTP {status})")
+        description = str(body.get("description") or "")
+        return WorkItem(
+            id=str(body.get("iid", work_item_id)),
+            title=str(body.get("title") or ""),
+            description=description,
+            acceptance_criteria=parse_acceptance_criteria(description),
+            updated_at=str(body.get("updated_at") or ""),
+            url=str(body.get("web_url") or ""),
+            state=str(body.get("state") or ""),
+            labels=[str(label) for label in body.get("labels") or []],
+        )
+
+
+def check_stale(previous: dict[str, Any] | None, current: WorkItem) -> dict[str, Any]:
+    """Compara con la versión con la que se aprobó el plan. Cambia `updated_at` o el hash → plan `stale`."""
+    if not previous:
+        return {"stale": False, "reasons": []}
+    reasons = []
+    if previous.get("content_hash") != current.content_hash:
+        reasons.append("el contenido (título, descripción o criterios) cambió")
+    if previous.get("updated_at") != current.updated_at:
+        reasons.append("updated_at distinto")
+    return {"stale": bool(reasons), "reasons": reasons}

@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import click
+import yaml
+
+from devtools.commands.run_cmd import _fail, runs_root
+from devtools.runtime.baseline import baseline_hash, load_baseline_commands, run_baseline
+from devtools.runtime.context import build_context, context_hash
+from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
+from devtools.runtime.evidence import build_evidence
+from devtools.runtime.git import GitPort
+from devtools.runtime.inventory import build_inventory
+from devtools.runtime.projectconfig import config_path, load_settings
+from devtools.runtime.plan import plan_hash, render_markdown, validate_plan
+from devtools.runtime.redact import find_secrets, redact
+from devtools.runtime.service import RunService
+from devtools.runtime.skillsource import (
+    DEFAULT_ALLOWED_ORIGINS, GitHubSkillSource, LocalFallbackSource, SkillSourceUnavailable, resolve_for_run,
+)
+from devtools.runtime.stackdetect import detect_stacks
+from devtools.runtime.store import FileStateStore
+from devtools.runtime.workitem import (
+    GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config, resolve_work_item_id,
+)
+
+_project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),
+                               default=Path("."), show_default=True)
+_evidence_option = click.option("--evidence", is_flag=True, help="Imprime la evidencia del gate en JSON.")
+_output_option = click.option("--output", type=click.Path(dir_okay=False, path_type=Path), default=None,
+                              help="Escribe el artefacto JSON en esta ruta (relativa al proyecto).")
+
+
+def _write(project_dir: Path, output: Path | None, payload: Any) -> str | None:
+    if output is None:
+        return None
+    target = output if output.is_absolute() else project_dir / output
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        return target.resolve().relative_to(project_dir).as_posix()
+    except ValueError:
+        return str(target.resolve())
+
+
+def _evidence(gate_id: str, passed: bool, tool: str, inputs_hash: str, started: datetime, summary: str,
+              artifact: str | None) -> None:
+    click.echo(json.dumps(build_evidence(gate_id, passed, tool, inputs_hash, started, datetime.now(timezone.utc),
+                                         summary, artifact), indent=2))
+
+
+def _read_json(path: Path, what: str) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise click.ClickException(f"no se pudo leer {what} ({path}): {exc}") from exc
+
+
+def _resolutions(values: tuple[str, ...]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for value in values:
+        module, sep, profile = value.partition("=")
+        if not sep or not module or not profile:
+            raise click.BadParameter(f"'{value}': usa <módulo>=<perfil>", param_hint="--resolve")
+        result[module] = profile
+    return result
+
+
+@click.group(name="workitem")
+def workitem() -> None:
+    """Resolución de la US desde GitLab Issues (solo lectura)."""
+
+
+@workitem.command("resolve")
+@_project_option
+@click.option("--id", "explicit", default=None, help="US-123, #123 o 123. Si falta se deduce de la rama.")
+@click.option("--env", default="default", show_default=True, help="Entorno de `.devkit/environments/<env>.yaml`.")
+@click.option("--previous", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="work-item.json anterior para detectar cambios (plan stale).")
+@_evidence_option
+@_output_option
+def workitem_resolve(project_dir: Path, explicit: str | None, env: str, previous: Path | None, evidence: bool,
+                     output: Path | None) -> None:
+    """Gate `work_item_resolved`: US inequívoca y accesible, con criterios de aceptación parseados."""
+    started = datetime.now(timezone.utc)
+    root = project_dir.resolve()
+    git = GitPort(root)
+    try:
+        iid, source = resolve_work_item_id(explicit, git.branch() if git.available() else None)
+        adapter = GitLabIssuesAdapter(load_gitlab_config(root, env), dict(os.environ))
+        item = adapter.fetch(iid)
+    except WorkItemUnavailable as exc:
+        raise click.ClickException(f"BLOCKED: {exc}") from exc
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    stale = check_stale(_read_json(previous, "el work item anterior") if previous else None, item)
+    data = item.to_json()
+    data["description"] = redact(data["description"])[0]
+    data["title"] = redact(data["title"])[0]
+    data["resolved_from"] = source
+    data["stale"] = stale
+    ambiguities = [] if item.acceptance_criteria else ["la US no tiene criterios de aceptación parseables"]
+    data["ambiguities"] = ambiguities
+    artifact = _write(root, output, data)
+    passed = not ambiguities and not stale["stale"]
+    summary = (f"US {item.id}: {len(item.acceptance_criteria)} criterios"
+               + (f"; {'; '.join(ambiguities)}" if ambiguities else "")
+               + (f"; cambió desde la versión aprobada: {'; '.join(stale['reasons'])}" if stale["stale"] else ""))
+    if evidence:
+        _evidence("work_item_resolved", passed, "devtools workitem resolve", item.content_hash, started, summary,
+                  artifact)
+    else:
+        click.echo(json.dumps(data, indent=2, ensure_ascii=False))
+    if not passed:
+        raise SystemExit(1)
+
+
+@click.group(name="baseline")
+def baseline() -> None:
+    """Línea base de build y tests antes de tocar código."""
+
+
+@baseline.command("run")
+@_project_option
+@_evidence_option
+@_output_option
+def baseline_run(project_dir: Path, evidence: bool, output: Path | None) -> None:
+    """Gate `baseline_report`: ejecuta `baseline.commands`; los fallos previos no se atribuyen al cambio."""
+    started = datetime.now(timezone.utc)
+    root = project_dir.resolve()
+    try:
+        commands = load_baseline_commands(root)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    report = run_baseline(root, commands)
+    artifact = _write(root, output, report)
+    summary = (f"{len(commands)} comandos; estado {report['status']}; fallos preexistentes: "
+               f"{', '.join(report['preexisting_failures']) or 'ninguno'}"
+               + ("; árbol con cambios sin confirmar" if report["dirty"] else ""))
+    passed = report["status"] != "unusable"
+    if evidence:
+        _evidence("baseline_report", passed, "devtools baseline run", baseline_hash(report), started, summary, artifact)
+    else:
+        click.echo(json.dumps(report, indent=2, ensure_ascii=False))
+    if not passed:
+        raise SystemExit(1)
+
+
+@click.group(name="context")
+def context() -> None:
+    """Contexto del proyecto con presupuesto y trazabilidad de fuentes."""
+
+
+@context.command("build")
+@_project_option
+@click.option("--resolve", "resolve", multiple=True, metavar="MÓDULO=PERFIL")
+@click.option("--include", "include", multiple=True, help="Fichero adicional a leer (repetible).")
+@click.option("--budget", default=120_000, show_default=True, type=click.IntRange(1_000, 2_000_000))
+@_evidence_option
+@_output_option
+def context_build(project_dir: Path, resolve: tuple[str, ...], include: tuple[str, ...], budget: int, evidence: bool,
+                  output: Path | None) -> None:
+    """Gate `project_context`: registra qué ficheros se leyeron y cuáles se excluyeron (lo oculto no se lee)."""
+    started = datetime.now(timezone.utc)
+    root = project_dir.resolve()
+    try:
+        detection = detect_stacks(root, _resolutions(resolve))
+        inventory = build_inventory(root, _resolutions(resolve))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    built = build_context(root, inventory, detection, list(include), budget)
+    artifact = _write(root, output, built)
+    passed = bool(built["sources"] or built["modules"])
+    summary = (f"{len(built['sources'])} fuentes, {built['budget']['used_bytes']}/{built['budget']['limit_bytes']} bytes; "
+               f"{len(built['excluded'])} excluidas")
+    if evidence:
+        _evidence("project_context", passed, "devtools context build", context_hash(built), started, summary, artifact)
+    else:
+        click.echo(json.dumps(built, indent=2, ensure_ascii=False))
+    if not passed:
+        raise SystemExit(1)
+
+
+@click.group(name="plan")
+def plan() -> None:
+    """Plan de implementación v2 con trazabilidad AC → cambio → test → riesgo."""
+
+
+def _load_plan_inputs(plan_file: Path, work_item_file: Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    plan_data = _read_json(plan_file, "el plan")
+    item = _read_json(work_item_file, "el work item")
+    criteria = [c["id"] for c in item.get("acceptance_criteria", []) if isinstance(c, dict) and "id" in c]
+    return plan_data, item, validate_plan(plan_data, criteria)
+
+
+_plan_option = click.option("--plan", "plan_file", required=True, type=click.Path(dir_okay=False, path_type=Path))
+_item_option = click.option("--work-item", "work_item_file", required=True,
+                            type=click.Path(dir_okay=False, path_type=Path), help="work-item.json de `workitem resolve`.")
+
+
+@plan.command("validate")
+@_project_option
+@_plan_option
+@_item_option
+@_evidence_option
+def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evidence: bool) -> None:
+    """Gate `plan_traceability`: todo AC tiene cambio y test; todo cambio, riesgo; hay smoke."""
+    started = datetime.now(timezone.utc)
+    plan_data, _item, problems = _load_plan_inputs(plan_file, work_item_file)
+    digest = plan_hash(plan_data) if isinstance(plan_data, dict) else plan_hash({})
+    summary = "matriz completa" if not problems else f"{len(problems)} problemas: " + "; ".join(problems[:5])
+    if evidence:
+        _evidence("plan_traceability", not problems, "devtools plan validate", digest, started, summary, None)
+    else:
+        click.echo(f"{summary}\nplan_hash: {digest}" if not problems else "\n".join(f"- {p}" for p in problems))
+    if problems:
+        raise SystemExit(1)
+
+
+@plan.command("render")
+@_plan_option
+@_item_option
+@click.option("--output", type=click.Path(dir_okay=False, path_type=Path), required=True)
+def plan_render(plan_file: Path, work_item_file: Path, output: Path) -> None:
+    """Genera `implementation-plan.md` desde el JSON; se niega si la matriz está incompleta."""
+    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file)
+    if problems:
+        raise click.ClickException("\n".join(f"- {p}" for p in problems))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(render_markdown(plan_data, item), encoding="utf-8")
+    click.echo(f"Plan escrito en {output}")
+
+
+@plan.command("approval-params")
+@_plan_option
+def plan_params(plan_file: Path) -> None:
+    """Imprime `{"plan_approval": "<hash>"}` para el campo approval_params del checkpoint."""
+    click.echo(json.dumps({"plan_approval": plan_hash(_read_json(plan_file, "el plan"))}))
+
+
+@plan.command("request-approval")
+@_project_option
+@click.argument("run_id")
+@_plan_option
+@_item_option
+@click.option("--ttl-hours", default=24, show_default=True, type=int)
+def plan_request_approval(project_dir: Path, run_id: str, plan_file: Path, work_item_file: Path, ttl_hours: int) -> None:
+    """Solicita la aprobación humana del plan, ligada a su hash (sustituye al A.1.4 de chat)."""
+    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file)
+    if problems:
+        raise click.ClickException("el plan no es trazable; corrígelo antes de pedir aprobación:\n"
+                                   + "\n".join(f"- {p}" for p in problems))
+    root = project_dir.resolve()
+    service = RunService(FileStateStore(runs_root(root)), git=GitPort(root))
+    try:
+        approval = service.request_approval(run_id, "plan_approval", plan_hash(plan_data),
+                                            f"Plan de la US {item.get('id')}: {item.get('title', '')}", ttl_hours)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"Aprobación {approval['id']} {approval['status']}; caduca {approval['expires_at']}\n"
+               f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+
+
+def _allowed_origins(project_dir: Path) -> tuple[str, ...]:
+    path = project_dir / ".devkit" / "project.yaml"
+    extra: list[str] = []
+    if path.is_file():
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError:
+            data = {}
+        raw = (data.get("skills") or {}).get("allowed_origins", []) if isinstance(data, dict) else []
+        extra = [o for o in raw if isinstance(o, str)] if isinstance(raw, list) else []
+    return tuple(dict.fromkeys((*DEFAULT_ALLOWED_ORIGINS, *extra)))
+
+
+@click.group(name="skills")
+def skills() -> None:
+    """Skills oficiales remotos fijados por run (ADR-011)."""
+
+
+@skills.command("resolve")
+@_project_option
+@click.argument("run_id")
+@click.option("--origin", default="github.com/android/skills", show_default=True)
+@click.option("--refresh", is_flag=True, help="Actualiza la versión fijada y registra qué cambió.")
+@click.option("--offline", is_flag=True, help="Usa la copia local (versión desconocida).")
+@click.option("--materialize", is_flag=True, help="Descarga la documentación (sin scripts) a la caché del run.")
+def skills_resolve(project_dir: Path, run_id: str, origin: str, refresh: bool, offline: bool,
+                   materialize: bool) -> None:
+    """Fija tag, SHA y hash del origen para el run. Scripts nuevos quedan pendientes de revisión humana."""
+    root = project_dir.resolve()
+    store = FileStateStore(runs_root(root))
+    try:
+        store.load(run_id)
+        run_dir = runs_root(root) / run_id
+        allowed = _allowed_origins(root)
+        source = GitHubSkillSource(allowed)
+        home = Path.home()
+        fallback = LocalFallbackSource((root / ".github" / "skills", home / ".copilot" / "skills",
+                                        home / ".claude" / "skills"))
+        primary = fallback if offline else source
+        result = resolve_for_run(run_dir, origin, primary, None if offline else fallback, allowed, refresh)
+        if materialize and result["snapshot"]["source"] == "web" and not result["reused"]:
+            snapshot = source.resolve(origin, result["snapshot"]["tag"])
+            written = source.materialize(snapshot, run_dir / "skills-cache" / origin.replace("/", "_"))
+            result["materialized_files"] = len(written)
+    except PolicyViolation as exc:
+        raise click.ClickException(f"DENEGADO: {exc}") from exc
+    except SkillSourceUnavailable as exc:
+        raise click.ClickException(f"BLOCKED: {exc}") from exc
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["diff"]["requires_review"]:
+        click.echo("REVISIÓN REQUERIDA: hay scripts nuevos; no los uses sin aprobación (R3).", err=True)
+        raise SystemExit(2)
+
+
+@click.group(name="config")
+def config() -> None:
+    """Configuración efectiva del proyecto."""
+
+
+@config.command("validate")
+@_project_option
+@_evidence_option
+def config_validate(project_dir: Path, evidence: bool) -> None:
+    """Gate `config_valid`: `.devkit/project.yaml` y `baseline.commands` válidos y sin secretos."""
+    started = datetime.now(timezone.utc)
+    root = project_dir.resolve()
+    problems: list[str] = []
+    path = config_path(root)
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if find_secrets(text):
+        problems.append(f"{path.name} contiene un posible secreto; usa referencias a variables de entorno")
+    for loader in (load_settings, load_baseline_commands):
+        try:
+            loader(root)
+        except DevkitRuntimeError as exc:
+            problems.extend(getattr(exc, "problems", [str(exc)]))
+    summary = ("configuración válida" if not problems else f"{len(problems)} problemas: " + "; ".join(problems[:5]))
+    if not path.is_file():
+        summary += " (sin .devkit/project.yaml: valores por defecto)"
+    digest = "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+    if evidence:
+        _evidence("config_valid", not problems, "devtools config validate", digest, started, summary, None)
+    else:
+        click.echo(summary if not problems else "\n".join(f"- {p}" for p in problems))
+    if problems:
+        raise SystemExit(1)

@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from devtools.runtime.errors import ValidationError
+from devtools.runtime.git import GitPort
+from devtools.runtime.redact import redact
+
+SCHEMA_VERSION = 1
+DEFAULT_TIMEOUT_SECONDS = 900
+MAX_TIMEOUT_SECONDS = 3600
+OUTPUT_TAIL_CHARS = 4000
+_COMMAND_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,40}$")
+_FORBIDDEN_EXECUTABLES = frozenset({
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "cmd", "powershell", "pwsh",
+    "eval", "sudo", "su", "ssh", "scp", "curl", "wget", "nc", "rm",
+})
+_ENV_ALLOWED = frozenset({
+    "PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT",
+    "GRADLE_USER_HOME", "DEVELOPER_DIR", "PYTHONPATH", "VIRTUAL_ENV",
+})
+_SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|API_?KEY|_KEY$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class BaselineCommand:
+    id: str
+    argv: tuple[str, ...]
+    timeout: int = DEFAULT_TIMEOUT_SECONDS
+
+
+def load_baseline_commands(project_dir: Path) -> list[BaselineCommand]:
+    """Comandos de `baseline.commands` en `.devkit/project.yaml`; los valores por defecto del perfil se confirman allí."""
+    path = Path(project_dir) / ".devkit" / "project.yaml"
+    if not path.is_file():
+        return []
+    try:
+        data: Any = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ValidationError([f"{path.name} no es YAML válido: {exc}"]) from exc
+    section = data.get("baseline", {}) if isinstance(data, dict) else {}
+    raw = section.get("commands", []) if isinstance(section, dict) else None
+    if not isinstance(raw, list):
+        raise ValidationError(["baseline.commands: debe ser una lista"])
+    problems: list[str] = []
+    commands: list[BaselineCommand] = []
+    seen: set[str] = set()
+    for index, item in enumerate(raw):
+        where = f"baseline.commands[{index}]"
+        if not isinstance(item, dict):
+            problems.append(f"{where}: debe ser un mapa con id y argv")
+            continue
+        before = len(problems)
+        cid, argv, timeout = item.get("id"), item.get("argv"), item.get("timeout", DEFAULT_TIMEOUT_SECONDS)
+        if not isinstance(cid, str) or not _COMMAND_ID_RE.match(cid) or cid in seen:
+            problems.append(f"{where}.id: obligatorio, único, minúsculas/dígitos/-/_")
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
+            problems.append(f"{where}.argv: lista de cadenas no vacía (sin shell)")
+        elif Path(argv[0]).name in _FORBIDDEN_EXECUTABLES:
+            problems.append(f"{where}.argv: ejecutable no permitido en el baseline: {Path(argv[0]).name}")
+        if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= MAX_TIMEOUT_SECONDS:
+            problems.append(f"{where}.timeout: entero entre 1 y {MAX_TIMEOUT_SECONDS}")
+        if isinstance(cid, str):
+            seen.add(cid)
+        if len(problems) == before:
+            commands.append(BaselineCommand(cid, tuple(argv), timeout))
+    if problems:
+        raise ValidationError(problems)
+    return commands
+
+
+def scrubbed_environment(environ: dict[str, str]) -> dict[str, str]:
+    """Entorno mínimo para el baseline: sin tokens ni credenciales heredadas de la sesión."""
+    return {k: v for k, v in environ.items() if k in _ENV_ALLOWED and not _SECRET_NAME_RE.search(k)}
+
+
+def _resolve_executable(argv0: str, project_dir: Path, env: dict[str, str]) -> str | None:
+    if "/" in argv0:
+        candidate = (project_dir / argv0) if not os.path.isabs(argv0) else Path(argv0)
+        return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+    return shutil.which(argv0, path=env.get("PATH"))
+
+
+def _tail(text: str) -> str:
+    return redact(text[-OUTPUT_TAIL_CHARS:])[0]
+
+
+def _run_one(command: BaselineCommand, project_dir: Path, env: dict[str, str]) -> dict[str, Any]:
+    executable = _resolve_executable(command.argv[0], project_dir, env)
+    started = time.monotonic()
+    base = {"id": command.id, "argv": list(command.argv)}
+    if executable is None:
+        return {**base, "outcome": "not_runnable", "exit_code": None, "duration_s": 0.0,
+                "output_tail": f"ejecutable no encontrado: {command.argv[0]}"}
+    try:
+        done = subprocess.run([executable, *command.argv[1:]], cwd=project_dir, env=env, capture_output=True,
+                              text=True, timeout=command.timeout, stdin=subprocess.DEVNULL, errors="replace")
+    except subprocess.TimeoutExpired as exc:
+        partial = (exc.stdout or b"") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        text = partial.decode(errors="replace") if isinstance(partial, bytes) else partial
+        return {**base, "outcome": "timeout", "exit_code": None, "duration_s": round(time.monotonic() - started, 2),
+                "output_tail": _tail(text)}
+    except OSError as exc:
+        return {**base, "outcome": "not_runnable", "exit_code": None, "duration_s": 0.0,
+                "output_tail": f"no se pudo lanzar: {type(exc).__name__}"}
+    return {**base, "outcome": "passed" if done.returncode == 0 else "failed", "exit_code": done.returncode,
+            "duration_s": round(time.monotonic() - started, 2), "output_tail": _tail(done.stdout + done.stderr)}
+
+
+def run_baseline(project_dir: Path, commands: list[BaselineCommand], environ: dict[str, str] | None = None,
+                 git: GitPort | None = None) -> dict[str, Any]:
+    """Ejecuta los comandos sobre el estado actual. Los fallos aquí son preexistentes: no se atribuyen al cambio."""
+    root = project_dir.resolve()
+    git = git or GitPort(root)
+    env = scrubbed_environment(dict(os.environ if environ is None else environ))
+    started = datetime.now(timezone.utc)
+    dirty = git.is_dirty() if git.available() else None
+    results = [_run_one(c, root, env) for c in commands]
+    unusable = [r["id"] for r in results if r["outcome"] in ("not_runnable", "timeout")]
+    preexisting = [r["id"] for r in results if r["outcome"] == "failed"]
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "head_sha": git.head() if git.available() else None,
+        "dirty": dirty,
+        "started_at": started.isoformat(timespec="seconds"),
+        "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "configured": bool(commands),
+        "results": results,
+        "preexisting_failures": preexisting,
+        "unusable": unusable,
+        "status": "unusable" if unusable else ("red" if preexisting else "green" if commands else "not_configured"),
+    }
+
+
+def baseline_hash(report: dict[str, Any]) -> str:
+    payload = "\n".join(f"{r['id']}\0{r['outcome']}\0{r['exit_code']}" for r in report["results"])
+    payload += f"\n{report.get('head_sha')}\n{report.get('dirty')}"
+    return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
+
+
+def compare_with_baseline(baseline: dict[str, Any], current: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Separa regresiones (fallan ahora y pasaban o no estaban) de fallos preexistentes."""
+    known = set(baseline.get("preexisting_failures", []))
+    failing = [r["id"] for r in current if r["outcome"] in ("failed", "timeout", "not_runnable")]
+    return {
+        "regressions": [i for i in failing if i not in known],
+        "preexisting": [i for i in failing if i in known],
+        "fixed": sorted(known - set(failing)),
+    }
