@@ -30,7 +30,7 @@ _PATTERNS: list[tuple[str, re.Pattern[str], int | None]] = [
     ),
 ]
 
-_PLACEHOLDER_RE = re.compile(r"^(?:[A-Z][A-Z0-9_]*_REF|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^>]*>|\{\{.*\}\}|\[REDACTED.*)$")
+_PLACEHOLDER_RE = re.compile(r"^(?:[A-Z][A-Z0-9]*_[A-Z0-9_]+|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^>]*>|\{\{.*\}\}|\[REDACTED.*)$")
 
 
 @dataclass(frozen=True)
