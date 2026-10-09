@@ -1,0 +1,325 @@
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import click
+
+from devtools.commands.dev_cmd import _emit, _hash_of, _run_dir, _workdir
+from devtools.commands.init_cmd import _evidence_option, _project_option
+from devtools.commands.run_cmd import _fail, runs_root
+from devtools.runtime import scm_git
+from devtools.runtime.cifailure import DEFAULT_MAX_REPAIR_CYCLES, RepairJournal, classify
+from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
+from devtools.runtime.git import GitPort
+from devtools.runtime.gitlab_api import GitLabCi, GitLabScm
+from devtools.runtime.mrtemplate import render_mr
+from devtools.runtime.scope import check_no_relaxation
+from devtools.runtime.service import RunService
+from devtools.runtime.store import FileStateStore
+from devtools.runtime.units import UnitStore
+from devtools.runtime.workitem import load_gitlab_config
+
+DEFAULT_WAIT_SECONDS = 900
+POLL_SECONDS = 15
+TRANSPORT = None  # inyectable en tests; en producción se usa urllib
+
+
+def _service(root: Path) -> RunService:
+    return RunService(FileStateStore(runs_root(root)), git=GitPort(root))
+
+
+def _adapters(root: Path, env: str) -> tuple[GitLabScm, GitLabCi]:
+    try:
+        config = load_gitlab_config(root, env)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    return GitLabScm(config, dict(os.environ), TRANSPORT), GitLabCi(config, dict(os.environ), TRANSPORT)
+
+
+_env_option = click.option("--env", default="dev", show_default=True, help="Entorno en .devkit/environments/.")
+_cwd_option = click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+
+
+@click.group(name="integration")
+def integration() -> None:
+    """Integración: commits, push, MR y CI (Ola 4). Nunca fusiona ni toca la CI."""
+
+
+@integration.group("commit")
+def commit_group() -> None:
+    """Commits agrupados por unidad, sin --amend ni force."""
+
+
+@commit_group.command("plan")
+@click.argument("run_id")
+@_project_option
+@_cwd_option
+def commit_plan(run_id: str, project_dir: Path, cwd: Path | None) -> None:
+    root = project_dir.resolve()
+    units = UnitStore(_run_dir(root, run_id)).load()
+    click.echo(json.dumps(scm_git.plan_commits(_workdir(root, run_id, cwd), units), indent=2, ensure_ascii=False))
+
+
+@commit_group.command("run")
+@click.argument("run_id")
+@_project_option
+@_cwd_option
+@_evidence_option
+def commit_run(run_id: str, project_dir: Path, cwd: Path | None, evidence: bool) -> None:
+    """Un commit por unidad con cambios. Falla si hay cambios inesperados, secretos o binarios."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    work = _workdir(root, run_id, cwd)
+    service = _service(root)
+    units = UnitStore(_run_dir(root, run_id)).load()
+    plan = scm_git.plan_commits(work, units)
+    commits: list[dict[str, Any]] = []
+    try:
+        if plan["unexpected"]:
+            raise PolicyViolation(f"cambios fuera de las unidades del plan: {plan['unexpected']}")
+        for group in plan["groups"]:
+            key = f"commit:{group['unit']}"
+            existing = service.find_action(run_id, key)
+            if existing:
+                commits.append({"unit": group["unit"], "sha": existing["ref"], "duplicate": True})
+                continue
+            message = f"feat({group['unit']}): {group['title'] or group['unit']}\n\nAC: {', '.join(group['ac_refs'])}"
+            result = scm_git.commit_group(work, group, message)
+            service.record_action(run_id, "commit", key, result["sha"], f"AC {group['ac_refs']}")
+            commits.append({"unit": group["unit"], **result})
+        passed, summary = True, f"{len(commits)} commit(s) registrados"
+    except DevkitRuntimeError as exc:
+        passed, summary = False, str(exc)
+    _emit("commit_recorded", passed, "devtools-int-commit", _hash_of(commits, summary), started, summary, None,
+          evidence, commits)
+    if not passed:
+        raise SystemExit(1)
+
+
+@integration.command("push")
+@click.argument("run_id")
+@click.option("--branch", required=True)
+@click.option("--remote", default="origin", show_default=True)
+@click.option("--expected-remote-head", default=None, help="SHA esperado en el remoto (vacío = rama nueva).")
+@_project_option
+@_cwd_option
+@_evidence_option
+def push_cmd(run_id: str, branch: str, remote: str, expected_remote_head: str | None, project_dir: Path,
+             cwd: Path | None, evidence: bool) -> None:
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    work = _workdir(root, run_id, cwd)
+    service = _service(root)
+    try:
+        head = scm_git.run_git(work, "rev-parse", "HEAD").strip()
+        key = f"push:{branch}:{head}"
+        if service.find_action(run_id, key):
+            passed, summary = True, f"push de {head[:8]} ya registrado"
+        else:
+            result = scm_git.push(work, remote, branch, expected_remote_head or None)
+            service.record_action(run_id, "push", key, head, f"{remote}/{branch}")
+            passed, summary = True, "push realizado" if result["pushed"] else "el remoto ya tenía el commit"
+    except DevkitRuntimeError as exc:
+        passed, summary = False, str(exc)
+    _emit("push_recorded", passed, "devtools-int-push", _hash_of(branch, summary), started, summary, None, evidence)
+    if not passed:
+        raise SystemExit(1)
+
+
+@integration.command("mr")
+@click.argument("run_id")
+@click.option("--branch", required=True)
+@click.option("--target", default="develop", show_default=True)
+@click.option("--title", required=True)
+@click.option("--description-file", type=click.Path(dir_okay=False, path_type=Path), required=True)
+@click.option("--protection", type=click.Choice(["off", "warn", "block"]), default="warn", show_default=True,
+              help="Qué hacer si la rama destino no está protegida en el servidor.")
+@_env_option
+@_project_option
+@_evidence_option
+def mr_cmd(run_id: str, branch: str, target: str, title: str, description_file: Path, protection: str, env: str,
+           project_dir: Path, evidence: bool) -> None:
+    """Crea la MR en borrador o reutiliza la existente de esa rama (sin duplicados al reanudar)."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    service = _service(root)
+    try:
+        scm, _ = _adapters(root, env)
+        if protection != "off":
+            info = scm.protection(target)
+            if info["known"] and not info["protected"]:
+                if protection == "block":
+                    raise PolicyViolation(f"la rama {target} no está protegida en el servidor")
+                click.echo(f"aviso: la rama {target} no está protegida en el servidor", err=True)
+        description = description_file.read_text(encoding="utf-8")
+        mr = scm.create_change_request(branch, target, title, description, draft=True)
+        service.record_action(run_id, "mr", f"mr:{branch}", None, mr.url)
+        passed, summary = True, f"MR !{mr.id} {mr.url} (borrador={mr.draft})"
+    except DevkitRuntimeError as exc:
+        passed, summary = False, str(exc)
+    _emit("mr_recorded", passed, "devtools-int-mr", _hash_of(branch, summary), started, summary, None, evidence)
+    if not passed:
+        raise SystemExit(1)
+
+
+@integration.group("ci")
+def ci_group() -> None:
+    """Estado, fallos y reintento del pipeline, correlados por SHA."""
+
+
+def _pipeline(root: Path, env: str, branch: str, sha: str):
+    _, ci = _adapters(root, env)
+    return ci, ci.pipeline_for_sha(branch, sha)
+
+
+@ci_group.command("status")
+@click.option("--branch", required=True)
+@click.option("--sha", required=True)
+@click.option("--wait", "wait_seconds", type=int, default=0, help="Espera hasta N segundos a que termine.")
+@_env_option
+@_project_option
+@_evidence_option
+def ci_status(branch: str, sha: str, wait_seconds: int, env: str, project_dir: Path, evidence: bool) -> None:
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    deadline = time.monotonic() + wait_seconds
+    try:
+        while True:
+            _, pipeline = _pipeline(root, env, branch, sha)
+            if pipeline is not None and pipeline.finished or time.monotonic() >= deadline:
+                break
+            time.sleep(POLL_SECONDS)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if pipeline is None:
+        summary, passed = f"sin pipeline para {sha[:8]}", False
+    else:
+        summary, passed = f"pipeline {pipeline.id}: {pipeline.status}", pipeline.status == "success"
+    _emit("ci_green", passed, "devtools-int-ci", _hash_of(branch, sha, summary), started, summary, None, evidence)
+    if not passed:
+        raise SystemExit(1)
+
+
+@ci_group.command("failures")
+@click.option("--branch", required=True)
+@click.option("--sha", required=True)
+@click.option("--changed-file", "changed", multiple=True)
+@_env_option
+@_project_option
+def ci_failures(branch: str, sha: str, changed: tuple[str, ...], env: str, project_dir: Path) -> None:
+    """Jobs fallidos con su clasificación; las trazas salen redactadas y son datos no fiables."""
+    root = project_dir.resolve()
+    try:
+        ci, pipeline = _pipeline(root, env, branch, sha)
+        if pipeline is None:
+            raise click.ClickException(f"sin pipeline para {sha[:8]}")
+        out = [{"job": j.name, "stage": j.stage, **classify(j.name, j.stage, j.log, list(changed)), "log_tail": j.log[-1500:]}
+               for j in ci.failed_jobs(pipeline.id)]
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(json.dumps(out, indent=2, ensure_ascii=False))
+
+
+@ci_group.command("retry")
+@click.argument("run_id")
+@click.option("--branch", required=True)
+@click.option("--sha", required=True)
+@_env_option
+@_project_option
+def ci_retry(run_id: str, branch: str, sha: str, env: str, project_dir: Path) -> None:
+    """Un reintento por SHA y causa transitoria; no se reintenta dos veces el mismo pipeline."""
+    root = project_dir.resolve()
+    service = _service(root)
+    key = f"ci-retry:{sha}"
+    try:
+        if service.find_action(run_id, key):
+            raise PolicyViolation("ya se reintentó el pipeline de este SHA: escalar en lugar de repetir")
+        ci, pipeline = _pipeline(root, env, branch, sha)
+        if pipeline is None:
+            raise click.ClickException(f"sin pipeline para {sha[:8]}")
+        result = ci.retry_pipeline(pipeline.id)
+        service.record_action(run_id, "comment", key, None, f"retry {pipeline.id}")
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"reintento lanzado: pipeline {result.id} ({result.status})")
+
+
+@integration.group("repair")
+def repair_group() -> None:
+    """Bucle acotado de CI_REPAIR con diario."""
+
+
+@repair_group.command("record")
+@click.argument("run_id")
+@click.option("--job", "gate", required=True)
+@click.option("--root-cause", required=True)
+@click.option("--hypothesis", required=True)
+@click.option("--change", required=True)
+@click.option("--evidence-text", "evidence_text", required=True)
+@click.option("--result", type=click.Choice(["passed", "failed"]), required=True)
+@click.option("--max-cycles", type=int, default=DEFAULT_MAX_REPAIR_CYCLES, show_default=True)
+@_project_option
+def repair_record(run_id: str, gate: str, root_cause: str, hypothesis: str, change: str, evidence_text: str,
+                  result: str, max_cycles: int, project_dir: Path) -> None:
+    root = project_dir.resolve()
+    try:
+        entry = RepairJournal(_run_dir(root, run_id), max_cycles).record(
+            gate=gate, root_cause=root_cause, hypothesis=hypothesis, change=change, evidence=evidence_text,
+            result=result)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"ciclo {entry['n']} registrado ({entry['result']})")
+
+
+@repair_group.command("status")
+@click.argument("run_id")
+@click.option("--max-cycles", type=int, default=DEFAULT_MAX_REPAIR_CYCLES, show_default=True)
+@click.option("--base", default="HEAD~1", show_default=True)
+@click.option("--check-no-relaxation", "check_relax", is_flag=True,
+              help="Verifica que la reparación no relaja CI, umbrales ni tests.")
+@_project_option
+@_cwd_option
+@_evidence_option
+def repair_status(run_id: str, max_cycles: int, base: str, check_relax: bool, project_dir: Path, cwd: Path | None,
+                  evidence: bool) -> None:
+    """Gate repair_verified: el último ciclo pasó, sin escalado ni relajación de calidad."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    status = RepairJournal(_run_dir(root, run_id), max_cycles).status()
+    problems = []
+    if check_relax:
+        problems = check_no_relaxation(_workdir(root, run_id, cwd), base)["findings"]
+    passed = status["resolved"] and not status["escalate"] and not problems
+    summary = (f"reparación {'verificada' if passed else 'no verificada'}: {status['iterations']}/{status['limit']} "
+               f"ciclos" + (f"; {status['reason']}" if status["reason"] else "")
+               + (f"; relajación detectada: {len(problems)}" if problems else ""))
+    _emit("repair_verified", passed, "devtools-int-repair", _hash_of(status["summary"], problems), started, summary,
+          None, evidence, status)
+    if not passed:
+        raise SystemExit(1)
+
+
+@integration.command("render-mr")
+@click.argument("run_id")
+@click.option("--branch", required=True)
+@click.option("--validation", multiple=True)
+@click.option("--decision", multiple=True)
+@click.option("--risk", multiple=True)
+@click.option("--work-item", default=None)
+@_project_option
+@_cwd_option
+def render_mr_cmd(run_id: str, branch: str, validation: tuple[str, ...], decision: tuple[str, ...],
+                  risk: tuple[str, ...], work_item: str | None, project_dir: Path, cwd: Path | None) -> None:
+    """Descripción de MR v2 en stdout."""
+    root = project_dir.resolve()
+    state = FileStateStore(runs_root(root)).load(run_id)
+    head = scm_git.run_git(_workdir(root, run_id, cwd), "rev-parse", "HEAD").strip()
+    units = UnitStore(_run_dir(root, run_id)).load()
+    plan = getattr(state, "plan_hash", None)
+    click.echo(render_mr(run_id, branch, head, plan, units, list(validation), list(decision), list(risk),
+                         work_item=work_item), nl=False)
