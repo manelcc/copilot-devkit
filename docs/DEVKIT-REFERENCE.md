@@ -186,6 +186,20 @@ Los symlinks ya existentes se omiten sin error; sólo se crean los nuevos.
 |---|---|
 | `devkit-development-lifecycle-orchestrator` | Orquestador del ciclo de desarrollo guiado con planificación, consulta experta, quality gates y decisiones interactivas; garantiza trazabilidad y adaptabilidad al código existente |
 
+### Runtime agéntico (`devtools run`)
+
+Además del ciclo por chat, el CLI `devtools` ofrece un runtime con estado, gates y aprobaciones. Se activa por proyecto con `lifecycle.mode` en `.devkit/project.yaml` (`legacy` | `shadow` | `runtime`).
+
+| Área | Agente | Skill | Comandos principales |
+|---|---|---|---|
+| INIT | `devkit-initialization-specialist` | `devkit-run-initialization` | `devtools workitem`, `baseline`, `context`, `plan`, `skills`, `stack detect` |
+| DEV | `devkit-development-specialist` | `devkit-run-development` | `devtools workspace`, `unit`, `gate`, `findings`, `correction` |
+| INT | `devkit-integration-specialist` | `devkit-run-integration` | `devtools integration` |
+| QA | `devkit-qa-specialist` | `devkit-run-qa` | `devtools qa` |
+
+Transversales: `devtools run metrics|trace|events|event`, `devtools eval run`, `devtools policy`, `devtools secrets scan`, `devtools repo audit`.
+Migración y reversión: `devtools config migrate [--write]` genera `project.yaml` desde `.github/devkit-project.config.md`; `devtools config set-mode legacy` vuelve al ciclo por chat sin perder configuración. Diseño: `docs/agentic-architecture/`.
+
 ### Instrucción de Copilot
 
 | Fichero | Alcance |
