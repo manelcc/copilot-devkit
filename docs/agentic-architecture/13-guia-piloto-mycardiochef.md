@@ -16,7 +16,7 @@ devtools config migrate --project-dir <repo> --write
 devtools config set-mode shadow --project-dir <repo>
 devtools repo audit                                     # en copilot-devkit: 0 hallazgos
 ```
-Crea `.devkit/environments/dev.yaml` con `provider: gitlab|github`, el proyecto/repo y `token_ref` (nombre de la variable, nunca el valor). Verifica con `devtools run start` en una rama `feature/…` (nunca en `develop`).
+Crea `.devkit/environments/dev.yaml` con `provider: gitlab|github`, el proyecto/repo y `token_ref` (nombre de la variable, nunca el valor). Verifica con `devtools run start --us <id> --create-branch` (INIT crea `feature/…` desde `develop`; nunca se arranca un run en `develop`).
 
 ## 2. Fase shadow (1.ª US)
 - El ciclo legado sigue mandando; el runtime solo registra: `run checkpoint` tras cada fase.

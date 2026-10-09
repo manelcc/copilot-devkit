@@ -101,6 +101,10 @@ def run(ctx: click.Context, project_dir: Path) -> None:
 @run.command("start")
 @click.option("--us", "work_item", required=True, help="Identificador de la User Story.")
 @click.option("--branch", default=None, help="Rama de trabajo (por defecto, la rama actual de git).")
+@click.option("--create-branch", is_flag=True,
+              help="INIT crea `feature/us-<id>[-<slug>]` desde --base y arranca el run en ella.")
+@click.option("--base", default="develop", show_default=True, help="Rama local de partida con --create-branch.")
+@click.option("--slug", default="", help="Descripción corta para el nombre de la rama (con --create-branch).")
 @click.option(
     "--area", type=click.Choice(sorted(machine.AREA_ALIASES)), default="initialization", show_default=True,
     help="Área en la que empezar. Distinta de initialization exige --adopt.",
@@ -111,24 +115,37 @@ def run(ctx: click.Context, project_dir: Path) -> None:
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
 def start_cmd(
-    ctx: click.Context, work_item: str, branch: str | None, area: str, adopt: bool, reason: str,
-    mr: str | None, as_json: bool,
+    ctx: click.Context, work_item: str, branch: str | None, create_branch: bool, base: str, slug: str,
+    area: str, adopt: bool, reason: str, mr: str | None, as_json: bool,
 ) -> None:
     """Crea un run. Se niega en ramas protegidas o si el agente está desactivado."""
+    from devtools.runtime import branching
     project_dir = ctx.obj["project_dir"]
+    if create_branch and branch:
+        raise click.ClickException("--create-branch y --branch son excluyentes")
+    if create_branch and machine.AREA_ALIASES[area] != machine.AREA_ALIASES["initialization"]:
+        raise click.ClickException("--create-branch solo se usa al empezar en initialization")
+    created: str | None = None
+    previous = ""
     try:
         settings = load_settings(project_dir)
+        if create_branch:
+            previous = _current_branch(project_dir)
+            created = branching.create_feature_branch(project_dir, work_item, slug, base)
         state = _service(ctx).start(
-            work_item, branch or _current_branch(project_dir), settings,
+            work_item, created or branch or _current_branch(project_dir), settings,
             area=machine.AREA_ALIASES[area], adopt=adopt, reason=reason, mr=mr,
         )
     except DevkitRuntimeError as exc:
+        if created:
+            branching.discard_branch(project_dir, created, previous)
         raise _fail(exc) from exc
-    text = f"Run creado: {state.run_id}\nPrimer step: {state.current_state}"
+    text = (f"Rama creada: {created} (desde {base})\n" if created else "") + f"Run creado: {state.run_id}\nPrimer step: {state.current_state}"
     if adopt:
         text += (f"\nADOPTADO: {len(state.adoption['unverified_steps'])} steps previos sin verificar; "
                  f"evidencia exigida: {', '.join(state.adoption['required_evidence'])}")
-    _emit({"run_id": state.run_id, "current_state": state.current_state, "adoption": state.adoption}, as_json, text)
+    _emit({"run_id": state.run_id, "current_state": state.current_state, "adoption": state.adoption,
+           "branch": state.branch, "branch_created": bool(created)}, as_json, text)
 
 
 @run.command("status")

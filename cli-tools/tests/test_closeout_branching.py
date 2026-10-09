@@ -1,0 +1,83 @@
+"""INIT crea la rama de feature (`run start --create-branch`)."""
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from devtools.cli import main
+from devtools.runtime.branching import feature_branch_name
+from devtools.runtime.errors import ValidationError
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=root, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    git(tmp_path, "init", "-q", "-b", "develop")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "i")
+    return tmp_path
+
+
+def start(repo: Path, *extra: str):
+    return CliRunner().invoke(main, ["run", "--project-dir", str(repo), "start", "--us", "US-123", "--json", *extra])
+
+
+@pytest.mark.parametrize("us,slug,expected", [
+    ("US-123", "", "feature/us-123"),
+    ("123", "Login con huella!", "feature/us-123-login-con-huella"),
+    ("#45", "x", "feature/us-45-x"),
+])
+def test_branch_name(us: str, slug: str, expected: str) -> None:
+    assert feature_branch_name(us, slug) == expected
+
+
+def test_invalid_id_rejected() -> None:
+    with pytest.raises(ValidationError):
+        feature_branch_name("!!!", "")
+
+
+def test_start_on_develop_without_flag_is_still_refused(repo: Path) -> None:
+    assert start(repo).exit_code != 0 and git(repo, "branch", "--show-current") == "develop"
+
+
+def test_create_branch_from_develop_starts_run(repo: Path) -> None:
+    result = start(repo, "--create-branch", "--slug", "login")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["branch"] == "feature/us-123-login" and data["branch_created"] is True
+    assert git(repo, "branch", "--show-current") == "feature/us-123-login"
+
+
+def test_dirty_tree_blocks_branch_creation(repo: Path) -> None:
+    (repo / "a.txt").write_text("x")
+    git(repo, "add", "a.txt")
+    assert start(repo, "--create-branch").exit_code != 0
+    assert git(repo, "branch", "--show-current") == "develop"
+
+
+def test_existing_branch_is_not_overwritten(repo: Path) -> None:
+    git(repo, "branch", "feature/us-123")
+    result = start(repo, "--create-branch")
+    assert result.exit_code != 0 and "ya existe" in result.output
+
+
+def test_missing_base_and_exclusive_flags(repo: Path) -> None:
+    assert "no existe" in start(repo, "--create-branch", "--base", "nope").output
+    assert start(repo, "--create-branch", "--branch", "feature/x").exit_code != 0
+
+
+def test_failed_run_start_rolls_branch_back(repo: Path) -> None:
+    (repo / ".devkit").mkdir()
+    (repo / ".devkit" / "project.yaml").write_text("agent:\n  enabled: false\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "cfg")
+    assert start(repo, "--create-branch").exit_code != 0
+    assert git(repo, "branch", "--show-current") == "develop"
+    assert "feature/us-123" not in git(repo, "branch", "--list")
