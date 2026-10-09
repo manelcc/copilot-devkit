@@ -144,3 +144,27 @@ Pendiente: versión y licencia del binario del CLI; comportamiento de `layout` c
 
 - Disponibilidad de emuladores/simuladores en CI y en máquinas locales (ADR-006).
 - Coste de E2E: limitar a recorridos críticos y medir duración.
+
+## 11. Estado de implementación (Ola 5)
+
+| WP | Estado | Dónde |
+|---|---|---|
+| 07.1 | Hecho | `runtime/qa.py` (`validate_matrix`, `validate_report`, defecto); enlazan AC ↔ caso ↔ resultado |
+| 07.2 | Hecho | `qa plan` / `qa.build_plan`: un caso por AC, riesgo justificado |
+| 07.3 | Hecho | `qa.select_layer` + `qa.approved_frameworks`: no admite frameworks no aprobados |
+| 07.4 | Hecho (simulado) | `runtime/devicerunner.py` `AndroidRunner` (CLI `android` + adb, lista blanca de `input`); limpieza en `run abort` |
+| 07.5 | Hecho (simulado) | `IosRunner` (`simctl`, `xcodebuild test`); sin volcado de UI por CLI (ADR-012) |
+| 07.6 | Hecho | skill del ciclo: en modo `runtime` F/G pasan a `devkit-run-qa`; smoke local mínimo sigue en DEV.GATES |
+| 07.7 | Hecho (reglas) | `qa.classify_failure`, flakiness por resultados mixtos con seed fija; sin dataset medido (08) |
+| 07.8 | Hecho | `qa execute` genera `defects/*.md`; `qa regression propose` descarta duplicados por capa y AC |
+| 07.9 | Hecho | agente `devkit-qa-specialist`, skill `devkit-run-qa` |
+| 07.10 | Hecho | `runtime/journey.py`: parser XML (sin DOCTYPE/ENTITY) y conversión a `execution-report` |
+| 07.11 | Hecho | `journey.build_replay` (selectores en vez de coordenadas, lista blanca) y `replay_is_stable` |
+| 07.12 | Hecho | `qa regression promote` exige la aprobación `promote_regression` ligada a los casos |
+| 07.13 / 07.14 | 07.13 hecho; 07.14 pendiente | validar el MCP de Xcode requiere un Xcode real |
+
+Gates con evidencia: `qa_plan`, `qa_cases`, `qa_execution`, `regression_proposal`.
+
+**Límites conocidos:** los runners solo se ejercitaron con un ejecutor simulado: no hay emulador, simulador, `android`
+CLI ni `xcodebuild` reales en la verificación. Triage solo por reglas. No hay ejecutor automático de journeys T3
+(lo interpreta el agente y se convierte con `qa journey report`). `qa.approved_frameworks` debe configurarse por proyecto.
