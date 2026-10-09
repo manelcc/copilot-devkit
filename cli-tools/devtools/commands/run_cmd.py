@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import click
+
+from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
+from devtools.runtime.projectconfig import load_settings
+from devtools.runtime.service import RunService
+from devtools.runtime.store import FileStateStore
+
+
+def runs_root(project_dir: Path) -> Path:
+    return Path(project_dir) / ".devkit" / "runs"
+
+
+def _service(ctx: click.Context) -> RunService:
+    return RunService(FileStateStore(runs_root(ctx.obj["project_dir"])))
+
+
+def _fail(exc: DevkitRuntimeError) -> click.ClickException:
+    if isinstance(exc, (ValidationError, TransitionError)):
+        return click.ClickException("\n".join(f"- {p}" for p in exc.problems))
+    return click.ClickException(str(exc))
+
+
+def _emit(data: Any, as_json: bool, text: str) -> None:
+    click.echo(json.dumps(data, ensure_ascii=False, indent=2) if as_json else text)
+
+
+def _current_branch(project_dir: Path) -> str:
+    # symbolic-ref funciona también en un repo sin commits; falla con HEAD desacoplado.
+    try:
+        out = subprocess.run(
+            ["git", "symbolic-ref", "--short", "-q", "HEAD"],
+            cwd=project_dir, capture_output=True, text=True, check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise click.ClickException(
+            "no se pudo determinar la rama actual (¿HEAD desacoplado o no es un repo git?); indícala con --branch"
+        ) from exc
+    return out.stdout.strip()
+
+
+def _resolve_run_id(service: RunService, run_id: str | None) -> str:
+    if run_id:
+        return run_id
+    try:
+        return service.latest_open_run()
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+
+
+def _status_text(s: dict[str, Any]) -> str:
+    lines = [
+        f"Run:        {s['run_id']}  (US {s['work_item']}, rama {s['branch']})",
+        f"Estado:     {s['status']}",
+        f"Posición:   {s['area']} / {s['step']}  (intento {s['attempt']})",
+        f"Completados: {s['completed_steps']} steps",
+        f"Último checkpoint seguro: {s['last_safe_checkpoint'] or '-'}",
+    ]
+    if s["open_blockers"]:
+        lines.append("Bloqueos abiertos:")
+        lines += [f"  - [{b['code']}] {b['description']} ({b['state']})" for b in s["open_blockers"]]
+    if s["pending_items"]:
+        lines.append("Pendiente:")
+        lines += [f"  - {item}" for item in s["pending_items"]]
+    if s["resume_hint"]:
+        lines.append(f"Para reanudar: {s['resume_hint']}")
+    return "\n".join(lines)
+
+
+@click.group(name="run")
+@click.option(
+    "--project-dir", type=click.Path(file_okay=False, path_type=Path), default=Path("."),
+    show_default=True, help="Raíz del proyecto (contiene .devkit/).",
+)
+@click.pass_context
+def run(ctx: click.Context, project_dir: Path) -> None:
+    """Ejecuciones del ciclo agéntico: estado persistente, checkpoints y reanudación."""
+    ctx.obj = {"project_dir": project_dir.resolve()}
+
+
+@run.command("start")
+@click.option("--us", "work_item", required=True, help="Identificador de la User Story.")
+@click.option("--branch", default=None, help="Rama de trabajo (por defecto, la rama actual de git).")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def start_cmd(ctx: click.Context, work_item: str, branch: str | None, as_json: bool) -> None:
+    """Crea un run. Se niega en ramas protegidas o si el agente está desactivado."""
+    project_dir = ctx.obj["project_dir"]
+    try:
+        settings = load_settings(project_dir)
+        state = _service(ctx).start(work_item, branch or _current_branch(project_dir), settings)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    _emit(
+        {"run_id": state.run_id, "current_state": state.current_state},
+        as_json, f"Run creado: {state.run_id}\nPrimer step: {state.current_state}",
+    )
+
+
+@run.command("status")
+@click.argument("run_id", required=False)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def status_cmd(ctx: click.Context, run_id: str | None, as_json: bool) -> None:
+    """Dónde estaba el trabajo y qué queda pendiente (por defecto, el último run abierto)."""
+    service = _service(ctx)
+    try:
+        info = service.status(_resolve_run_id(service, run_id))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    _emit(info, as_json, _status_text(info))
+
+
+@run.command("next")
+@click.argument("run_id", required=False)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def next_cmd(ctx: click.Context, run_id: str | None, as_json: bool) -> None:
+    """Contrato del step actual: gates exigidos y transiciones permitidas."""
+    service = _service(ctx)
+    try:
+        info = service.next_info(_resolve_run_id(service, run_id))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    text = (
+        f"Step actual: {info['current_state']} (run {info['status']})\n"
+        f"Gates exigidos: {', '.join(info['required_gates']) or '-'}\n"
+        f"Si supera:  {', '.join(info['allowed_next']['passed']) or '-'}\n"
+        f"Si falla:   {', '.join(info['allowed_next']['failed']) or 'repite el step'}"
+    )
+    _emit(info, as_json, text)
+
+
+@run.command("checkpoint")
+@click.argument("run_id")
+@click.option("--result", "result_path", required=True, help="Fichero JSON con el StepResult, o '-' para stdin.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def checkpoint_cmd(ctx: click.Context, run_id: str, result_path: str, as_json: bool) -> None:
+    """Registra el resultado de un step; el motor de gates acepta o rechaza la transición."""
+    try:
+        raw = sys.stdin.read() if result_path == "-" else Path(result_path).read_text(encoding="utf-8")
+        payload = json.loads(raw)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise click.ClickException(f"no se pudo leer el resultado: {exc}") from exc
+    service = _service(ctx)
+    try:
+        state = service.checkpoint(run_id, payload)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    data = {"run_id": state.run_id, "status": state.status, "current_state": state.current_state,
+            "checkpoint": state.checkpoints[-1]["id"]}
+    _emit(data, as_json, f"Checkpoint {data['checkpoint']} aceptado. Run {state.status}; ahora en {state.current_state}")
+
+
+def _control(name: str, help_text: str, with_text: str) -> None:
+    @run.command(name, help=help_text)
+    @click.argument("run_id", required=False)
+    @click.option(with_text, "text", default="", help="Motivo o nota (queda en el registro de eventos).")
+    @click.pass_context
+    def command(ctx: click.Context, run_id: str | None, text: str) -> None:
+        service = _service(ctx)
+        try:
+            target = _resolve_run_id(service, run_id)
+            if name == "pause":
+                state = service.pause(target, text)
+            elif name == "resume":
+                state = service.resume(target, text)
+            else:
+                state = service.abort(target, text)
+        except DevkitRuntimeError as exc:
+            raise _fail(exc) from exc
+        click.echo(f"Run {state.run_id}: {state.status} ({state.current_state})")
+
+
+_control("pause", "Pausa un run activo.", "--note")
+_control("resume", "Reanuda un run pausado o bloqueado.", "--note")
+_control("abort", "Cancela un run (estado terminal).", "--reason")
+
+
+@run.command("list")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def list_cmd(ctx: click.Context, as_json: bool) -> None:
+    """Runs del proyecto, del más reciente al más antiguo."""
+    runs = _service(ctx).list_runs()
+    if as_json:
+        click.echo(json.dumps(runs, ensure_ascii=False, indent=2))
+        return
+    if not runs:
+        click.echo("No hay runs.")
+        return
+    for item in runs:
+        where = f"{item['area']}/{item['step']}" if "area" in item else item.get("error", "")
+        click.echo(f"{item['run_id']:<40} {item['status']:<10} {where}")
