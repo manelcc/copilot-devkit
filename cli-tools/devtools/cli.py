@@ -8,6 +8,7 @@ from devtools.commands.promote import promote
 from devtools.commands.run_cmd import run
 from devtools.commands.policy_cmd import policy
 from devtools.commands.secrets_cmd import secrets
+from devtools.commands.stack_cmd import capabilities, project, stack
 
 
 @click.group()
@@ -24,3 +25,6 @@ main.add_command(promote)
 main.add_command(run)
 main.add_command(policy)
 main.add_command(secrets)
+main.add_command(stack)
+main.add_command(project)
+main.add_command(capabilities)
