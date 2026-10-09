@@ -120,6 +120,11 @@ def load_gitlab_config(project_dir: Path, env: str) -> GitLabConfig:
         data = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
         raise ValidationError([f"{path.name} no es YAML válido: {exc}"]) from exc
+    provider = str(data.get("provider", "gitlab")).strip().lower() if isinstance(data, dict) else "gitlab"
+    if provider == "github":
+        raise WorkItemUnavailable("provider 'github' pendiente de implementar; de momento solo 'gitlab'")
+    if provider != "gitlab":
+        raise ValidationError([f"{path.name}: provider '{provider}' no soportado (gitlab; github pendiente)"])
     section = data.get("gitlab") if isinstance(data, dict) else None
     if not isinstance(section, dict):
         raise ValidationError([f"{path.name}: falta la sección gitlab"])

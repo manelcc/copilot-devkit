@@ -88,6 +88,18 @@ def test_gitlab_config_validation(tmp_path: Path) -> None:
         load_gitlab_config(tmp_path, "../etc")
 
 
+def test_provider_selection(tmp_path: Path) -> None:
+    body = "gitlab:\n  url: https://g.example.com\n  project: a\n  token_ref: GL_TOKEN\n"
+    write_env(tmp_path, "provider: gitlab\n" + body, "ok")
+    assert load_gitlab_config(tmp_path, "ok").token_ref == "GL_TOKEN"
+    write_env(tmp_path, "provider: github\n" + body, "gh")
+    with pytest.raises(WorkItemUnavailable, match="pendiente"):
+        load_gitlab_config(tmp_path, "gh")
+    write_env(tmp_path, "provider: jira\n" + body, "jira")
+    with pytest.raises(ValidationError, match="no soportado"):
+        load_gitlab_config(tmp_path, "jira")
+
+
 def test_gitlab_config_rejects_embedded_secret(tmp_path: Path) -> None:
     secret = "glpat-" + "a1B2c3D4e5F6g7H8i9J0"
     write_env(tmp_path, f"gitlab:\n  url: https://g.example.com\n  project: a\n  token_ref: X\n  token: {secret}\n")

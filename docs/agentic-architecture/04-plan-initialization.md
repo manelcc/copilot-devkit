@@ -124,6 +124,22 @@ Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiest
 
 Los tres comandos emiten evidencia (`--evidence`) para los gates `stack_detection`, `project_inventory` y `capability_manifest`, con `--output` para guardar el artefacto y enlazarlo como `artifact_uri`. Límite conocido: la detección es heurística por texto de build y código; los módulos sin señales se marcan `unknown` y no se asume perfil.
 
+### Configuración y alcance de proveedores
+
+Nada va fijo en el código. Por entorno, en `.devkit/environments/<env>.yaml` (sin secretos):
+
+```yaml
+provider: gitlab        # gitlab | github (pendiente)
+gitlab:
+  url: https://gitlab.com
+  project: grupo/subgrupo/proyecto   # ruta o id numérico
+  token_ref: GITLAB_TOKEN            # nombre de la variable de entorno, nunca el valor
+```
+
+- Origen de skills remotas: lista `skills.allowed_origins` en `.devkit/project.yaml` (se suma a la lista por defecto). `GITHUB_TOKEN` es opcional.
+- Baseline: `baseline.commands` en `.devkit/project.yaml`.
+- **Alcance**: la fuente de US soportada es GitLab Issues. `provider: github` devuelve `BLOCKED` con "pendiente de implementar"; queda para una ola posterior.
+
 ## 7. Criterios de aceptación del área
 
 - Reanudación correcta tras interrupción en cada step.
