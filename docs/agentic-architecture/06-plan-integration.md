@@ -91,3 +91,25 @@ Fase A: polling con backoff y timeout (sin infraestructura nueva), disparado por
 
 - Permisos de token excesivos: scopes mínimos por adaptador y verificación al inicio.
 - Pipelines de MR no configurados por defecto en algunos proveedores: se detecta en precondición, no se corrige desde el agente.
+
+## 11. Estado de implementación (Ola 4)
+
+| WP | Estado | Dónde |
+|---|---|---|
+| 06.1 | Hecho | `runtime/ports.py` (puertos `ScmPort`/`CiPort`, `contract_problems`); contrato ejercitado en `tests/test_ola4_integration.py` |
+| 06.2 | Hecho | `runtime/scm_git.py`: commit por unidad con AC, bloqueo de secretos/binarios/config de CI, push sin force con `expected_remote_head` |
+| 06.3 | Hecho (fake) | `runtime/gitlab_api.py` `GitLabScm`: búsqueda por rama, sin MR duplicada, borrador con prefijo `Draft:` (válido en todas las versiones) |
+| 06.4 | Hecho (fake) | `GitLabCi`: pipeline por SHA, jobs `scope[]=failed`, trazas redactadas, retry con 409/429 |
+| 06.5 | Hecho (solo reglas) | `runtime/cifailure.py`; sin apoyo LLM ni dataset etiquetado (08) |
+| 06.6 | Hecho | `RepairJournal` (límite 3, misma causa → escalar); `integration repair status --check-no-relaxation` |
+| 06.7 | Hecho | `runtime/mrtemplate.py` y `integration render-mr` |
+| 06.8 | Hecho | `integration mr --protection off|warn|block` |
+| 06.9 | Diferido | GitHub y Azure DevOps (ADR-007); los puertos no asumen GitLab |
+| 06.10 | Hecho | agente `devkit-integration-specialist`, skill `devkit-run-integration` |
+
+Gates con evidencia: `commit_recorded`, `push_recorded`, `mr_recorded`, `ci_green`, `repair_verified`.
+
+**Límites conocidos:** los adaptadores GitLab se probaron con transporte simulado, no contra un GitLab real ni con
+un pipeline real; el flujo de reanudación se apoya en `action check/record` y en la búsqueda de MR por rama
+(`run start --area INT --adopt --mr`), sin comando `run wait-ci` propio (se usa `integration ci status --wait`);
+sin webhooks; el clasificador es heurístico.

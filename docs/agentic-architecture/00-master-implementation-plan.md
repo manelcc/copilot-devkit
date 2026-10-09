@@ -130,7 +130,7 @@ Fuente única de seguimiento. El detalle por WP vive en la sección "Estado de i
 | 1 | 02, 03 | Cerrada con excepciones (en `develop` local) | `feature/agentic-runtime-foundation` · `b873e2f` | `run gate`, `run export`, `.gitignore` de scaffold (WP-02.8), JSON Schema (WP-02.1); WP-03.7 a 03.14 salvo redactor y aprobaciones |
 | 2 | 04 (+10) | Cerrada (en `develop` local); verificada contra GitLab y GitHub reales | `feature/agentic-ola2-initialization` | Aprobación interactiva del plan sin ejercitar; proveedor `github` para US; JSON Schemas publicados |
 | 3 | 05 (+10) | Cerrada (en `develop` local) | `feature/agentic-ola3-development` | Ver 05 §7b: sin Gradle/Xcode/emulador reales; gates sin sandbox de SO |
-| 4 | 06 (+10) | Iniciada (rama creada, sin código) | `feature/agentic-ola4-integration` | Ver 06 |
+| 4 | 06 (+10) | Implementada en rama (pendiente de integrar) | `feature/agentic-ola4-integration` | Ver 06 §11: adaptadores GitLab solo con transporte simulado; GitHub/Azure diferidos |
 | 5 a 7 | 07, 09 | No iniciadas | — | — |
 | 6 | 08 | Transversal; sin escenarios aún | — | — |
 
