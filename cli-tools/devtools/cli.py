@@ -9,6 +9,7 @@ from devtools.commands.run_cmd import run
 from devtools.commands.policy_cmd import policy
 from devtools.commands.secrets_cmd import secrets
 from devtools.commands.stack_cmd import capabilities, project, stack
+from devtools.commands.dev_cmd import correction, decision, findings, gate, unit, workspace
 from devtools.commands.init_cmd import baseline, config, context, plan, skills, workitem
 
 
@@ -35,3 +36,5 @@ main.add_command(context)
 main.add_command(plan)
 main.add_command(skills)
 main.add_command(config)
+for _group in (workspace, unit, gate, findings, decision, correction):
+    main.add_command(_group)

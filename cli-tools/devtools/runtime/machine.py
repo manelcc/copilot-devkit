@@ -36,7 +36,7 @@ DEFAULT_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "INIT.CONTEXT": ("project_context",),
     "INIT.PLAN": ("plan_traceability",),
     "DEV.PREPARE": ("plan_current",),
-    "DEV.IMPLEMENT": ("scope",),
+    "DEV.IMPLEMENT": ("scope", "no_quality_relaxation"),
     "DEV.GATES": ("build", "static_analysis", "unit_tests", "secrets_scan"),
     "INT.COMMIT": ("commit_recorded",),
     "INT.PUSH": ("push_recorded",),

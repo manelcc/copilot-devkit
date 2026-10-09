@@ -1,0 +1,479 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import click
+
+from devtools.commands.init_cmd import _evidence_option, _project_option, _read_json
+from devtools.commands.run_cmd import _fail, runs_root
+from devtools.runtime.access import AccessRules, RULES_RELATIVE_PATH
+from devtools.runtime.devloop import DEFAULT_MAX_ITERATIONS, CorrectionJournal
+from devtools.runtime.devsmoke import load_smoke_steps, run_device_smoke, touches_ui
+from devtools.runtime.errors import DevkitRuntimeError, ValidationError
+from devtools.runtime.evidence import build_evidence
+from devtools.runtime.findings import DecisionStore, evaluate_findings, load_findings
+from devtools.runtime.gaterun import GATES, load_gate_spec, run_gate
+from devtools.runtime.git import GitPort
+from devtools.runtime.plan import plan_hash, validate_plan
+from devtools.runtime.scope import changed_files, check_no_relaxation, check_scope
+from devtools.runtime.stacks import PROFILES
+from devtools.runtime.stackdetect import detect_stacks
+from devtools.runtime.store import FileStateStore
+from devtools.runtime.units import UnitStore, units_from_plan, validate_units
+from devtools.runtime.workitem import check_stale
+from devtools.runtime.workspace import Workspace, diff_hash
+
+EXIT_DEGRADED = 3
+
+
+def _run_dir(root: Path, run_id: str) -> Path:
+    path = runs_root(root) / run_id
+    if not path.is_dir():
+        raise click.ClickException(f"el run {run_id} no existe en {root}")
+    return path
+
+
+def _workdir(root: Path, run_id: str, cwd: Path | None) -> Path:
+    if cwd is not None:
+        return cwd.resolve()
+    workspace = Workspace(root, run_id)
+    return workspace.path if workspace.exists() else root
+
+
+def _base(root: Path, run_id: str, base: str | None) -> str:
+    if base:
+        return base
+    try:
+        return FileStateStore(runs_root(root)).load(run_id).head_sha or "HEAD"
+    except DevkitRuntimeError:
+        return "HEAD"
+
+
+def _profile(root: Path, profile: str | None) -> str | None:
+    if profile:
+        if profile not in PROFILES:
+            raise click.BadParameter(f"perfil desconocido '{profile}'", param_hint="--profile")
+        return profile
+    found = detect_stacks(root)["profiles"]
+    return found[0] if len(found) == 1 else None
+
+
+def _store_artifact(root: Path, run_dir: Path, name: str, payload: Any) -> str:
+    target = run_dir / "artifacts" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return target.resolve().relative_to(root.resolve()).as_posix()
+
+
+def _emit(gate_id: str, passed: bool, tool: str, inputs_hash: str, started: datetime, summary: str,
+          artifact: str | None, evidence: bool, detail: Any = None) -> None:
+    if evidence:
+        click.echo(json.dumps(build_evidence(gate_id, passed, tool, inputs_hash, started,
+                                             datetime.now(timezone.utc), summary, artifact), indent=2))
+    else:
+        click.echo(summary)
+        if detail:
+            click.echo(json.dumps(detail, indent=2, ensure_ascii=False))
+    if not passed:
+        raise SystemExit(1)
+
+
+def _hash_of(*parts: Any) -> str:
+    import hashlib
+    return "sha256:" + hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+@click.group(name="workspace")
+def workspace() -> None:
+    """Worktree aislado por run (WP-05.1)."""
+
+
+@workspace.command("create")
+@_project_option
+@click.argument("run_id")
+@click.option("--base", default="HEAD", show_default=True)
+def workspace_create(project_dir: Path, run_id: str, base: str) -> None:
+    """Crea `.devkit/runs/<run>/worktree` en la rama temporal `devkit/<run>`."""
+    try:
+        _run_dir(project_dir, run_id)
+        click.echo(json.dumps(Workspace(project_dir, run_id).create(base), indent=2))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+
+
+@workspace.command("status")
+@_project_option
+@click.argument("run_id")
+def workspace_status(project_dir: Path, run_id: str) -> None:
+    click.echo(json.dumps(Workspace(project_dir, run_id).status(), indent=2))
+
+
+@workspace.command("remove")
+@_project_option
+@click.argument("run_id")
+def workspace_remove(project_dir: Path, run_id: str) -> None:
+    """Elimina el worktree y su rama temporal (idempotente)."""
+    click.echo(json.dumps(Workspace(project_dir, run_id).remove(), indent=2))
+
+
+@click.group(name="unit")
+def unit() -> None:
+    """Unidades de cambio del run (WP-05.2)."""
+
+
+@unit.command("init")
+@_project_option
+@click.argument("run_id")
+@click.option("--plan", "plan_file", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
+@click.option("--owner", type=click.Choice(["agent", "human"]), default="agent", show_default=True)
+@click.option("--force", is_flag=True, help="Reemplaza unidades existentes.")
+def unit_init(project_dir: Path, run_id: str, plan_file: Path, owner: str, force: bool) -> None:
+    """Descompone el plan en unidades (una por cambio)."""
+    store = UnitStore(_run_dir(project_dir, run_id))
+    if store.exists() and not force:
+        raise click.ClickException("ya hay unidades; usa --force para reemplazarlas")
+    units = units_from_plan(_read_json(plan_file, "el plan"), owner)
+    try:
+        store.save(units)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"{len(units)} unidades: " + ", ".join(u["id"] for u in units))
+
+
+@unit.command("list")
+@_project_option
+@click.argument("run_id")
+def unit_list(project_dir: Path, run_id: str) -> None:
+    try:
+        store = UnitStore(_run_dir(project_dir, run_id))
+        for u in store.load():
+            click.echo(f"{u['id']:<8} {u['status']:<12} {u['owner']:<8} AC={','.join(u['ac_refs'])}")
+        click.echo(f"siguiente: {json.dumps(store.resume_point(), ensure_ascii=False)}")
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+
+
+@unit.command("set")
+@_project_option
+@click.argument("run_id")
+@click.argument("unit_id")
+@click.option("--status", type=click.Choice(["pending", "in_progress", "done", "blocked"]))
+@click.option("--owner", type=click.Choice(["agent", "human", "skipped"]))
+@click.option("--base", default=None, help="Con --status done: calcula el diff_hash de sus ficheros frente a esta base.")
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+def unit_set(project_dir: Path, run_id: str, unit_id: str, status: str | None, owner: str | None,
+             base: str | None, cwd: Path | None) -> None:
+    """Actualiza una unidad; al marcarla `done` se fija el hash de su diff."""
+    try:
+        store = UnitStore(_run_dir(project_dir, run_id))
+        digest = None
+        if status == "done" and owner != "skipped":
+            current = next((u for u in store.load() if u["id"] == unit_id), None)
+            if current is None:
+                raise ValidationError([f"unidad desconocida: {unit_id}"])
+            digest = diff_hash(_workdir(project_dir, run_id, cwd), _base(project_dir, run_id, base), current["files"])
+        updated = store.update(unit_id, status, owner, digest)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"{updated['id']}: {updated['status']} ({updated['owner']})")
+
+
+@click.group(name="gate")
+def gate() -> None:
+    """Gates de calidad del área Development con evidencia (WP-05.4 a 05.7, 05.12)."""
+
+
+@gate.command("run")
+@_project_option
+@click.argument("run_id")
+@click.argument("gate_id", type=click.Choice(GATES))
+@click.option("--profile", default=None, help="Perfil de stack; por defecto, el detectado si es único.")
+@click.option("--base", default=None)
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+@_evidence_option
+def gate_run(project_dir: Path, run_id: str, gate_id: str, profile: str | None, base: str | None,
+             cwd: Path | None, evidence: bool) -> None:
+    """Ejecuta build, static_analysis, unit_tests o coverage (cobertura del código cambiado)."""
+    root = project_dir.resolve()
+    try:
+        run_dir = _run_dir(root, run_id)
+        spec = load_gate_spec(root, gate_id, _profile(root, profile))
+        if spec is None:
+            raise click.ClickException(
+                f"BLOCKED: sin comandos para '{gate_id}': decláralos en `gates.{gate_id}` de .devkit/project.yaml")
+        workdir = _workdir(root, run_id, cwd)
+        report = run_gate(workdir, _base(root, run_id, base), spec)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    artifact = _store_artifact(root, run_dir, f"gates/{gate_id}.json", report)
+    passed = report["status"] == "passed"
+    summary = f"{gate_id}: {'superado' if passed else 'fallido'} [{spec.source}]"
+    if report["reasons"]:
+        summary += " — " + "; ".join(report["reasons"])
+    started = datetime.fromisoformat(report["started_at"])
+    _emit(gate_id, passed, report["tool"], report["inputs_hash"], started, summary, artifact, evidence)
+
+
+@gate.command("scope")
+@_project_option
+@click.argument("run_id")
+@click.option("--plan", "plan_file", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
+@click.option("--allow", multiple=True, help="Glob adicional permitido (p. ej. tests).")
+@click.option("--profile", default=None)
+@click.option("--base", default=None)
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+@_evidence_option
+def gate_scope(project_dir: Path, run_id: str, plan_file: Path, allow: tuple[str, ...], profile: str | None,
+               base: str | None, cwd: Path | None, evidence: bool) -> None:
+    """Gate `scope`: el diff solo toca ficheros del plan y ninguna ruta protegida."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    try:
+        run_dir = _run_dir(root, run_id)
+        plan = _read_json(plan_file, "el plan")
+        allowed = [f for c in plan.get("changes", []) for f in c.get("files", [])] + list(allow)
+        rules_file = root / RULES_RELATIVE_PATH
+        rules = AccessRules(root, rules_file.read_text(encoding="utf-8") if rules_file.is_file() else "")
+        chosen = _profile(root, profile)
+        protected = PROFILES[chosen].protected_paths if chosen else ()
+        workdir, base_ref = _workdir(root, run_id, cwd), _base(root, run_id, base)
+        report = check_scope(workdir, base_ref, allowed, rules, protected)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    artifact = _store_artifact(root, run_dir, "gates/scope.json", report)
+    summary = (f"scope: {len(report['changed'])} ficheros cambiados; fuera de alcance: {len(report['out_of_scope'])}; "
+               f"protegidos: {len(report['protected'])}")
+    _emit("scope", report["passed"], "devtools gate scope", _hash_of(report["changed"], allowed, base_ref),
+          started, summary, artifact, evidence, detail=report if not report["passed"] else None)
+
+
+@gate.command("relaxation")
+@_project_option
+@click.argument("run_id")
+@click.option("--base", default=None)
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+@_evidence_option
+def gate_relaxation(project_dir: Path, run_id: str, base: str | None, cwd: Path | None, evidence: bool) -> None:
+    """Gate `no_quality_relaxation`: ni configs de calidad, ni supresiones, ni umbrales a la baja."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    try:
+        run_dir = _run_dir(root, run_id)
+        workdir, base_ref = _workdir(root, run_id, cwd), _base(root, run_id, base)
+        report = check_no_relaxation(workdir, base_ref)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    artifact = _store_artifact(root, run_dir, "gates/no_quality_relaxation.json", report)
+    summary = f"no_quality_relaxation: {len(report['findings'])} intentos de relajar la calidad"
+    _emit("no_quality_relaxation", report["passed"], "devtools gate relaxation", _hash_of(report, base_ref),
+          started, summary, artifact, evidence, detail=report["findings"] or None)
+
+
+@gate.command("plan-current")
+@_project_option
+@click.argument("run_id")
+@click.option("--plan", "plan_file", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
+@click.option("--work-item", "work_item_file", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+              default=None, help="work-item.json recién resuelto.")
+@click.option("--previous", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None,
+              help="work-item.json con el que se aprobó el plan.")
+@_evidence_option
+def gate_plan_current(project_dir: Path, run_id: str, plan_file: Path, work_item_file: Path | None,
+                      previous: Path | None, evidence: bool) -> None:
+    """Gate `plan_current` (PREPARE): plan aprobado y vigente, US sin cambios y unidades con AC."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    problems: list[str] = []
+    try:
+        run_dir = _run_dir(root, run_id)
+        plan = _read_json(plan_file, "el plan")
+        digest = plan_hash(plan)
+        state = FileStateStore(runs_root(root)).load(run_id)
+        approved = any(a.get("action") == "plan_approval" and a.get("params_hash") == digest
+                       and a.get("status") in ("granted", "consumed") for a in state.approvals)
+        if not approved:
+            problems.append("el plan actual no coincide con ningún plan aprobado (hash distinto o sin aprobar)")
+        git = GitPort(root)
+        if state.head_sha and git.available() and git.head() and not git.is_ancestor(state.head_sha, git.head()):
+            problems.append("HEAD ya no desciende del commit con el que arrancó el run")
+        if work_item_file and previous:
+            stale = check_stale(_read_json(previous, "el work item previo"), _read_work_item(work_item_file))
+            problems.extend(f"US modificada: {r}" for r in stale["reasons"])
+        store = UnitStore(run_dir)
+        if not store.exists():
+            problems.append("no hay unidades: ejecuta `devtools unit init`")
+        else:
+            current = _read_work_item(work_item_file) if work_item_file else None
+            acs = ([c["id"] for c in current.acceptance_criteria] if current
+                   else sorted({a for c in plan.get("changes", []) for a in c.get("acceptance_criteria", [])}))
+            problems.extend(validate_units(store.load(), acs))
+            if current:
+                problems.extend(validate_plan(plan, acs))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    summary = "plan_current: plan vigente" if not problems else "plan_current: " + "; ".join(problems)
+    _emit("plan_current", not problems, "devtools gate plan-current", digest, started, summary,
+          None, evidence)
+
+
+def _read_work_item(path: Path) -> Any:
+    from devtools.runtime.workitem import WorkItem
+    data = _read_json(path, "el work item")
+    names = ("id", "title", "description", "acceptance_criteria", "updated_at", "url", "state", "labels")
+    return WorkItem(**{k: data[k] for k in names if k in data})
+
+
+@gate.command("smoke")
+@_project_option
+@click.argument("run_id")
+@click.option("--base", default=None)
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+@click.option("--accept-degraded", is_flag=True,
+              help="Acepta la degradación (sin CLI): la evidencia lo declara y queda en el informe.")
+@_evidence_option
+def gate_smoke(project_dir: Path, run_id: str, base: str | None, cwd: Path | None, accept_degraded: bool,
+               evidence: bool) -> None:
+    """Gate `device_smoke`: obligatorio si el cambio toca UI; sin CLI `android` se degrada y se registra."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    try:
+        run_dir = _run_dir(root, run_id)
+        workdir, base_ref = _workdir(root, run_id, cwd), _base(root, run_id, base)
+        files = changed_files(workdir, base_ref)
+        steps, artifacts = load_smoke_steps(root)
+        report = run_device_smoke(workdir, steps, artifacts, touches_ui(workdir, files))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    artifact = _store_artifact(root, run_dir, "gates/device_smoke.json", report)
+    status = report["status"]
+    summary = f"device_smoke: {status}" + (f" — {report['reason']}" if report.get("reason") else "")
+    digest = _hash_of(files, [list(s.argv) for s in steps], base_ref)
+    if status == "degraded" and not accept_degraded:
+        click.echo(summary + " (usa --accept-degraded para registrarla como degradación aceptada)", err=True)
+        raise SystemExit(EXIT_DEGRADED)
+    if status == "degraded":
+        summary = "device_smoke DEGRADADO aceptado: " + report["reason"]
+    _emit("device_smoke", status in ("passed", "not_applicable", "degraded"), "devtools gate smoke", digest,
+          started, summary, artifact, evidence)
+
+
+@click.group(name="findings")
+def findings() -> None:
+    """Hallazgos de calidad con esquema común (WP-05.3)."""
+
+
+@findings.command("convert")
+@click.argument("report", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--source", type=click.Choice(["clean_code", "architecture", "diff_review"]), required=True)
+@click.option("--output", type=click.Path(dir_okay=False, path_type=Path), default=None)
+def findings_convert(report: Path, source: str, output: Path | None) -> None:
+    """Convierte un informe md antiguo a findings.json (parser de compatibilidad)."""
+    try:
+        data = load_findings(report, source)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text + "\n", encoding="utf-8")
+        click.echo(f"{len(data['findings'])} hallazgos → {output}")
+    else:
+        click.echo(text)
+
+
+@findings.command("check")
+@_project_option
+@click.argument("run_id")
+@click.argument("report", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--source", type=click.Choice(["clean_code", "architecture", "diff_review"]), required=True)
+@_evidence_option
+def findings_check(project_dir: Path, run_id: str, report: Path, source: str, evidence: bool) -> None:
+    """Gate por fuente: HIGH/MEDIUM abiertos bloquean; LOW/smell necesitan decisión registrada."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    try:
+        run_dir = _run_dir(root, run_id)
+        data = load_findings(report, source)
+        outcome = evaluate_findings(data, DecisionStore(run_dir).load())
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    artifact = _store_artifact(root, run_dir, f"gates/{source}-findings.json", {**data, "evaluation": outcome})
+    summary = (f"{source}: HIGH={outcome['counts']['HIGH']} MEDIUM={outcome['counts']['MEDIUM']} "
+               f"LOW={outcome['counts']['LOW']} SMELL={outcome['counts']['SMELL']}; "
+               f"bloqueantes={len(outcome['blocking'])}; sin decisión={len(outcome['pending_decisions'])}")
+    _emit(source, outcome["passed"], f"devtools findings check ({source})", _hash_of(data["findings"]),
+          started, summary, artifact, evidence, detail=outcome if not outcome["passed"] else None)
+
+
+@click.group(name="decision")
+def decision() -> None:
+    """Decisiones D.5 sobre hallazgos LOW/smell (WP-05.8)."""
+
+
+@decision.command("record")
+@_project_option
+@click.argument("run_id")
+@click.argument("finding_id")
+@click.option("--decision", "choice", type=click.Choice(["fix", "accept_debt", "ignore"]), required=True)
+@click.option("--justification", default="", help="Obligatoria para accept_debt e ignore.")
+def decision_record(project_dir: Path, run_id: str, finding_id: str, choice: str, justification: str) -> None:
+    try:
+        saved = DecisionStore(_run_dir(project_dir, run_id)).record(finding_id, choice, justification)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"{finding_id}: {saved['decision']}")
+
+
+@decision.command("list")
+@_project_option
+@click.argument("run_id")
+def decision_list(project_dir: Path, run_id: str) -> None:
+    try:
+        click.echo(json.dumps(DecisionStore(_run_dir(project_dir, run_id)).load(), indent=2, ensure_ascii=False))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+
+
+@click.group(name="correction")
+def correction() -> None:
+    """Bucle de corrección con diario de decisiones (WP-05.9)."""
+
+
+@correction.command("record")
+@_project_option
+@click.argument("run_id")
+@click.option("--gate", "gate_id", required=True)
+@click.option("--root-cause", required=True)
+@click.option("--hypothesis", required=True)
+@click.option("--change", required=True, help="Qué se cambió.")
+@click.option("--evidence", "evidence_ref", required=True, help="Evidencia o artefacto que lo respalda.")
+@click.option("--result", type=click.Choice(["passed", "failed"]), required=True)
+@click.option("--max-iterations", type=int, default=DEFAULT_MAX_ITERATIONS, show_default=True)
+def correction_record(project_dir: Path, run_id: str, gate_id: str, root_cause: str, hypothesis: str, change: str,
+                      evidence_ref: str, result: str, max_iterations: int) -> None:
+    try:
+        journal = CorrectionJournal(_run_dir(project_dir, run_id), max_iterations)
+        entry = journal.record(gate=gate_id, root_cause=root_cause, hypothesis=hypothesis, change=change,
+                               evidence=evidence_ref, result=result)
+        status = journal.status()
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"iteración {entry['n']}/{max_iterations}: {result}")
+    if status["escalate"]:
+        click.echo(f"ESCALAR: {status['reason']}")
+        raise SystemExit(2)
+
+
+@correction.command("status")
+@_project_option
+@click.argument("run_id")
+@click.option("--max-iterations", type=int, default=DEFAULT_MAX_ITERATIONS, show_default=True)
+def correction_status(project_dir: Path, run_id: str, max_iterations: int) -> None:
+    try:
+        click.echo(json.dumps(CorrectionJournal(_run_dir(project_dir, run_id), max_iterations).status(), indent=2,
+                              ensure_ascii=False))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc

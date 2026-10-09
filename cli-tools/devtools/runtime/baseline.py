@@ -51,13 +51,18 @@ def load_baseline_commands(project_dir: Path) -> list[BaselineCommand]:
         raise ValidationError([f"{path.name} no es YAML válido: {exc}"]) from exc
     section = data.get("baseline", {}) if isinstance(data, dict) else {}
     raw = section.get("commands", []) if isinstance(section, dict) else None
+    return parse_commands(raw, "baseline.commands")
+
+
+def parse_commands(raw: Any, label: str) -> list[BaselineCommand]:
+    """Valida una lista de comandos (id, argv sin shell, timeout) con las mismas reglas del baseline."""
     if not isinstance(raw, list):
-        raise ValidationError(["baseline.commands: debe ser una lista"])
+        raise ValidationError([f"{label}: debe ser una lista"])
     problems: list[str] = []
     commands: list[BaselineCommand] = []
     seen: set[str] = set()
     for index, item in enumerate(raw):
-        where = f"baseline.commands[{index}]"
+        where = f"{label}[{index}]"
         if not isinstance(item, dict):
             problems.append(f"{where}: debe ser un mapa con id y argv")
             continue
