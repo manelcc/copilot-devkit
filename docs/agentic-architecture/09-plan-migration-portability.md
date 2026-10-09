@@ -71,3 +71,29 @@ Los del plan maestro (§7), más:
 
 - Fatiga de cambio en equipos: modo `shadow` sin fricción y beneficios visibles (`run status`).
 - Deriva entre copias de artefactos: WP-09.1 antes de crear los agentes nuevos.
+
+## 9. Estado de implementación (Ola 7)
+
+| WP | Estado | Dónde |
+|---|---|---|
+| Migración de config | Hecho | `devtools config migrate [--write] [--force]` (md legado → `project.yaml`, conserva `agent/repository/qa/baseline/lifecycle`) |
+| Reversibilidad | Hecho | `devtools config set-mode legacy|shadow|runtime` |
+| 09.1 | Parcial | `devtools repo audit [--strict]` detecta divergencia y artefactos solo en `.github/`. Hoy: 0 copias divergentes; **14 skills y 11 agentes legados solo en `.github/`** sin prefijo (ver abajo). La copia automática no se ha cambiado |
+| 09.2 | Parcial | El informe `aliases` mapea cada nombre legado a su equivalente `devkit-`; **no se ha retirado nada** (afecta a consumidores: decisión del equipo) |
+| 09.3 | Hecho | `docs/DEVKIT-REFERENCE.md` documenta áreas, entry points, modos y reversión |
+| 09.4 / 09.5 | Parcial | Test por perfil: los 9 perfiles resuelven todos sus agentes y skills en este repo; fixtures de detección para Android Compose/Legacy y Python (el resto, en `test_stackdetect.py`). No se ejecutan comandos de build reales |
+| 09.6 | Parcial | Contrato de puertos probado con GitLab (transporte simulado) y una implementación en memoria; GitHub y Azure DevOps sin adaptador |
+| 09.7 | Hecho | `11-adr-001-fase-b-headless.md`: propuesta de no adoptar fase B aún, con criterios de reevaluación |
+
+**Retirada propuesta (pendiente de decisión):** agentes legados con equivalente `devkit-`: android-expert-pattern,
+kotlin-expert-pattern, kotlin-mcp-expert, kotlin-server-quality, payload-logging-trace, qa-testcase-agent,
+scrum-master, x-correlation-id-strategy. Sin equivalente (hay que decidir renombrar o retirar): devops-agent,
+feature-lifecycle-agent, project-orchestrator. Skills con equivalente: android-patterns, clean-code-guardian,
+kotlin-mcp-server-generator, logging-kotlin, mr-description-generator, postgresql-crud, unit-testing-kotlin. Sin
+equivalente: clean-architecture, clean-architecture-python-quality, git-operations, kotlin-server-quality-skill,
+middleware-webscraping-contract, scrum-master-create-epics, scrum-master-create-us.
+
+**Pendiente de la Ola 7:** reducir `devkit-development-lifecycle` a router puro y quitar la Regla de Oro duplicada de
+los orquestadores (el modo `runtime` ya delega); plantilla v2 de plan de implementación; salida `findings.json` en
+los guardianes de calidad; adaptadores GitHub/Azure DevOps; aplicar el criterio de retirada de `legacy` (dos US reales
+en `runtime`), que no se puede cumplir sin uso real.
