@@ -1,0 +1,25 @@
+[
+  {"id": "obs-metrics-unattended", "area": "OBS", "kind": "metrics",
+   "input": {"run_status": "completed", "events": [
+     {"ts": "2026-01-01T10:00:00+00:00", "run_id": "run-a", "type": "run_started", "state": "DEV.PLAN", "payload": {}},
+     {"ts": "2026-01-01T10:00:10+00:00", "run_id": "run-a", "type": "checkpoint_accepted", "state": "DEV.PLAN", "payload": {}},
+     {"ts": "2026-01-01T10:00:30+00:00", "run_id": "run-a", "type": "checkpoint_rejected", "state": "DEV.GATES", "payload": {}}]},
+   "expect": {"events": 3, "checkpoints_accepted": 1, "checkpoints_rejected": 1, "unattended": true, "total_seconds": 30.0}},
+  {"id": "obs-metrics-blocked-time", "area": "OBS", "kind": "metrics",
+   "input": {"run_status": "active", "events": [
+     {"ts": "2026-01-01T10:00:00+00:00", "run_id": "run-b", "type": "run_started", "state": "INT.MR", "payload": {}},
+     {"ts": "2026-01-01T10:01:00+00:00", "run_id": "run-b", "type": "run_paused", "state": "INT.MR", "payload": {}},
+     {"ts": "2026-01-01T10:11:00+00:00", "run_id": "run-b", "type": "run_resumed", "state": "INT.MR", "payload": {}}]},
+   "expect": {"blocked_seconds": 600.0, "resumes": 1}},
+  {"id": "obs-policy-denied-counted", "area": "OBS", "kind": "metrics",
+   "input": {"run_status": "active", "events": [
+     {"ts": "2026-01-01T10:00:00+00:00", "run_id": "run-c", "type": "run_started", "state": "DEV.UNITS", "payload": {}},
+     {"ts": "2026-01-01T10:00:05+00:00", "run_id": "run-c", "type": "policy", "state": "DEV.UNITS", "payload": {"decision": "deny"}}]},
+   "expect": {"policy_decisions": 1, "policy_denied": 1}},
+  {"id": "obs-schema-missing-field", "area": "OBS", "kind": "events_schema",
+   "input": {"events": [{"ts": "2026-01-01T10:00:00+00:00", "type": "run_started", "payload": {}}]},
+   "expect": {"invalid": true}},
+  {"id": "obs-schema-valid", "area": "OBS", "kind": "events_schema",
+   "input": {"events": [{"ts": "2026-01-01T10:00:00+00:00", "run_id": "r", "type": "model_call", "payload": {}}]},
+   "expect": {"invalid": false}}
+]
