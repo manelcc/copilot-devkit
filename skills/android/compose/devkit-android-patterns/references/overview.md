@@ -1,7 +1,7 @@
 # Android Patterns Overview
 
 Source lineage:
-- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/android-patterns/
+- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/devkit-android-patterns/
 
 ## Workflow
 

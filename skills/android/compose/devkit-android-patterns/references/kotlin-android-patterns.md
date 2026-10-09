@@ -1,7 +1,7 @@
 # Kotlin and Android-Specific Patterns (Reference)
 
 Source lineage:
-- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/android-patterns/KOTLIN-ANDROID-PATTERNS.md
+- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/devkit-android-patterns/KOTLIN-ANDROID-PATTERNS.md
 
 ## Core patterns
 - **Sealed state reducer**: transiciones finitas de estado UI con `when` exhaustivo.

@@ -42,7 +42,7 @@ When invoked, generate:
 ## Canonical Project Structure (Clean Architecture)
 
 El proyecto sigue **Clean Architecture** con separación estricta de capas.
-Ver skill `clean-architecture` para la regla de dependencia completa.
+Ver skill `devkit-clean-architecture` para la regla de dependencia completa.
 
 ```text
 {{PROJECT_NAME}}/
@@ -215,7 +215,7 @@ Al generar el proyecto, aplicar siempre la regla de dependencia:
 entrypoint → infrastructure → application → domain
 ```
 
-Consultar skill `clean-architecture` para los patrones completos de UseCase, Repository y DI.
+Consultar skill `devkit-clean-architecture` para los patrones completos de UseCase, Repository y DI.
 
 ## PostgreSQL en el generador
 

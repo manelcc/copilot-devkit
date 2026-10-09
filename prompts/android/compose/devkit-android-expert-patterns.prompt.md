@@ -5,7 +5,7 @@ version: "1.0"
 agent: "devkit-android-expert-pattern"
 ---
 
-Carga y aplica la skill `android-patterns`.
+Carga y aplica la skill `devkit-android-patterns`.
 
 # Android Kotlin Design Pattern Finder
 

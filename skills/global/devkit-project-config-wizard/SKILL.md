@@ -112,7 +112,7 @@ Bloque 2 / 4 — Estrategia de testing
 Bloque 3 / 4 — Quality gates
 
 9.  ¿Ejecutar análisis de clean-code en cada ciclo? [sí]
-10. ¿Ejecutar análisis de clean-architecture en cada ciclo? [sí]
+10. ¿Ejecutar análisis de devkit-clean-architecture en cada ciclo? [sí]
 11. ¿Aplicar gate de cobertura (fallar si cobertura < umbral)? [sí]
 12. ¿Cuántas iteraciones máximas de corrección antes de escalar al usuario? [3]
 ```

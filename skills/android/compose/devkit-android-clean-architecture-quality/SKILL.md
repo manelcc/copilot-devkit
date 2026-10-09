@@ -24,7 +24,7 @@ Auditar arquitectura y calidad tecnica en codigo Android/Kotlin con reglas por s
 - Necesidad de informe accionable con quick wins y plan 7/30 dias.
 
 ## When NOT to use
-- Seleccion de patrones de diseno (usar `android-patterns`).
+- Seleccion de patrones de diseno (usar `devkit-android-patterns`).
 - Refactor de estilo o naming sin foco arquitectonico (usar `devkit-clean-code-guardian`).
 - Codigo no Android/Kotlin.
 

@@ -1,7 +1,7 @@
 # Structural Patterns (Reference - Android/Kotlin)
 
 Source lineage:
-- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/android-patterns/STRUCTURAL-PATTERNS.md
+- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/devkit-android-patterns/STRUCTURAL-PATTERNS.md
 
 ## Core patterns
 - **Adapter**: compatibilizar interfaces. En Android: adaptar DTOs a domain models.

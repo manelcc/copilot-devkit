@@ -305,7 +305,7 @@ Artefacto guardado: docs/plan-implementation/US-XXX-implementation-plan.md
 
 > ### 🚨 REGLA DE ORO — Phase D (HARD STOP)
 >
-> **AMBAS gates D.1 (clean-code) y D.2 (clean-architecture) son OBLIGATORIAS e INDEPENDIENTES.**
+> **AMBAS gates D.1 (clean-code) y D.2 (devkit-clean-architecture) son OBLIGATORIAS e INDEPENDIENTES.**
 > Ninguna puede ser omitida, reemplazada ni saltada porque la otra haya pasado o fallado.
 > La fase D NO termina hasta que se cumplan TODAS las condiciones siguientes:
 >

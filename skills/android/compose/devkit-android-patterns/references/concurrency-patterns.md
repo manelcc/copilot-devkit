@@ -1,7 +1,7 @@
 # Concurrency Patterns (Reference - Android/Kotlin)
 
 Source lineage:
-- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/android-patterns/CONCURRENCY-PATTERNS.md
+- /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/KMP_APPS/PRUEBA-TECNICA/ANDROID/.github/skills/devkit-android-patterns/CONCURRENCY-PATTERNS.md
 
 ## Core patterns
 - **Structured concurrency**: todos los coroutines tienen scope y cancelación definida.

@@ -78,7 +78,7 @@ Before anything else, check if `.github/devkit-project.config.md` exists in the 
   ⚠️  No se encontró `.github/devkit-project.config.md`.
   Sin este fichero, el ciclo usará defaults conservadores:
     · Unit tests: sí · E2E: no · Smoke: no · Cobertura mínima: 40%
-    · Quality gates: clean-code + clean-architecture
+    · Quality gates: clean-code + devkit-clean-architecture
 
   ¿Quieres configurar el ciclo para este proyecto antes de empezar? [S/n]
   ```
@@ -120,7 +120,7 @@ If checks pass and no stack-specific orchestrator, invoke `devkit-development-li
 - **Phase A**: Planning with expert consultation (architecture, patterns, quality) → **ends with HARD STOP A.1.4**: show full plan to user, wait for implementation mode choice [A/B/C] — NO CODE before user responds
 - **Phase B**: Implementation — starts ONLY after user chooses mode in A.1.4
 - **Phase C**: Unit test generation (coverage ≥40%)
-- **Phase D**: Quality gates (clean-code **AND** clean-architecture — **ambas obligatorias**; HIGH y MEDIUM bloqueantes; LOW/code-smell → consulta desarrollador en D.5)
+- **Phase D**: Quality gates (clean-code **AND** devkit-clean-architecture — **ambas obligatorias**; HIGH y MEDIUM bloqueantes; LOW/code-smell → consulta desarrollador en D.5)
   - **D.1 Clean Code**: MUST run. HIGH/MEDIUM → HARD STOP + fix + re-run. Zero HIGH/MEDIUM required to advance to D.2.
   - **D.2 Clean Architecture**: MUST run (independent of D.1). HIGH/MEDIUM → HARD STOP + fix + re-run. Zero HIGH/MEDIUM required to advance to D.3.
   - **D.3 Coverage**: validate threshold.

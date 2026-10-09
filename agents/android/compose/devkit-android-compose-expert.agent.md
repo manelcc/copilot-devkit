@@ -7,7 +7,7 @@ description: >
 model: auto
 tools:vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
-  - target: "android-patterns"
+  - target: "devkit-android-patterns"
     when: "La tarea requiere decidir patrón de diseño, identificar patrón aplicado o detectar antipatrones Kotlin/Android"
     context: "Objetivo funcional, fragmentos de código y restricciones de arquitectura/testabilidad"
   - target: "devkit-android-clean-architecture-quality"

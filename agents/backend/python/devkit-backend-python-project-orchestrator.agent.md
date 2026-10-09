@@ -102,7 +102,7 @@ Si el usuario no responde explícitamente "Sí" o equivalente, el agente NO ejec
    > **FALLBACK OBLIGATORIO**: Si `devkit-development-lifecycle` no está disponible como skill (falla la carga o el agente no la encuentra), el orquestador DEBE ejecutar el lifecycle **inline, paso a paso**, completando TODAS las fases interactivas obligatorias sin omitir ninguna. Fases mínimas a ejecutar inline:
    > 1. Leer la US y confirmar entendimiento con el usuario.
    > 2. Consultar al experto de stack correspondiente.
-   > 3. Implementar con quality gates (clean-architecture + clean-code-guardian) **y persistir informes en disco**: `docs/quality/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
+   > 3. Implementar con quality gates (devkit-clean-architecture + devkit-clean-code-guardian) **y persistir informes en disco**: `docs/quality/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
    > 4. Ejecutar tests y confirmar que la cobertura de los ficheros modificados/nuevos en esta US es ≥40%, medida con la herramienta de cobertura configurada en el proyecto (p. ej. `pytest --cov`).
    > 5. Pedir aprobación antes de cualquier operación git.
 

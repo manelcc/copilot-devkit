@@ -19,7 +19,7 @@ triggers:
   - "persiste en la base de datos"
   - "configura la conexión a postgres"
 non_triggers:
-  - Lógica de negocio o use cases (usar clean-architecture)
+  - Lógica de negocio o use cases (usar devkit-clean-architecture)
   - Configuración de tests de base de datos (usar devkit-unit-testing-kotlin)
   - Configuración de pipelines CI/CD (usar las skills *-cicd)
 ---
@@ -41,7 +41,7 @@ de repositorios como adapters de Clean Architecture y migraciones con Flyway.
 
 ## Cuándo NO usar esta skill
 
-- Para lógica de negocio → `clean-architecture`.
+- Para lógica de negocio → `devkit-clean-architecture`.
 - Para configurar tests → `devkit-unit-testing-kotlin`.
 
 ---

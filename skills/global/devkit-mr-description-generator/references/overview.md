@@ -10,7 +10,7 @@ Azure DevOps u otro proveedor siguen el flujo genérico sin referencias GitLab.
 flowchart TD
     A([Usuario: quiero abrir MR]) --> B[Leer rama actual\ngit branch --show-current]
     B --> C{¿Sigue el patrón\nfeature/MCP-X.Y-slug?}
-    C -- No --> ERR1[🚫 Error: naming de rama\nincorrecto. Usar git-operations]
+    C -- No --> ERR1[🚫 Error: naming de rama\nincorrecto. Usar devkit-git-workflow]
     C -- Sí --> D[Extraer US ID\nde la rama]
     D --> E[Obtener commits desde develop\ngit log origin/develop..HEAD]
     E --> F{¿Hay commits\nen la rama?}
@@ -61,7 +61,7 @@ Outputs:
 flowchart LR
     ORC[project-orchestrator] -->|"genera la MR"| MRG[devkit-mr-description-generator]
     FLA[devkit-development-lifecycle] -->|último paso| MRG
-    MRG -->|lee convenciones| GIT[skill: git-operations]
+    MRG -->|lee convenciones| GIT[skill: devkit-git-workflow]
     MRG -->|genera artefacto| MRDOC[doc/mr/*.md]
     MRG -->|consume trazabilidad| GL[devkit-gitlab-backlog-us]
     MRG -->|actualiza| USDOC[doc/implementation/US-*.md]

@@ -143,9 +143,9 @@ Deliver for each selected pattern:
 ---
 
 ## Integration with skills
-Always load and apply the skill `android-patterns`.
+Always load and apply the skill `devkit-android-patterns`.
 
-> **Note:** Skill folder is `android-patterns` (covers server-side + KMP, not only Android UI). Rename to `kotlin-patterns` is pending.
+> **Note:** Skill folder is `devkit-android-patterns` (covers server-side + KMP, not only Android UI). Rename to `kotlin-patterns` is pending.
 
 When diving deep by category, reference:
 - Behavioral → `references/kotlin-server-patterns.md#behavioral`

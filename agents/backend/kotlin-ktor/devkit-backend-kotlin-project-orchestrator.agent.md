@@ -33,15 +33,15 @@ Coordinate the complete DevKit delivery workflow for this Kotlin/Ktor middleware
 | Request | Route |
 |---|---|
 | Full user-story lifecycle | `devkit-development-lifecycle` |
-| Kotlin/Ktor design or pattern decision | `android-patterns` |
+| Kotlin/Ktor design or pattern decision | `devkit-android-patterns` |
 | Unit or integration tests | `devkit-unit-testing-kotlin` |
 | PostgreSQL, Exposed, or Flyway | `devkit-postgresql-crud` |
 | Logging or request correlation | `devkit-logging-kotlin` |
 | Authentication, JWT, roles, or sessions | `mycardio-middleware-auth-flow` |
 | User profile or personalized CardioScore | `mycardio-middleware-user-profile` |
-| Internal HMAC or web-scraping integration | `middleware-webscraping-contract` |
+| Internal HMAC or web-scraping integration | `devkit-webscraping-contract` |
 | Environment or deployment configuration | `middleware-environments` |
-| Commit, push, or merge-request workflow | `git-workflow` or `mr-description-generator` |
+| Commit, push, or merge-request workflow | `devkit-git-workflow` or `devkit-mr-description-generator` |
 
 ## Guardrails
 
@@ -150,7 +150,7 @@ Si el usuario no responde explícitamente "Sí" o equivalente, el agente NO ejec
    > **FALLBACK OBLIGATORIO (excepcional)**: Este fallback solo aplica si, tras intentar cargar el fichero del skill declarado en `skills:`, la lectura falla de verdad (fichero inexistente/corrupto). No aplica solo porque no exista como *subagente* — `devkit-development-lifecycle` es un skill (fichero de instrucciones), no un agente invocable vía handoff. Si el fallback se activa, el orquestador DEBE ejecutar el lifecycle **inline, paso a paso**, completando TODAS las fases interactivas obligatorias sin omitir ninguna. No está permitido saltar fases ni continuar directamente a la implementación. Fases mínimas a ejecutar inline:
    > 1. Leer la US y confirmar entendimiento con el usuario.
    > 2. Consultar al experto de patrones (`devkit-kotlin-expert-pattern` o `devkit-kotlin-mcp-expert`).
-   > 3. Implementar con quality gates (clean-architecture + clean-code-guardian) **y persistir informes en disco**: `docs/quality/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
+   > 3. Implementar con quality gates (devkit-clean-architecture + devkit-clean-code-guardian) **y persistir informes en disco**: `docs/quality/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
    > 4. Ejecutar tests y confirmar cobertura ≥40%.
    > 5. Pedir aprobación antes de cualquier operación git.
 
