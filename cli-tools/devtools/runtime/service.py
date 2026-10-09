@@ -1,0 +1,509 @@
+from __future__ import annotations
+
+import fnmatch
+import getpass
+import re
+import secrets
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from . import gates, machine
+from .errors import NotFound, PolicyViolation, TransitionError, ValidationError
+from .git import GitPort
+from .models import (
+    HASH_RE,
+    RUN_ABORTED,
+    RUN_ACTIVE,
+    RUN_BLOCKED,
+    RUN_COMPLETED,
+    RUN_PAUSED,
+    TERMINAL_RUN_STATUSES,
+    RunState,
+    StepResult,
+)
+from .projectconfig import ProjectSettings
+from .reconcile import Finding, Report, reconcile
+from .redact import redact, redact_json
+from .store import FileStateStore
+
+Clock = Callable[[], datetime]
+
+ACTION_TYPES = frozenset({"commit", "push", "mr", "comment", "transition"})
+_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+_APPROVAL_ACTION_RE = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,79}$")
+DEFAULT_APPROVAL_TTL_HOURS = 24
+DEV_GATES = "DEV.GATES"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def is_protected_branch(branch: str, patterns: tuple[str, ...]) -> bool:
+    return any(fnmatch.fnmatchcase(branch, pattern) for pattern in patterns)
+
+
+class RunService:
+    def __init__(self, store: FileStateStore, clock: Clock | None = None, git: GitPort | None = None) -> None:
+        self.store = store
+        self._clock = clock or _utc_now
+        self.git = git
+
+    def _now(self) -> str:
+        return self._clock().isoformat(timespec="seconds")
+
+    def _event(self, state: RunState, kind: str, **payload: Any) -> dict[str, Any]:
+        return {
+            "ts": self._now(),
+            "run_id": state.run_id,
+            "type": kind,
+            "state": state.current_state,
+            "payload": payload,
+        }
+
+    def _head(self) -> str | None:
+        return self.git.head() if self.git is not None and self.git.available() else None
+
+    # -- creación ---------------------------------------------------------
+
+    def start(
+        self,
+        work_item_id: str,
+        branch: str,
+        settings: ProjectSettings,
+        area: str = "INIT",
+        adopt: bool = False,
+        reason: str = "",
+        mr: str | None = None,
+    ) -> RunState:
+        if not settings.agent.enabled:
+            raise PolicyViolation("el agente está desactivado en este proyecto (agent.enabled: false)")
+        work_item_id = work_item_id.strip()
+        branch = branch.strip()
+        if not work_item_id or len(work_item_id) > 64:
+            raise ValidationError(["work item: obligatorio y de hasta 64 caracteres"])
+        if not branch:
+            raise ValidationError(["rama: obligatoria"])
+        if is_protected_branch(branch, settings.protected_branches):
+            raise PolicyViolation(
+                f"la rama '{branch}' está protegida: el trabajo debe hacerse en una rama de feature"
+            )
+        self._validate_entry(area, adopt, reason, mr)
+        now = self._now()
+        slug = re.sub(r"[^a-z0-9]+", "-", work_item_id.lower()).strip("-") or "run"
+        run_id = f"{slug}-{self._clock().strftime('%Y%m%d')}-{secrets.token_hex(3)}"
+        state = RunState(
+            run_id=run_id,
+            work_item_id=work_item_id,
+            branch=branch,
+            status=RUN_ACTIVE,
+            current_state=machine.FIRST_STATE,
+            created_at=now,
+            updated_at=now,
+            requirements=machine.default_requirements(),
+            approval_requirements=machine.default_approval_requirements(),
+            recovery={"last_safe_checkpoint": None, "resume_hint": None},
+            head_sha=self._head(),
+        )
+        if adopt:
+            self._adopt(state, area, reason, mr, now)
+        self.store.create(state)
+        kind = "run_adopted" if adopt else "run_started"
+        self.store.append_event(
+            run_id, self._event(state, kind, work_item=work_item_id, branch=branch, adoption=state.adoption)
+        )
+        return state
+
+    @staticmethod
+    def _validate_entry(area: str, adopt: bool, reason: str, mr: str | None) -> None:
+        if area not in machine.AREA_ORDER:
+            raise ValidationError([f"área desconocida: {area!r} (válidas: {list(machine.AREA_ORDER)})"])
+        if area == "INIT" and adopt:
+            raise ValidationError(["no se adopta en INIT: se inicia normalmente"])
+        if area != "INIT" and not adopt:
+            raise ValidationError([f"entrar directamente en {area} requiere --adopt (y un motivo)"])
+        if adopt and not reason.strip():
+            raise ValidationError(["la adopción requiere un motivo (--reason)"])
+        if mr and area not in ("INT", "QA"):
+            raise ValidationError(["--mr solo aplica a las áreas INT y QA"])
+
+    def _adopt(self, state: RunState, area: str, reason: str, mr: str | None, now: str) -> None:
+        """Entra en un área dando por hechos los steps previos, pero marcados como no verificados."""
+        target = machine.first_state_of(area)
+        previous = machine.states_before(target)
+        state.completed_steps = [
+            {"id": step, "checkpoint": None, "at": now, "adopted": True} for step in previous
+        ]
+        state.current_state = target
+        extra = list(machine.ADOPTION_REQUIREMENTS.get(area, ()))
+        current = state.requirements.get(target, [])
+        state.requirements[target] = list(dict.fromkeys([*current, *extra]))
+        state.adoption = {
+            "area": area,
+            "reason": reason.strip(),
+            "mr": mr,
+            "adopted_by": getpass.getuser(),
+            "adopted_at": now,
+            "unverified_steps": previous,
+            "required_evidence": extra,
+        }
+
+    # -- checkpoints --------------------------------------------------------
+
+    def checkpoint(self, run_id: str, payload: Any) -> RunState:
+        payload, redacted = redact_json(payload)  # un secreto en un resumen no debe llegar al estado
+        result = StepResult.parse(payload)
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            problems = gates.evaluate(state, result, self._clock())
+            if problems:
+                self.store.append_event(
+                    run_id, self._event(state, "checkpoint_rejected", status=result.status, problems=problems)
+                )
+                raise TransitionError(problems)
+            self._apply(state, result)
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            last = state.checkpoints[-1] if state.checkpoints else None
+            self.store.append_event(
+                run_id,
+                self._event(state, "checkpoint_accepted", status=result.status, checkpoint=last,
+                            run_status=state.status, redactions=redacted),
+            )
+            return state
+
+    def _apply(self, state: RunState, result: StepResult) -> None:
+        now = self._now()
+        origin = state.current_state
+        checkpoint_id = f"cp-{len(state.checkpoints) + 1:04d}"
+        head = self._head()
+        state.checkpoints.append(
+            {"id": checkpoint_id, "state": origin, "status": result.status, "at": now, "head": head}
+        )
+        if head:
+            state.head_sha = head
+        state.pending_items = list(result.pending_items)
+        for evidence in result.evidence:
+            state.gates[evidence.gate_id] = {
+                "status": evidence.status,
+                "inputs_hash": evidence.inputs_hash,
+                "state": origin,
+                "checkpoint": checkpoint_id,
+                "finished_at": evidence.finished_at,
+            }
+            if evidence.gate_id in state.stale_gates and evidence.status == "passed":
+                state.stale_gates.remove(evidence.gate_id)
+        for uri in result.artifacts:
+            state.artifacts.append({"uri": uri, "state": origin, "checkpoint": checkpoint_id})
+        state.recovery["resume_hint"] = result.resume_hint
+
+        if result.status == "passed":
+            target = result.next_state or machine.allowed_next(origin, "passed")[0]
+            used = self._consume_approvals(state, result, now)
+            state.completed_steps.append(
+                {"id": origin, "checkpoint": checkpoint_id, "at": now, "adopted": False, "approvals": used}
+            )
+            state.recovery["last_safe_checkpoint"] = checkpoint_id
+            state.current_state = target
+            state.attempt = 0
+            if target == machine.COMPLETED:
+                state.status = RUN_COMPLETED
+        elif result.status == "failed":
+            self._apply_failure(state, result, origin, now)
+        elif result.status == "blocked":
+            assert result.blocker is not None
+            state.status = RUN_BLOCKED
+            state.blockers.append({**result.blocker, "state": origin, "at": now})
+        else:
+            state.status = RUN_PAUSED
+
+    def _apply_failure(self, state: RunState, result: StepResult, origin: str, now: str) -> None:
+        options = machine.allowed_next(origin, "failed")
+        if options:
+            target = result.next_state or options[0]
+            loops = state.loops.get(target, 0)
+            if loops >= state.max_repair_cycles:
+                self._block(state, origin, now, "max_repair_cycles_exceeded",
+                            f"se alcanzó el máximo de {state.max_repair_cycles} ciclos de reparación")
+                return
+            state.loops[target] = loops + 1
+            state.current_state = target
+            state.attempt = 0
+            return
+        state.attempt += 1
+        if state.attempt >= state.max_attempts:
+            self._block(state, origin, now, "max_attempts_exceeded",
+                        f"se alcanzó el máximo de {state.max_attempts} intentos en {origin}")
+
+    @staticmethod
+    def _block(state: RunState, origin: str, now: str, code: str, description: str) -> None:
+        state.status = RUN_BLOCKED
+        state.blockers.append({"code": code, "description": description, "state": origin, "at": now})
+
+    # -- control ---------------------------------------------------------
+
+    def pause(self, run_id: str, note: str = "") -> RunState:
+        def change(state: RunState) -> None:
+            if state.status != RUN_ACTIVE:
+                raise TransitionError([f"solo se puede pausar un run activo (estado: {state.status})"])
+            state.status = RUN_PAUSED
+
+        return self._mutate(run_id, "run_paused", change, note=note)
+
+    def resume(self, run_id: str, note: str = "") -> RunState:
+        """Reanuda tras reconciliar con git y con las acciones externas registradas (02 §3.5)."""
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            if state.status not in (RUN_PAUSED, RUN_BLOCKED):
+                raise TransitionError([f"solo se reanuda un run pausado o bloqueado (estado: {state.status})"])
+            report = self._reconcile(run_id, state)
+            if report.blocking:
+                self.store.append_event(run_id, self._event(state, "resume_rejected", findings=report.to_list()))
+                raise TransitionError([f"[{f.code}] {f.message}" for f in report.blocking])
+            self._apply_reconciliation(state, report)
+            now = self._now()
+            for blocker in state.blockers:
+                blocker.setdefault("resolved_at", now)
+                blocker.setdefault("resolution", note)
+            state.status = RUN_ACTIVE
+            state.attempt = 0
+            state.recovery["last_reconciliation"] = report.to_list()
+            state.updated_at = now
+            self.store.save(state, expected)
+            self.store.append_event(
+                run_id, self._event(state, "run_resumed", run_status=state.status, note=note, findings=report.to_list())
+            )
+            return state
+
+    def _reconcile(self, run_id: str, state: RunState) -> Report:
+        if self.git is None:
+            return Report([Finding("git_unavailable", "info", "sin acceso a git: no se puede reconciliar")])
+        return reconcile(state, self.store.read_actions(run_id), self.git)
+
+    def reconcile_run(self, run_id: str) -> Report:
+        """Informe de solo lectura: qué diferencias hay entre el estado y el repositorio."""
+        return self._reconcile(run_id, self.store.load(run_id))
+
+    def _apply_reconciliation(self, state: RunState, report: Report) -> None:
+        head = self._head()
+        if head and (report.has("unrecorded_commits") or report.has("head_advanced_by_recorded_actions")):
+            state.head_sha = head
+        if not report.has("unrecorded_commits"):
+            return
+        stale = sorted(g for g, info in state.gates.items() if info.get("state") == DEV_GATES)
+        for gate_id in stale:
+            state.gates[gate_id]["stale"] = True
+        state.stale_gates = sorted(set(state.stale_gates) | set(stale))
+        completed = {step["id"] for step in state.completed_steps}
+        if DEV_GATES in completed:
+            current = state.requirements.get(state.current_state, [])
+            fresh = machine.DEFAULT_REQUIREMENTS[DEV_GATES]
+            state.requirements[state.current_state] = list(dict.fromkeys([*current, *fresh]))
+
+    def _consume_approvals(self, state: RunState, result: StepResult, now: str) -> list[str]:
+        used: list[str] = []
+        moment = self._clock()
+        for action in state.approval_requirements.get(state.current_state, []):
+            wanted = (result.approval_params or {}).get(action, "")
+            approval = gates.find_approval(state, action, wanted, moment)
+            if approval is not None:
+                approval["status"] = gates.APPROVAL_CONSUMED
+                approval["consumed_at"] = now
+                used.append(approval["id"])
+        return used
+
+    def abort(self, run_id: str, reason: str) -> RunState:
+        def change(state: RunState) -> None:
+            if state.status in TERMINAL_RUN_STATUSES:
+                raise TransitionError([f"el run ya está terminado (estado: {state.status})"])
+            state.status = RUN_ABORTED
+
+        return self._mutate(run_id, "run_aborted", change, reason=reason)
+
+    def _mutate(self, run_id: str, kind: str, change: Callable[[RunState], None], **payload: Any) -> RunState:
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            change(state)
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(run_id, self._event(state, kind, run_status=state.status, **payload))
+            return state
+
+    # -- aprobaciones ------------------------------------------------------
+
+    def request_approval(
+        self, run_id: str, action: str, params_hash: str, reason: str = "",
+        ttl_hours: int = DEFAULT_APPROVAL_TTL_HOURS,
+    ) -> dict[str, Any]:
+        problems = []
+        if not _APPROVAL_ACTION_RE.match(action):
+            problems.append("action: minúsculas, dígitos y _ . : - (hasta 80 caracteres)")
+        if not HASH_RE.match(params_hash):
+            problems.append("params_hash: formato 'sha256:<64 hex>'")
+        if not 1 <= ttl_hours <= 168:
+            problems.append("ttl_hours: entre 1 y 168")
+        if problems:
+            raise ValidationError(problems)
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            if state.status in TERMINAL_RUN_STATUSES:
+                raise TransitionError([f"el run ya está terminado (estado: {state.status})"])
+            moment = self._clock()
+            for existing in state.approvals:
+                if (
+                    existing["action"] == action and existing["params_hash"] == params_hash
+                    and existing["state"] == state.current_state
+                    and existing["status"] in (gates.APPROVAL_PENDING, gates.APPROVAL_GRANTED)
+                    and not gates.is_expired(existing, moment)
+                ):
+                    return existing
+            approval = {
+                "id": f"ap-{len(state.approvals) + 1:04d}",
+                "action": action,
+                "params_hash": params_hash,
+                "state": state.current_state,
+                "status": gates.APPROVAL_PENDING,
+                "reason": redact(reason)[0],
+                "requested_at": moment.isoformat(timespec="seconds"),
+                "expires_at": (moment + timedelta(hours=ttl_hours)).isoformat(timespec="seconds"),
+            }
+            state.approvals.append(approval)
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(run_id, self._event(state, "approval_requested", approval=approval))
+            return approval
+
+    def decide_approval(
+        self, run_id: str, approval_id: str, grant: bool, decided_by: dict[str, Any], note: str = ""
+    ) -> dict[str, Any]:
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            approval = next((a for a in state.approvals if a["id"] == approval_id), None)
+            if approval is None:
+                raise NotFound(f"no existe la aprobación {approval_id!r}")
+            if approval["status"] != gates.APPROVAL_PENDING:
+                raise TransitionError([f"la aprobación {approval_id} ya está '{approval['status']}'"])
+            if gates.is_expired(approval, self._clock()):
+                approval["status"] = gates.APPROVAL_EXPIRED
+                state.updated_at = self._now()
+                self.store.save(state, expected)
+                self.store.append_event(run_id, self._event(state, "approval_expired", approval_id=approval_id))
+                raise TransitionError([f"la aprobación {approval_id} caducó; solicita una nueva"])
+            approval["status"] = gates.APPROVAL_GRANTED if grant else gates.APPROVAL_DENIED
+            approval["decided_at"] = self._now()
+            approval["decided_by"] = decided_by
+            approval["note"] = note
+            state.updated_at = approval["decided_at"]
+            self.store.save(state, expected)
+            kind = "approval_granted" if grant else "approval_denied"
+            self.store.append_event(run_id, self._event(state, kind, approval=approval))
+            return approval
+
+    def list_approvals(self, run_id: str) -> list[dict[str, Any]]:
+        return list(self.store.load(run_id).approvals)
+
+    # -- acciones externas (idempotencia) ------------------------------------
+
+    def record_action(
+        self, run_id: str, kind: str, key: str, ref: str | None = None, details: str = ""
+    ) -> dict[str, Any]:
+        """Registra una acción con efecto externo; con la misma clave devuelve la ya registrada."""
+        problems = []
+        if kind not in ACTION_TYPES:
+            problems.append(f"type: debe ser uno de {sorted(ACTION_TYPES)}")
+        if not _KEY_RE.match(key):
+            problems.append("key: hasta 128 caracteres alfanuméricos y . _ : / -")
+        if ref is not None and kind == "commit" and not re.fullmatch(r"[0-9a-f]{7,64}", ref):
+            problems.append("ref: un commit debe ser un SHA hexadecimal")
+        if ref is not None and len(ref) > 256:
+            problems.append("ref: demasiado largo")
+        if problems:
+            raise ValidationError(problems)
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            existing = next((a for a in self.store.read_actions(run_id) if a["key"] == key), None)
+            if existing is not None:
+                if existing["type"] != kind or (ref and existing.get("ref") and existing["ref"] != ref):
+                    raise TransitionError([f"la clave '{key}' ya se registró con otro tipo o referencia"])
+                return {**existing, "duplicate": True}
+            action = {
+                "key": key, "type": kind, "ref": ref, "details": redact(details)[0],
+                "state": state.current_state, "recorded_at": self._now(),
+            }
+            self.store.append_action(run_id, action)
+            self.store.append_event(run_id, self._event(state, "action_recorded", action=action))
+            return {**action, "duplicate": False}
+
+    def find_action(self, run_id: str, key: str) -> dict[str, Any] | None:
+        self.store.load(run_id)
+        return next((a for a in self.store.read_actions(run_id) if a["key"] == key), None)
+
+    # -- consulta ---------------------------------------------------------
+
+    def get(self, run_id: str) -> RunState:
+        return self.store.load(run_id)
+
+    def status(self, run_id: str) -> dict[str, Any]:
+        state = self.store.load(run_id)
+        area = machine.area_of(state.current_state)
+        return {
+            "run_id": state.run_id,
+            "work_item": state.work_item_id,
+            "branch": state.branch,
+            "status": state.status,
+            "area": area,
+            "step": machine.step_of(state.current_state),
+            "current_state": state.current_state,
+            "attempt": state.attempt,
+            "completed_steps": len(state.completed_steps),
+            "pending_items": list(state.pending_items),
+            "open_blockers": [b for b in state.blockers if "resolved_at" not in b],
+            "last_checkpoint": state.checkpoints[-1] if state.checkpoints else None,
+            "last_safe_checkpoint": state.recovery.get("last_safe_checkpoint"),
+            "resume_hint": state.recovery.get("resume_hint"),
+            "updated_at": state.updated_at,
+            "version": state.version,
+            "adoption": state.adoption,
+            "stale_gates": list(state.stale_gates),
+            "pending_approvals": [a["id"] for a in state.approvals if a["status"] == "pending"],
+            "head_sha": state.head_sha,
+            "last_reconciliation": state.recovery.get("last_reconciliation", []),
+        }
+
+    def next_info(self, run_id: str) -> dict[str, Any]:
+        state = self.store.load(run_id)
+        current = state.current_state
+        return {
+            "run_id": state.run_id,
+            "current_state": current,
+            "status": state.status,
+            "required_gates": list(state.requirements.get(current, [])),
+            "required_approvals": list(state.approval_requirements.get(current, [])),
+            "allowed_next": {
+                "passed": list(machine.allowed_next(current, "passed")),
+                "failed": list(machine.allowed_next(current, "failed")),
+            },
+            "max_attempts": state.max_attempts,
+            "attempt": state.attempt,
+        }
+
+    def list_runs(self) -> list[dict[str, Any]]:
+        runs = []
+        for run_id in self.store.list_ids():
+            try:
+                runs.append(self.status(run_id))
+            except (ValidationError, NotFound) as exc:
+                runs.append({"run_id": run_id, "status": "invalid", "error": str(exc)})
+        return sorted(runs, key=lambda r: r.get("updated_at", ""), reverse=True)
+
+    def latest_open_run(self) -> str:
+        for run in self.list_runs():
+            if run.get("status") not in (*TERMINAL_RUN_STATUSES, "invalid"):
+                return str(run["run_id"])
+        raise NotFound("no hay ningún run abierto")
