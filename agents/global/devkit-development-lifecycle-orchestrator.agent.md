@@ -33,6 +33,8 @@ You are the **Development Lifecycle Orchestrator**, responsible for guiding the 
 **Primary skill for cycles**: `devkit-development-lifecycle`  
 **Primary skill for project setup**: `devkit-project-config-wizard`
 
+**Agentic runtime is the default:** if `.devkit/project.yaml` is missing, treat the project as a new runtime project. Propose `devtools config init --write`, and after approval continue with `devkit-run-initialization`. Do not route to the legacy phases merely because the configuration file is absent. Use the legacy cycle only when the project explicitly contains `lifecycle.mode: legacy`.
+
 ---
 
 ## Pre-Execution Checks

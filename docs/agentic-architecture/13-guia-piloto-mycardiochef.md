@@ -13,7 +13,8 @@ devtools sync
 devtools stack detect --project-dir <repo> --json      # debe dar ≥1 perfil
 devtools config migrate --project-dir <repo>            # dry-run: muestra project.yaml propuesto
 devtools config migrate --project-dir <repo> --write
-devtools config set-mode shadow --project-dir <repo>
+devtools config init --write --project-dir <repo>
+devtools config set-mode runtime --project-dir <repo>
 devtools repo audit                                     # en copilot-devkit: 0 hallazgos
 ```
 Crea `.devkit/environments/dev.yaml` con `provider: gitlab|github`, el proyecto/repo y `token_ref` (nombre de la variable, nunca el valor). Añade `backlog:` (provider, env) en `.devkit/project.yaml` y verifica con `devtools backlog candidates`. Luego `devtools run start --us <id> --pre-branch`: INIT crea `feature/…` tras CONTEXT con `run branch`.

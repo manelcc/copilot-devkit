@@ -60,7 +60,7 @@ Rama sugerida para este trabajo:
 
 #### 0.0 Lifecycle mode
 
-Run `devtools config mode` (reads `lifecycle.mode` from `.devkit/project.yaml`; `legacy` if absent or if `devtools` is not installed).
+Run `devtools config mode` (reads `lifecycle.mode` from `.devkit/project.yaml`; `runtime` if absent). Use the legacy phases only when `lifecycle.mode: legacy` is explicitly configured.
 
 | Mode | Behaviour |
 |---|---|
