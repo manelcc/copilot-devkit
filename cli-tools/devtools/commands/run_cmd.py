@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import getpass
 import json
 import subprocess
 import sys
@@ -8,7 +9,9 @@ from typing import Any
 
 import click
 
+from devtools.runtime import machine
 from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
+from devtools.runtime.git import GitPort
 from devtools.runtime.projectconfig import load_settings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
@@ -19,7 +22,8 @@ def runs_root(project_dir: Path) -> Path:
 
 
 def _service(ctx: click.Context) -> RunService:
-    return RunService(FileStateStore(runs_root(ctx.obj["project_dir"])))
+    project_dir = ctx.obj["project_dir"]
+    return RunService(FileStateStore(runs_root(project_dir)), git=GitPort(project_dir))
 
 
 def _fail(exc: DevkitRuntimeError) -> click.ClickException:
@@ -66,6 +70,15 @@ def _status_text(s: dict[str, Any]) -> str:
     if s["open_blockers"]:
         lines.append("Bloqueos abiertos:")
         lines += [f"  - [{b['code']}] {b['description']} ({b['state']})" for b in s["open_blockers"]]
+    if s.get("adoption"):
+        a = s["adoption"]
+        lines.append(f"Adoptado en {a['area']} por {a['adopted_by']}: {a['reason']}")
+        lines.append(f"  Steps previos SIN verificar: {len(a['unverified_steps'])}; evidencia exigida: "
+                     f"{', '.join(a['required_evidence'])}")
+    if s.get("stale_gates"):
+        lines.append(f"Gates obsoletos (hay que repetirlos): {', '.join(s['stale_gates'])}")
+    if s.get("pending_approvals"):
+        lines.append(f"Aprobaciones pendientes: {', '.join(s['pending_approvals'])}")
     if s["pending_items"]:
         lines.append("Pendiente:")
         lines += [f"  - {item}" for item in s["pending_items"]]
@@ -88,20 +101,34 @@ def run(ctx: click.Context, project_dir: Path) -> None:
 @run.command("start")
 @click.option("--us", "work_item", required=True, help="Identificador de la User Story.")
 @click.option("--branch", default=None, help="Rama de trabajo (por defecto, la rama actual de git).")
+@click.option(
+    "--area", type=click.Choice(sorted(machine.AREA_ALIASES)), default="initialization", show_default=True,
+    help="Área en la que empezar. Distinta de initialization exige --adopt.",
+)
+@click.option("--adopt", is_flag=True, help="Entra en el área dando por hechos los steps previos (sin verificar).")
+@click.option("--reason", default="", help="Motivo de la adopción (obligatorio con --adopt).")
+@click.option("--mr", default=None, help="Merge request existente (áreas integration y qa).")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
-def start_cmd(ctx: click.Context, work_item: str, branch: str | None, as_json: bool) -> None:
+def start_cmd(
+    ctx: click.Context, work_item: str, branch: str | None, area: str, adopt: bool, reason: str,
+    mr: str | None, as_json: bool,
+) -> None:
     """Crea un run. Se niega en ramas protegidas o si el agente está desactivado."""
     project_dir = ctx.obj["project_dir"]
     try:
         settings = load_settings(project_dir)
-        state = _service(ctx).start(work_item, branch or _current_branch(project_dir), settings)
+        state = _service(ctx).start(
+            work_item, branch or _current_branch(project_dir), settings,
+            area=machine.AREA_ALIASES[area], adopt=adopt, reason=reason, mr=mr,
+        )
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
-    _emit(
-        {"run_id": state.run_id, "current_state": state.current_state},
-        as_json, f"Run creado: {state.run_id}\nPrimer step: {state.current_state}",
-    )
+    text = f"Run creado: {state.run_id}\nPrimer step: {state.current_state}"
+    if adopt:
+        text += (f"\nADOPTADO: {len(state.adoption['unverified_steps'])} steps previos sin verificar; "
+                 f"evidencia exigida: {', '.join(state.adoption['required_evidence'])}")
+    _emit({"run_id": state.run_id, "current_state": state.current_state, "adoption": state.adoption}, as_json, text)
 
 
 @run.command("status")
@@ -132,6 +159,7 @@ def next_cmd(ctx: click.Context, run_id: str | None, as_json: bool) -> None:
     text = (
         f"Step actual: {info['current_state']} (run {info['status']})\n"
         f"Gates exigidos: {', '.join(info['required_gates']) or '-'}\n"
+        f"Aprobaciones exigidas: {', '.join(info['required_approvals']) or '-'}\n"
         f"Si supera:  {', '.join(info['allowed_next']['passed']) or '-'}\n"
         f"Si falla:   {', '.join(info['allowed_next']['failed']) or 'repite el step'}"
     )
@@ -178,11 +206,164 @@ def _control(name: str, help_text: str, with_text: str) -> None:
         except DevkitRuntimeError as exc:
             raise _fail(exc) from exc
         click.echo(f"Run {state.run_id}: {state.status} ({state.current_state})")
+        if name == "resume":
+            for finding in state.recovery.get("last_reconciliation", []):
+                click.echo(f"  [{finding['severity']}] {finding['code']}: {finding['message']}")
 
 
 _control("pause", "Pausa un run activo.", "--note")
 _control("resume", "Reanuda un run pausado o bloqueado.", "--note")
 _control("abort", "Cancela un run (estado terminal).", "--reason")
+
+
+@run.command("reconcile")
+@click.argument("run_id", required=False)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def reconcile_cmd(ctx: click.Context, run_id: str | None, as_json: bool) -> None:
+    """Compara el estado con git y las acciones registradas, sin modificar nada. Sale con 1 si hay bloqueos."""
+    service = _service(ctx)
+    try:
+        report = service.reconcile_run(_resolve_run_id(service, run_id))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if as_json:
+        click.echo(json.dumps(report.to_list(), ensure_ascii=False, indent=2))
+    elif not report.findings:
+        click.echo("Sin diferencias: el estado coincide con el repositorio.")
+    else:
+        for f in report.findings:
+            click.echo(f"[{f.severity}] {f.code}: {f.message}")
+    if report.blocking:
+        ctx.exit(1)
+
+
+@run.command("request-approval")
+@click.argument("run_id")
+@click.option("--action", required=True, help="Acción a aprobar, p. ej. plan_approval.")
+@click.option("--params-hash", required=True, help="sha256:<64 hex> de los parámetros exactos (p. ej. el plan).")
+@click.option("--reason", default="")
+@click.option("--ttl-hours", default=24, show_default=True, type=int)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def request_approval_cmd(
+    ctx: click.Context, run_id: str, action: str, params_hash: str, reason: str, ttl_hours: int, as_json: bool
+) -> None:
+    """Solicita una aprobación humana, de un solo uso y ligada a los parámetros exactos."""
+    try:
+        approval = _service(ctx).request_approval(run_id, action, params_hash, reason, ttl_hours)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    _emit(approval, as_json,
+          f"Aprobación {approval['id']} ({approval['action']}) {approval['status']}; caduca {approval['expires_at']}\n"
+          f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+
+
+def _is_interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+@run.command("approve")
+@click.argument("run_id")
+@click.argument("approval_id")
+@click.pass_context
+def approve_cmd(ctx: click.Context, run_id: str, approval_id: str) -> None:
+    """Concede una aprobación. Solo desde un terminal interactivo y escribiendo el id para confirmar."""
+    if not _is_interactive():
+        raise click.ClickException("la aprobación debe darla una persona en un terminal interactivo")
+    service = _service(ctx)
+    try:
+        approval = next((a for a in service.list_approvals(run_id) if a["id"] == approval_id), None)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if approval is None:
+        raise click.ClickException(f"no existe la aprobación {approval_id!r}")
+    click.echo(f"Acción:     {approval['action']}\nStep:       {approval['state']}\n"
+               f"Parámetros: {approval['params_hash']}\nMotivo:     {approval['reason'] or '-'}\n"
+               f"Caduca:     {approval['expires_at']}")
+    if click.prompt("Escribe el id de la aprobación para concederla", default="", show_default=False) != approval_id:
+        raise click.ClickException("confirmación incorrecta; no se concede nada")
+    try:
+        service.decide_approval(run_id, approval_id, True, {"user": getpass.getuser(), "interactive": True})
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"Aprobación {approval_id} concedida.")
+
+
+@run.command("deny")
+@click.argument("run_id")
+@click.argument("approval_id")
+@click.option("--reason", default="")
+@click.pass_context
+def deny_cmd(ctx: click.Context, run_id: str, approval_id: str, reason: str) -> None:
+    """Rechaza una aprobación pendiente."""
+    try:
+        _service(ctx).decide_approval(
+            run_id, approval_id, False, {"user": getpass.getuser(), "interactive": _is_interactive()}, reason
+        )
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"Aprobación {approval_id} rechazada.")
+
+
+@run.command("approvals")
+@click.argument("run_id", required=False)
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def approvals_cmd(ctx: click.Context, run_id: str | None, as_json: bool) -> None:
+    """Aprobaciones del run y su estado."""
+    service = _service(ctx)
+    try:
+        items = service.list_approvals(_resolve_run_id(service, run_id))
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if as_json:
+        click.echo(json.dumps(items, ensure_ascii=False, indent=2))
+        return
+    for a in items or []:
+        click.echo(f"{a['id']}  {a['status']:<9} {a['action']:<20} {a['state']}  caduca {a['expires_at']}")
+    if not items:
+        click.echo("Sin aprobaciones.")
+
+
+@run.group("action")
+def action_group() -> None:
+    """Acciones con efecto externo (commit, push, MR...) para no repetirlas al reanudar."""
+
+
+@action_group.command("record")
+@click.argument("run_id")
+@click.option("--type", "kind", required=True, type=click.Choice(sorted(("commit", "push", "mr", "comment", "transition"))))
+@click.option("--key", required=True, help="Clave de idempotencia estable.")
+@click.option("--ref", default=None, help="Referencia: SHA del commit, id de la MR...")
+@click.option("--details", default="")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def action_record_cmd(
+    ctx: click.Context, run_id: str, kind: str, key: str, ref: str | None, details: str, as_json: bool
+) -> None:
+    """Registra la acción; si la clave ya existe devuelve la registrada (duplicate=true) y no hay que repetirla."""
+    try:
+        action = _service(ctx).record_action(run_id, kind, key, ref, details)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    _emit(action, as_json, ("Ya registrada" if action["duplicate"] else "Registrada") + f": {kind} {key}")
+
+
+@action_group.command("check")
+@click.argument("run_id")
+@click.option("--key", required=True)
+@click.pass_context
+def action_check_cmd(ctx: click.Context, run_id: str, key: str) -> None:
+    """Sale con 0 si la acción ya se hizo (no repetirla) y con 1 si no."""
+    try:
+        action = _service(ctx).find_action(run_id, key)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if action is None:
+        click.echo("no registrada")
+        ctx.exit(1)
+    click.echo(f"registrada: {action['type']} {action.get('ref') or ''}".strip())
 
 
 @run.command("list")
