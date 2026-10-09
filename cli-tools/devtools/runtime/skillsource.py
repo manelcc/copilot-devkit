@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -72,10 +73,17 @@ Transport = Callable[[str], Any]
 
 
 def _http_json(url: str) -> Any:
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "devtools"})
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "devtools"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310 - host fijo
             return json.loads(response.read(8_000_000))
+    except urllib.error.HTTPError as exc:
+        hint = " (límite de peticiones: exporta GITHUB_TOKEN)" if exc.code in (403, 429) else ""
+        raise SkillSourceUnavailable(f"no se pudo consultar {url.split('?')[0]}: HTTP {exc.code}{hint}") from exc
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise SkillSourceUnavailable(f"no se pudo consultar {url.split('?')[0]}: {type(exc).__name__}") from exc
 
