@@ -120,6 +120,18 @@ Ola 6  Observabilidad/Evals        (08)  (arranca en Ola 1, cierra aquí)
 Ola 7  Portabilidad y retirada     (09)
 ```
 
+### Estado de implementación por ola
+
+Fuente única de seguimiento. El detalle por WP vive en la sección "Estado de implementación" de cada plan (02 §7b, 04 §6b, 10 §5b). Actualizar esta tabla en cada cierre de ola.
+
+| Ola | Planes | Estado | Rama / commit | Pendiente trasladado |
+|---|---|---|---|---|
+| 0 | 01, ADR-001..006 | Hecha | — | — |
+| 1 | 02, 03 | Cerrada con excepciones (en `develop` local) | `feature/agentic-runtime-foundation` · `b873e2f` | `run gate`, `run export`, `.gitignore` de scaffold (WP-02.8), JSON Schema (WP-02.1); WP-03.7 a 03.14 salvo redactor y aprobaciones |
+| 2 | 04 (+10) | En curso: detección, inventario y capacidades hechos | `feature/agentic-ola2-initialization` | Ver 04 §6b |
+| 3 a 7 | 05, 06, 07, 09 | No iniciadas | — | — |
+| 6 | 08 | Transversal; sin escenarios aún | — | — |
+
 Dependencias: 02 → todo · 03 → 05, 06 · 04 → 05 · 05 → 06 · 06 → 07 (QA puede arrancar con `--adopt-mr`). 08 es incremental: cada ola aporta sus escenarios de evaluación.
 
 ### Estrategia de migración (strangler)

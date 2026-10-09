@@ -107,6 +107,21 @@ Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiest
 | WP-04.11 | Resolutor de `capability-manifest.json` con comprobación de existencia y degradación | Falta de requerido → `BLOCKED` con acción; opcional ausente → degrada y se registra |
 | WP-04.12 | `SkillSourcePort` con adaptadores GitHub (tag/SHA) y CLI `android skills`, caché por run y `run refresh-skills` | Versión fijada y registrada; run reanudado conserva versión; fallback local marcado |
 
+## 6b. Estado de implementación (rama `feature/agentic-ola2-initialization`)
+
+| WP | Estado | Notas |
+|---|---|---|
+| WP-04.1 | Hecho | Cubierto por WP-04.10; `devtools stack detect` |
+| WP-04.2 | Parcial | `devtools project inventory` (`project_inventory`); solo rutas, sin contenido; sin esquema JSON publicado |
+| WP-04.3 a 04.4 | Pendiente | `WorkItemPort` y adaptador GitLab Issues |
+| WP-04.5 | Pendiente | Runner de baseline en sandbox |
+| WP-04.6 a 04.9 | Pendiente | Constructor de contexto, plan v2, aprobación del plan, agente y skill de INIT |
+| WP-04.10 | Hecho | `runtime/stackdetect.py`: Kotlin (Android Compose/Legacy, KMP, CMP, Ktor, Spring), Swift (SwiftUI/UIKit) y Python; monorepo con un perfil por módulo; ambigüedad → `needs decision`, se cierra con `--resolve módulo=perfil`; `markers_hash` para invalidar |
+| WP-04.11 | Hecho | `devtools capabilities resolve`: requerido ausente → `BLOCKED` con acción (`devtools sync`, instalar herramienta); opcional ausente → degradación registrada |
+| WP-04.12 | Pendiente | `SkillSourcePort` y skills oficiales desde la web |
+
+Los tres comandos emiten evidencia (`--evidence`) para los gates `stack_detection`, `project_inventory` y `capability_manifest`, con `--output` para guardar el artefacto y enlazarlo como `artifact_uri`. Límite conocido: la detección es heurística por texto de build y código; los módulos sin señales se marcan `unknown` y no se asume perfil.
+
 ## 7. Criterios de aceptación del área
 
 - Reanudación correcta tras interrupción en cada step.
