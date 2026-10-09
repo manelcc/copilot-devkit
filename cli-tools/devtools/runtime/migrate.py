@@ -9,6 +9,7 @@ import yaml
 
 from .errors import ValidationError
 from .projectconfig import LIFECYCLE_MODES, config_path
+from .stackdetect import detect_stacks
 
 LEGACY_PATH = Path(".github") / "devkit-project.config.md"
 # Claves que el usuario ya pudo haber configurado a mano en el YAML: nunca se pisan.
@@ -121,9 +122,13 @@ def init_config(project_dir: Path, write: bool) -> tuple[str, bool]:
     target = config_path(project_dir)
     if target.exists():
         raise ValidationError([f"{target.name} ya existe: no se sobrescribe (usa `config set-mode` para cambiar el modo)"])
-    text = yaml.safe_dump(
-        {"agent": {"enabled": True}, "lifecycle": {"mode": "shadow"}}, allow_unicode=True, sort_keys=False
-    )
+    data: dict = {"agent": {"enabled": True}, "lifecycle": {"mode": "shadow"},
+                  "backlog": {"provider": "gitlab", "env": "default", "candidates": 4}}
+    detection = detect_stacks(Path(project_dir))
+    resolved = {m["path"]: m["profile"] for m in detection["modules"] if m["profile"]}
+    if resolved:
+        data["stack"] = {"resolutions": dict(sorted(resolved.items())), "markers_hash": detection["markers_hash"]}
+    text = yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
     if write:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")

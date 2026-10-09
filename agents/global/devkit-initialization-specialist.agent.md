@@ -29,7 +29,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 
 ## Pre-Execution Checks
 
-1. Si la rama es protegida, INIT la crea con aprobación del usuario, y solo después de confirmar la US y la config (pre-flight: `config init`, `workitem resolve`, `run start --create-branch --slug <título>`); si no, existe un run activo (`devtools run status`).
+1. Hay `.devkit/project.yaml` (si no, proponer `config init`) y un run activo (`devtools run status`); si no hay run, selección de US (paso 0 de la skill: 4 candidatas, el usuario elige) y `run start --pre-branch`.
 2. `devtools config validate` pasa; si no, parar y mostrar los problemas.
 
 ## Skills consumidas
@@ -38,6 +38,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 
 ## Reglas
 
+- La rama de feature se crea tras CONTEXT y antes del PLAN (`devtools run branch`), con aprobación del usuario.
 - No aprobar planes: la aprobación es humana (`devtools run approve`, terminal interactiva).
 - Si falta el entorno GitLab o el token, devolver `BLOCKED` con la causa; no inventar la US.
 - No leer `.env*`, claves ni `.devkit/environments/**`; no imprimir secretos.
