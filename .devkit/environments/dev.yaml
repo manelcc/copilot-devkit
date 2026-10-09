@@ -1,0 +1,5 @@
+provider: gitlab   # gitlab | github (pendiente)
+gitlab:
+  url: https://gitlab.com
+  project: mycardiochef/backend-microservices/product-backlog
+  token_ref: GITLAB_TOKEN
