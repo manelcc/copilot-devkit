@@ -87,6 +87,24 @@ Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrolla
 | WP-05.10 | Agente + skill; modo `runtime` en `devkit-development-lifecycle` | Evaluaciones 08 de DEV pasan |
 | WP-05.12 | Gate `device_smoke` y verificación en emulador por unidad de UI (Android, CLI `android`) | Evidencia con comandos y capturas; sin CLI se degrada y queda registrado |
 
+## 7b. Estado de implementación (Ola 3)
+
+| WP | Estado | Módulo / comando | Límites |
+|---|---|---|---|
+| 05.1 | Hecho | `runtime/workspace.py`, `devtools workspace create\|status\|remove`; `run abort` limpia el worktree | Probado con git real en repos temporales |
+| 05.2 | Hecho | `runtime/units.py`, `devtools unit init\|list\|set` | `done` exige `diff_hash` |
+| 05.3 | Parcial | `runtime/findings.py`, `devtools findings convert\|check`; parser de informes md antiguos | Los 2 skills de calidad aún no emiten json |
+| 05.4 / 05.6 / 05.6b | Hecho (genérico) | `runtime/gaterun.py`, `devtools gate run`; perfiles gradle y python con valores por defecto | Sin ejecución real de Gradle; iOS y Spring requieren `gates.<gate>` en `project.yaml` |
+| 05.5 | Pendiente de proyecto | Declarar `xcodebuild` en `project.yaml`; sin `xcresult` propio | Sin Xcode en el entorno de pruebas |
+| 05.7 | Hecho | `devtools gate scope\|relaxation`; `no_quality_relaxation` exigido en `DEV.IMPLEMENT` | Heurístico por patrones de diff |
+| 05.8 | Hecho | `devtools decision record\|list` (`decisions.json`) | |
+| 05.9 | Hecho | `runtime/devloop.py`, `devtools correction record\|status` | Escala (exit 2) al llegar al límite o repetir causa |
+| 05.10 | Parcial | Agente `devkit-development-specialist` y skill `devkit-run-development` | Modo `runtime` del ciclo legado y evaluaciones 08 pendientes |
+| 05.12 | Hecho (degradable) | `runtime/devsmoke.py`, `devtools gate smoke` | Sin CLI `android`: exit 3; no probado con emulador |
+
+Además: `devtools gate plan-current` verifica hash del plan aprobado, vigencia de la US y cobertura AC → unidades.
+Límite transversal: la ejecución de gates no es un sandbox de SO (entorno depurado, sin shell, timeout).
+
 ## 8. Criterios de aceptación del área
 
 - Reanudar a mitad de implementación continúa en la unidad pendiente exacta.
