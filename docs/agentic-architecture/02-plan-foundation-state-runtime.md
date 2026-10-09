@@ -100,7 +100,9 @@ Esta área se puede arrancar sola: `devtools run start --us US-000 --dry-run` co
 | WP-02.6 | Hecho | `run pause/resume/abort` y `run reconcile`; la reconciliación solo cubre git y acciones registradas |
 | WP-02.7 | Hecho | Se usa `run start --area <área> --adopt --reason`; los steps previos quedan marcados como no verificados y el primer step exige evidencia extra |
 | WP-02.8 | Pendiente | `run export` y que `scaffold` genere `.gitignore` con `.devkit/runs/` |
-| WP-02.9 | Hecho | 176 tests, cobertura de lo nuevo 94 % |
+| WP-02.9 | Hecho | 210 tests en la suite completa |
+
+**Cierre de Ola 1**: cerrada con excepciones aceptadas y trasladadas a olas posteriores: `run gate`, `run export` y el `.gitignore` generado por `scaffold` (WP-02.8); ficheros JSON Schema publicados (WP-02.1); registro y detector de stacks (`devtools stack detect`, plan 10), que pasa a la Ola 2. Redactor de secretos y `devtools secrets scan` (WP-03.6) hechos en `8bc2aa0`.
 
 Acciones externas: `run action record|check` con clave de idempotencia evita repetir commit, push o MR al reanudar. El push y la MR no se pueden verificar contra GitLab hasta tener el adaptador (06); se informan como `external_unverifiable`.
 
