@@ -80,7 +80,11 @@ agent:
 
 ### 2.4 ApprovalService
 
-Aprobación = `{id, run_id, action_hash, params_hash, actor, expires_at, consumed}`. Un solo uso; si cambian parámetros, se invalida. `devtools run approve <id>` lo ejecuta el humano, nunca el agente.
+Aprobación = `{id, run_id, action, params_hash, step, status, expires_at, decided_by}`. Un solo uso; ligada al step y a los parámetros exactos (p. ej. el hash del plan); caduca (24 h por defecto); se consume al superar el step y no al fallar.
+
+Implementado (`devtools run request-approval | approve | deny | approvals`): cualquiera puede **solicitar**, pero `approve` exige un terminal interactivo y escribir el id de la aprobación; el autor queda en el registro de eventos.
+
+**Límite conocido**: en una máquina local el agente se ejecuta con los permisos del usuario, y un terminal que maneja el agente puede aparentar ser interactivo. Por eso esto es fricción y auditoría, no una barrera infranqueable. Las barreras reales para lo crítico están en el servidor (ramas protegidas, aprobaciones y CODEOWNERS de GitLab) y en que el merge es R4 y queda fuera del agente.
 
 ### 2.5 Operaciones prohibidas
 

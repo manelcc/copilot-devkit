@@ -88,6 +88,22 @@ Esta área se puede arrancar sola: `devtools run start --us US-000 --dry-run` co
 - Los informes `docs/quality/...` se enlazan como `artifact_uri`, no se mueven.
 - Se añade un adaptador que extrae de los informes existentes el conteo HIGH/MEDIUM/LOW para producir Evidence mientras los skills de calidad no emitan JSON (5).
 
+## 7b. Estado de implementación (rama `feature/agentic-runtime-foundation`)
+
+| WP | Estado | Notas |
+|---|---|---|
+| WP-02.1 | Parcial | Validación en Python (`models.py`); sin ficheros JSON Schema publicados |
+| WP-02.2 | Hecho | `FileStateStore`: escritura atómica, lock `flock` y control de versión; probado con procesos concurrentes |
+| WP-02.3 | Hecho | `machine.py`; todos los estados alcanzables y bucle de reparación de CI acotado |
+| WP-02.4 | Hecho | `gates.py`: evidencia exigida, aprobaciones y transiciones legales |
+| WP-02.5 | Hecho | `run start/status/next/checkpoint/list`; falta `run gate` y `run export` |
+| WP-02.6 | Hecho | `run pause/resume/abort` y `run reconcile`; la reconciliación solo cubre git y acciones registradas |
+| WP-02.7 | Hecho | Se usa `run start --area <área> --adopt --reason`; los steps previos quedan marcados como no verificados y el primer step exige evidencia extra |
+| WP-02.8 | Pendiente | `run export` y que `scaffold` genere `.gitignore` con `.devkit/runs/` |
+| WP-02.9 | Hecho | 176 tests, cobertura de lo nuevo 94 % |
+
+Acciones externas: `run action record|check` con clave de idempotencia evita repetir commit, push o MR al reanudar. El push y la MR no se pueden verificar contra GitLab hasta tener el adaptador (06); se informan como `external_unverifiable`.
+
 ## 8. Riesgos
 
 - Agentes que no llaman al CLI: mitigado en 04–07 con instrucciones de skill y `run status` mostrando divergencia con git.
