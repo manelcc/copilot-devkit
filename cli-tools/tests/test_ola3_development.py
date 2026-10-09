@@ -371,7 +371,7 @@ def test_cli_plan_current_passes_when_approved_with_units(repo: Path) -> None:
 # ---------------------------------------------------------------- lifecycle.mode
 
 def test_lifecycle_mode_default_and_validation(repo: Path) -> None:
-    assert cli(repo, "config", "mode").output.strip() == "legacy"
+    assert cli(repo, "config", "mode").output.strip() == "runtime"
     _write_project(repo, "lifecycle:\n  mode: runtime\n")
     assert cli(repo, "config", "mode").output.strip() == "runtime"
     _write_project(repo, "lifecycle:\n  mode: turbo\n")

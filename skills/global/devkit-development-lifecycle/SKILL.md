@@ -41,7 +41,7 @@ Execute the complete development lifecycle for a User Story with planning, exper
 Esta skill es un **router**. El detalle de las fases vive en [`references/legacy-phases.md`](references/legacy-phases.md).
 
 1. **Regla de Oro (única, aquí):** nunca se desarrolla una US en `develop`, `main`, `master` ni ramas de integración. En modo `runtime` lo impone `devtools run start`, y la rama la crea el área INIT tras CONTEXT y antes del PLAN (`run branch`, con aprobación del usuario); en `legacy`/`shadow` aplica la Phase -1 de la referencia. Los orquestadores no la duplican: remiten a este punto.
-2. **Leer el modo:** ejecutar `devtools config mode` (lee `lifecycle.mode` de `.devkit/project.yaml`; `legacy` si no existe o `devtools` no está instalado).
+2. **Leer el modo:** ejecutar `devtools config mode` (lee `lifecycle.mode` de `.devkit/project.yaml`; `runtime` si no existe). El ciclo nuevo es el predeterminado; solo se usa `legacy` si está declarado explícitamente.
 3. **Enrutar según el modo:**
 
 | Modo | Qué hacer |

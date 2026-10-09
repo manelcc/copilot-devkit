@@ -16,7 +16,7 @@ Para cualquier desarrollador que use el ciclo en un proyecto consumidor. Resumen
 | `shadow` | El ciclo antiguo; el runtime solo registra | Primera US |
 | `runtime` | El runtime impone gates, aprobaciones y política | Segunda US en adelante |
 
-Consulta el modo con `devtools config mode`; cámbialo con `devtools config set-mode <modo>`.
+Consulta el modo con `devtools config mode`; en un proyecto nuevo será `runtime` aunque todavía no exista `.devkit/project.yaml`. Cámbialo con `devtools config set-mode <modo>`.
 
 ## 3. Flujo de una US por chat (forma habitual)
 Tú trabajas en el chat con un agente; **el agente ejecuta `devtools` por ti**. No lanzas los comandos del ciclo, solo respondes a sus preguntas.

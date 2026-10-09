@@ -344,7 +344,7 @@ def config_mode(project_dir: Path) -> None:
 @click.option("--write", is_flag=True, help="Escribe .devkit/project.yaml (por defecto solo lo muestra).")
 @click.option("--force", is_flag=True, help="Fusiona con un project.yaml existente conservando sus claves.")
 def config_migrate(project_dir: Path, write: bool, force: bool) -> None:
-    """Genera `.devkit/project.yaml` desde `.github/devkit-project.config.md` (modo `legacy` por defecto)."""
+    """Genera `.devkit/project.yaml` desde `.github/devkit-project.config.md`."""
     try:
         text, written = migrate(project_dir.resolve(), write, force)
     except DevkitRuntimeError as exc:
@@ -357,7 +357,7 @@ def config_migrate(project_dir: Path, write: bool, force: bool) -> None:
 @_project_option
 @click.option("--write", is_flag=True, help="Escribe .devkit/project.yaml (por defecto solo lo muestra).")
 def config_init(project_dir: Path, write: bool) -> None:
-    """Crea un `.devkit/project.yaml` mínimo (modo `shadow`) si el proyecto no tiene ninguno."""
+    """Crea un `.devkit/project.yaml` mínimo para el ciclo agentic (modo `runtime`)."""
     try:
         text, written = init_config(project_dir.resolve(), write)
     except DevkitRuntimeError as exc:

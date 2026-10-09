@@ -23,7 +23,7 @@ class AgentSettings:
 class ProjectSettings:
     agent: AgentSettings = AgentSettings()
     protected_branches: tuple[str, ...] = DEFAULT_PROTECTED_BRANCHES
-    lifecycle_mode: str = "legacy"
+    lifecycle_mode: str = "runtime"
     retention_days: int = 30
 
 
@@ -64,7 +64,7 @@ def load_settings(project_dir: Path) -> ProjectSettings:
             problems.append("repository.protected_branches: debe ser una lista de cadenas")
         else:
             branches = tuple(dict.fromkeys((*DEFAULT_PROTECTED_BRANCHES, *extra)))
-    mode = "legacy"
+    mode = "runtime"
     lifecycle_raw = data.get("lifecycle", {})
     if not isinstance(lifecycle_raw, dict):
         problems.append("lifecycle: debe ser un mapa")
