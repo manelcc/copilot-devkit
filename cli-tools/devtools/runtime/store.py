@@ -11,6 +11,7 @@ from typing import Any, Protocol
 
 from .errors import LockError, NotFound, ValidationError, VersionConflict
 from .models import RUN_ID_RE, RunState
+from .redact import redact_json
 
 try:  # POSIX
     import fcntl
@@ -78,7 +79,8 @@ class FileStateStore:
 
     def append_event(self, run_id: str, event: dict[str, Any]) -> None:
         path = self._dir(run_id) / "events.jsonl"
-        line = json.dumps(event, ensure_ascii=False, sort_keys=True)
+        clean, _ = redact_json(event)
+        line = json.dumps(clean, ensure_ascii=False, sort_keys=True)
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(line + "\n")
             handle.flush()
@@ -92,8 +94,9 @@ class FileStateStore:
 
     def append_action(self, run_id: str, action: dict[str, Any]) -> None:
         path = self._dir(run_id) / "external-actions.jsonl"
+        clean, _ = redact_json(action)
         with open(path, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(action, ensure_ascii=False, sort_keys=True) + "\n")
+            handle.write(json.dumps(clean, ensure_ascii=False, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
 

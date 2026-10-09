@@ -7,6 +7,7 @@ from devtools.commands.list_cmd import list_cmd
 from devtools.commands.promote import promote
 from devtools.commands.run_cmd import run
 from devtools.commands.policy_cmd import policy
+from devtools.commands.secrets_cmd import secrets
 
 
 @click.group()
@@ -22,3 +23,4 @@ main.add_command(list_cmd, name="list")
 main.add_command(promote)
 main.add_command(run)
 main.add_command(policy)
+main.add_command(secrets)

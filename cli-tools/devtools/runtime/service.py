@@ -24,6 +24,7 @@ from .models import (
 )
 from .projectconfig import ProjectSettings
 from .reconcile import Finding, Report, reconcile
+from .redact import redact, redact_json
 from .store import FileStateStore
 
 Clock = Callable[[], datetime]
@@ -151,6 +152,7 @@ class RunService:
     # -- checkpoints --------------------------------------------------------
 
     def checkpoint(self, run_id: str, payload: Any) -> RunState:
+        payload, redacted = redact_json(payload)  # un secreto en un resumen no debe llegar al estado
         result = StepResult.parse(payload)
         with self.store.lock(run_id):
             state = self.store.load(run_id)
@@ -168,7 +170,7 @@ class RunService:
             self.store.append_event(
                 run_id,
                 self._event(state, "checkpoint_accepted", status=result.status, checkpoint=last,
-                            run_status=state.status),
+                            run_status=state.status, redactions=redacted),
             )
             return state
 
@@ -366,7 +368,7 @@ class RunService:
                 "params_hash": params_hash,
                 "state": state.current_state,
                 "status": gates.APPROVAL_PENDING,
-                "reason": reason,
+                "reason": redact(reason)[0],
                 "requested_at": moment.isoformat(timespec="seconds"),
                 "expires_at": (moment + timedelta(hours=ttl_hours)).isoformat(timespec="seconds"),
             }
@@ -431,7 +433,7 @@ class RunService:
                     raise TransitionError([f"la clave '{key}' ya se registró con otro tipo o referencia"])
                 return {**existing, "duplicate": True}
             action = {
-                "key": key, "type": kind, "ref": ref, "details": details,
+                "key": key, "type": kind, "ref": ref, "details": redact(details)[0],
                 "state": state.current_state, "recorded_at": self._now(),
             }
             self.store.append_action(run_id, action)
