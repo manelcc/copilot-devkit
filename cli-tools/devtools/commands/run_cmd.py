@@ -190,7 +190,9 @@ def checkpoint_cmd(ctx: click.Context, run_id: str, result_path: str, as_json: b
 
 def _cleanup_workspace(ctx: click.Context, run_id: str) -> None:
     from devtools.runtime.workspace import Workspace
+    from devtools.runtime.devicerunner import cleanup_pending
     Workspace(ctx.obj["project_dir"], run_id).remove()
+    cleanup_pending(runs_root(ctx.obj["project_dir"]) / run_id)
 
 
 def _control(name: str, help_text: str, with_text: str) -> None:
