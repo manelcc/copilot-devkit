@@ -103,7 +103,14 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
 - Template missing: `Template not found or unreadable: /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-clean-code-report.md`
 - Base branch missing: `Cannot resolve origin/develop. Confirm base branch before continuing quality analysis.`
 
+## Machine-readable output (findings.json)
+- Además del informe md, escribe `<mismo nombre>.findings.json` junto a él (el md sigue siendo el contrato principal).
+- Esquema v1: `{"schema_version": 1, "source": "clean_code", "findings": [{"id": "F-<10hex>", "severity": "HIGH|MEDIUM|LOW|SMELL", "status": "open|resolved", "file": "ruta", "line": 0, "rule": "regla", "message": "texto"}]}`.
+- Mapea CRITICAL a HIGH. No incluyas fragmentos de código con secretos.
+- El runtime lo consume con `devtools findings check <run> <fichero> --source clean_code --evidence`; si solo existe el md, `devtools findings convert` lo traduce como compatibilidad.
+
 ## Expected outputs
+- Companion `findings.json` (esquema v1) next to the md report.
 - Prioritized list of findings with file/line evidence.
 - Concrete remediation proposal per finding.
 - Updated code with equivalent behavior after refactor.

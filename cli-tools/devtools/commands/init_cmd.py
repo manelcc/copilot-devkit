@@ -328,6 +328,16 @@ def config() -> None:
     """Configuración efectiva del proyecto."""
 
 
+@config.command("mode")
+@_project_option
+def config_mode(project_dir: Path) -> None:
+    """Imprime `lifecycle.mode` (legacy|shadow|runtime); `legacy` si no está configurado."""
+    try:
+        click.echo(load_settings(project_dir.resolve()).lifecycle_mode)
+    except DevkitRuntimeError as exc:
+        raise click.ClickException("\n".join(getattr(exc, "problems", [str(exc)]))) from exc
+
+
 @config.command("validate")
 @_project_option
 @_evidence_option

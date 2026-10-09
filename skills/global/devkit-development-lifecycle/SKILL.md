@@ -93,6 +93,16 @@ Rama sugerida para este trabajo:
 
 > **This phase runs before everything else.** It reads `.github/devkit-project.config.md` and configures which phases are active and with which settings.
 
+#### 0.0 Lifecycle mode
+
+Run `devtools config mode` (reads `lifecycle.mode` from `.devkit/project.yaml`; `legacy` if absent or if `devtools` is not installed).
+
+| Mode | Behaviour |
+|---|---|
+| `legacy` | Continue with the phases below unchanged. |
+| `shadow` | Continue with the phases below, and in addition write state through `devtools run checkpoint` after each phase (no enforcement). |
+| `runtime` | Do not execute Phases A–E here. Delegate: INIT to `devkit-run-initialization`, DEV to `devkit-run-development` (skills drive `devtools`); resume at Phase F/H only after the run reaches `DEV.READY`. |
+
 #### 0.1 Detect config file
 
 Check if `.github/devkit-project.config.md` exists in the project root.

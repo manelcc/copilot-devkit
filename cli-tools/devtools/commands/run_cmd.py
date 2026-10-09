@@ -188,6 +188,11 @@ def checkpoint_cmd(ctx: click.Context, run_id: str, result_path: str, as_json: b
     _emit(data, as_json, f"Checkpoint {data['checkpoint']} aceptado. Run {state.status}; ahora en {state.current_state}")
 
 
+def _cleanup_workspace(ctx: click.Context, run_id: str) -> None:
+    from devtools.runtime.workspace import Workspace
+    Workspace(ctx.obj["project_dir"], run_id).remove()
+
+
 def _control(name: str, help_text: str, with_text: str) -> None:
     @run.command(name, help=help_text)
     @click.argument("run_id", required=False)
@@ -203,6 +208,7 @@ def _control(name: str, help_text: str, with_text: str) -> None:
                 state = service.resume(target, text)
             else:
                 state = service.abort(target, text)
+                _cleanup_workspace(ctx, target)
         except DevkitRuntimeError as exc:
             raise _fail(exc) from exc
         click.echo(f"Run {state.run_id}: {state.status} ({state.current_state})")
