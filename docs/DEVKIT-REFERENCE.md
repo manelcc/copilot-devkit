@@ -197,7 +197,7 @@ Además del ciclo por chat, el CLI `devtools` ofrece un runtime con estado, gate
 | INT | `devkit-integration-specialist` | `devkit-run-integration` | `devtools integration` |
 | QA | `devkit-qa-specialist` | `devkit-run-qa` | `devtools qa` |
 
-Transversales: `devtools run metrics|trace|events|event`, `devtools eval run`, `devtools policy`, `devtools secrets scan`, `devtools repo audit`.
+Transversales: `devtools run metrics|trace|events|event|prune` (retención: ADR-002), `devtools eval run`, `devtools policy`, `devtools secrets scan`, `devtools repo audit`.
 Migración y reversión: `devtools config migrate [--write]` genera `project.yaml` desde `.github/devkit-project.config.md`; `devtools config set-mode legacy` vuelve al ciclo por chat sin perder configuración. Diseño: `docs/agentic-architecture/`.
 
 ### Instrucción de Copilot

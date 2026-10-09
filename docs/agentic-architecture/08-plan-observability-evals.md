@@ -75,9 +75,9 @@ Cambios a prompts, skills, políticas o runtime ejecutan el conjunto de evaluaci
 | 08.2 | Hecho en Ola 1 | `runtime/redact.py`; `append_event` redacta; verificado también sobre eventos registrados a mano |
 | 08.3 | Hecho | `devtools run metrics|trace|events --validate` calculados solo desde `events.jsonl` |
 | 08.4 | Hecho (parcial) | `runtime/evals.py` + `devtools eval run`: determinista, sin red ni modelo; kinds `redaction`, `xml_hardening`, `qa_classification`, `metrics`, `events_schema` |
-| 08.5 | Parcial | dataset `evals/` con 11 escenarios (SEC, QA, OBS) y `tests/test_evals_dev.py` (DEV); faltan INIT/INT, repos de ejemplo por perfil y corte de proceso por step |
+| 08.5 | Hecho (cierre) | dataset `evals/` con 25 escenarios (SEC, QA, OBS, INIT, DEV, INT); kinds nuevos `stack_detect`, `ci_classify`, `relaxation`. Queda fuera el corte de proceso por step |
 | 08.6 | Parcial | `scripts/devkit-eval-gate.sh` (sale con 1 si baja la puntuación). El repo DevKit no tiene pipeline de CI: queda por conectarlo |
-| 08.7 | Pendiente | requiere decisión/ADR de retención y acceso |
+| 08.7 | Hecho | `12-adr-002-retencion-trazas.md`; `devtools run prune` (dry-run por defecto, `retention.days`, solo runs terminados) |
 
 **Límites conocidos:** la traza es JSON propio (run → área → step); no se exporta a OpenTelemetry porque no se ha
 verificado el backend (WP-01.2). Las métricas de tokens dependen de que el agente registre `model_call`; no hay

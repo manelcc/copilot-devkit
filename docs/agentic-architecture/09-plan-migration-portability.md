@@ -85,7 +85,7 @@ Los del plan maestro (§7), más:
 | 09.6 | Parcial | Contrato de puertos probado con GitLab (transporte simulado) y una implementación en memoria; GitHub y Azure DevOps sin adaptador |
 | 09.7 | Hecho | `11-adr-001-fase-b-headless.md`: propuesta de no adoptar fase B aún, con criterios de reevaluación |
 
-**Retirada propuesta (pendiente de decisión):** agentes legados con equivalente `devkit-`: android-expert-pattern,
+**Retirada aplicada en el cierre:** los artefactos legados sin prefijo se retiraron de `.github/`; `clean-architecture`, `kotlin-server-quality-skill` y `scrum-master-create-epics` se promovieron a `skills/` con prefijo `devkit-`; las referencias vivas se renombraron y `repo audit --strict` devuelve 0 hallazgos (test de repo). Lista original: agentes legados con equivalente `devkit-`: android-expert-pattern,
 kotlin-expert-pattern, kotlin-mcp-expert, kotlin-server-quality, payload-logging-trace, qa-testcase-agent,
 scrum-master, x-correlation-id-strategy. Sin equivalente (hay que decidir renombrar o retirar): devops-agent,
 feature-lifecycle-agent, project-orchestrator. Skills con equivalente: android-patterns, clean-code-guardian,
@@ -93,7 +93,9 @@ kotlin-mcp-server-generator, logging-kotlin, mr-description-generator, postgresq
 equivalente: clean-architecture, clean-architecture-python-quality, git-operations, kotlin-server-quality-skill,
 middleware-webscraping-contract, scrum-master-create-epics, scrum-master-create-us.
 
-**Pendiente de la Ola 7:** reducir `devkit-development-lifecycle` a router puro y quitar la Regla de Oro duplicada de
+**Cierre posterior:** `devkit-development-lifecycle` es ya un router (detalle en `references/legacy-phases.md`) y la Regla de Oro vive una sola vez; plantilla v2 de plan; `findings.json` en los guardianes ya existía; adaptador GitHub (`runtime/github_api.py`, seleccionado por `provider` en `.devkit/environments/<env>.yaml`). Azure DevOps sigue diferido.
+
+**Pendiente original de la Ola 7 (histórico):** reducir `devkit-development-lifecycle` a router puro y quitar la Regla de Oro duplicada de
 los orquestadores (el modo `runtime` ya delega); plantilla v2 de plan de implementación; salida `findings.json` en
 los guardianes de calidad; adaptadores GitHub/Azure DevOps; aplicar el criterio de retirada de `legacy` (dos US reales
 en `runtime`), que no se puede cumplir sin uso real.
