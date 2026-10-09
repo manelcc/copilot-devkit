@@ -17,7 +17,7 @@ devtools config init --write --project-dir <repo>
 devtools config set-mode runtime --project-dir <repo>
 devtools repo audit                                     # en copilot-devkit: 0 hallazgos
 ```
-Crea `.devkit/environments/dev.yaml` con `provider: gitlab|github`, el proyecto/repo y `token_ref` (nombre de la variable, nunca el valor). Añade `backlog:` (provider, env) en `.devkit/project.yaml` y verifica con `devtools backlog candidates`. Luego `devtools run start --us <id> --pre-branch`: INIT crea `feature/…` tras CONTEXT con `run branch`.
+Crea `.devkit/environments/dev.yaml` con `provider: gitlab|github`, el proyecto/repo y `token_ref` (nombre de la variable, nunca el valor). Abre `/Users/manelcc/Documents/APPS_ANDROID/mycardiochef` como workspace coordinador. Ejecuta `devtools config init --write` en esa carpeta: detectará los repositorios hijos Git y guardará `repository.role: coordinator` y `repository.repos`. Configura allí `.devkit/environments/default.yaml` y verifica con `devtools backlog candidates`. Después elige una US; INIT resolverá su repo hijo (`ner-gliner`, `middleware`, etc.) y ejecutará allí `run start --us <id> --pre-branch`. La rama `feature/…` se crea en el repo hijo tras CONTEXT con `run branch`.
 
 ## 2. Fase shadow (1.ª US)
 - El ciclo legado sigue mandando; el runtime solo registra: `run checkpoint` tras cada fase.

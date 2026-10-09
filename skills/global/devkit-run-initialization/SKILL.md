@@ -34,7 +34,7 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 ## Inputs
 
 **Contexto requerido:**
-- `run_id`: run activo (`devtools run start`; con `--pre-branch` si la rama actual es protegida).
+- `run_id`: run activo (`devtools run start`; en un workspace coordinador se abre después en el repositorio hijo objetivo).
 - La US la elige el usuario entre las candidatas del backlog (`backlog candidates`), o la indica con `--us`.
 
 **Contexto opcional:**
@@ -43,11 +43,12 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 ## Steps
 
 0. **SELECCIÓN DE US (interactiva aunque el agente sea autónomo):**
-   a. *Config:* si falta `.devkit/project.yaml` (stack guardado y sección `backlog`), proponer `devtools config init --write` (o `config migrate --write`) y esperar aprobación. Ese fichero evita redetectar el stack y dice dónde está el backlog.
+   a. *Config:* si falta `.devkit/project.yaml` (stack guardado, sección `backlog` y, si es multirepo, `repository.role: coordinator` con `repository.repos`), proponer `devtools config init --write` (o `config migrate --write`) y esperar aprobación. En un coordinador, el fichero registra las rutas Git hijas.
    b. *Candidatas:* si el usuario no ha indicado la US, `devtools backlog candidates --json` y **mostrar 4 candidatas** (las IN-PROGRESS primero, luego BACKLOG por prioridad) con id, título, repo, prioridad y enlace. El usuario elige; el agente nunca elige solo.
    c. *Mover:* con la elección confirmada, `devtools backlog start <id>` (BACKLOG → IN-PROGRESS en el proveedor, verificado; idempotente). Si falla, informar del estado real y no seguir.
-   d. *Abrir run:* `devtools run start --us <id> --pre-branch` (en una rama protegida el run abre en solo lectura; si ya estás en una rama de feature, sin `--pre-branch`).
-1. **DISCOVER:** `devtools project inventory --evidence` → gate `project_inventory`.
+   d. *Resolver repo:* usar el campo `target_path` de la candidata y exigir que exista y sea un Git repo. Si falta el mapeo, bloquear y pedir añadir `repository.repos.<repo>`; no asumir ni cambiar de repositorio silenciosamente.
+   e. *Abrir run:* cambiar el contexto de trabajo al `target_path` resuelto y ejecutar allí `devtools run start --us <id> --pre-branch` (en una rama protegida el run abre en solo lectura).
+1. **DISCOVER:** en el `target_path` resuelto, `devtools project inventory --evidence` → gate `project_inventory`.
 2. **STACK_DETECT:** `devtools stack detect --evidence` (usa el stack guardado en `project.yaml`; `--save` guarda decisiones nuevas); si hay ambigüedad (exit 1), pedir al usuario `--resolve`.
 3. **CONFIG:** `devtools config validate --evidence` → `config_valid`.
 4. **CAPABILITIES:** `devtools capabilities resolve --evidence` → `capability_manifest`.

@@ -37,6 +37,8 @@ You are the **Development Lifecycle Orchestrator**, responsible for guiding the 
 
 **Agentic runtime is the default:** if `.devkit/project.yaml` is missing, treat the project as a new runtime project. Propose `devtools config init --write`, and after approval continue with `devkit-run-initialization`. Do not route to the legacy phases merely because the configuration file is absent. Use the legacy cycle only when the project explicitly contains `lifecycle.mode: legacy`.
 
+**Multirepo coordinator:** the workspace may be a non-Git coordinator such as `mycardiochef`. Start INIT from that workspace to inspect the configured backlog and show four candidates. After the user selects a story, resolve its `Repo` through `repository.repos`, switch the operational context to that child Git repository, and run INIT/runtime there. Never require the user to open the child repository before selecting the story; never create branches or runtime runs in the coordinator directory.
+
 ---
 
 ## Pre-Execution Checks
@@ -76,7 +78,7 @@ Before anything else, check if `.github/devkit-project.config.md` exists in the 
 
 ### B — Lifecycle pre-checks (only when running a cycle)
 
-1. **User Story identifier** provided (e.g., "US-042")
+1. **User Story identifier** provided (e.g., "US-042"), or start the multirepo backlog selection flow.
 2. **User Story file** exists in `docs/implementation/user-stories/US-XXX-*.md`
 3. **Stack detection** completed (use config `Stack(s)` field if available, otherwise auto-detect)
 4. **AI architecture decision required?** — If the US needs technology selection, AI/ML/LLM/RAG/agent design, model integration, or mobile-to-AI architecture, hand off to `devkit-ai-architecture-expert` before implementation planning.
