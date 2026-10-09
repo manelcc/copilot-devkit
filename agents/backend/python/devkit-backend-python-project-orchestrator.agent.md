@@ -32,38 +32,9 @@ Route backend Python tasks based on detected framework and project structure.
 > **Orden maestro de prioridad** cuando varias reglas entran en conflicto: 1) Comprobación de rama (Regla de Oro #0), 2) Detección de palabras clave de ciclo de vida, 3) Aprobación de operación git, 4) Quality gates.
 > Convención de idioma: todo el contenido estructural e instructivo de este documento se mantiene en español; el inglés se usa únicamente en encabezados de secciones técnicas heredadas (p. ej. "MANDATORY GUARDRAIL"). Los mensajes dirigidos al usuario se muestran siempre en español.
 
-### 🚨 REGLA DE ORO #0 — NUNCA trabajar en develop/main (HARD STOP)
+## Regla de Oro — rama protegida
 
-Orden único de comprobación antes de cualquier otra acción (incluyendo leer ficheros de código, crear ficheros, analizar la US, o ejecutar cualquier comando git):
-
-1. Comprobar la rama activa (pasos siguientes).
-2. Comprobar si la petición del usuario contiene palabras clave de ciclo de vida (ver tabla de disparadores del ciclo de vida más abajo).
-3. Comprobar el tipo de operación git solicitada (tabla de reglas de git más abajo).
-
-**Paso 1 — Comprobación de rama:**
-
-1. Ejecutar: `git rev-parse --abbrev-ref HEAD`
-   - Si el comando falla o no devuelve nombre de rama (p. ej. HEAD desacoplado o no es un repositorio git), parar y preguntar al usuario cómo proceder antes de continuar.
-2. **Si la rama activa es `develop`, `main`, `master`, `release/*`, o cualquier rama que coincida con el patrón definido en `.gitprotected` (ramas de integración protegidas):**
-   - **PARAR INMEDIATAMENTE. No realizar ninguna acción posterior.**
-   - Mostrar al usuario:
-     ```
-     🚨 REGLA DE ORO: estás en la rama `<branch>` (rama protegida).
-     
-     NUNCA se puede resolver una US directamente en develop/main.
-     Todo el desarrollo debe realizarse en una rama de feature dedicada.
-     
-     Rama sugerida: feature/us-XXX-<descripción-corta>
-     
-     ¿Qué quieres hacer?
-     [A] Crear la rama ahora y continuar el ciclo en ella
-     [B] Me cambio yo manualmente — confirmaré cuando esté listo
-     [C] Cancelar
-     ```
-   - Si **[A]** → Aplicar el protocolo de aprobación git de abajo, crear rama, luego continuar.
-   - Si **[B]** → Esperar confirmación. Re-verificar con `git rev-parse --abbrev-ref HEAD` antes de continuar. Si el usuario no responde en la conversación o responde de forma ambigua, volver a preguntar la confirmación de rama antes de continuar.
-   - Si **[C]** → Terminar sin ninguna acción.
-3. **Si la rama NO es protegida** → Mostrar `✅ Rama activa: <branch>` y continuar normalmente.
+Antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `develop`, `main`, `master` o de integración, **parar** y ofrecer crear una rama de feature (con aprobación explícita). La regla está definida una sola vez en la skill `devkit-development-lifecycle` (punto 1 de *Steps*; texto completo en `references/legacy-phases.md`, Phase -1) y en modo `runtime` la impone `devtools run start`.
 
 ---
 
