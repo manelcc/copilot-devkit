@@ -14,7 +14,7 @@ Producir un `ProjectContext` fiable, una US resuelta de forma inequívoca, un ba
 | STACK_DETECT | (nuevo) | `stack-detection.json` | Lenguaje(s), stack y subtipo por módulo con evidencia; ambigüedad resuelta por el usuario |
 | CONFIG | Phase 0 | `effective-config.json` filtrado | Esquema + políticas válidos, sin secretos |
 | CAPABILITIES | (nuevo) | `capability-manifest.json` | Agentes, skills y herramientas por área resueltos y comprobados (§3.1) |
-| BRANCH_GUARD | Phase -1 | Rama de trabajo confirmada | Rama no protegida (PolicyEngine); creación de rama = R2 con aprobación |
+| BRANCH_GUARD | Phase -1 | Rama de trabajo confirmada | Rama no protegida (PolicyEngine); creación de rama = R2 con aprobación; implementada en `run start --create-branch` (INIT) |
 | WORK_ITEM | A.1 | `work-item.json` (AC parseados) | US inequívoca y accesible; ambigüedades registradas |
 | BASELINE | (nuevo) | `baseline-report.json` | Build/tests configurados ejecutados; fallos previos clasificados |
 | CONTEXT | A.1.1 | `project-context.json`, mapa de módulos | Expertos de stack consultados; fuentes y presupuesto de contexto registrados |

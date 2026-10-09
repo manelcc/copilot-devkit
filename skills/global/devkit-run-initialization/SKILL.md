@@ -35,13 +35,14 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 
 **Contexto requerido:**
 - `run_id`: run activo (`devtools run start`).
-- Rama de feature con la US en su nombre, o `--work-item`.
+- Rama de feature con la US en su nombre, o `--work-item`. Si estás en una rama protegida, INIT la crea (paso 0).
 
 **Contexto opcional:**
 - `--resolve módulo=perfil` para stacks ambiguos; `--env` para el entorno GitLab.
 
 ## Steps
 
+0. **BRANCH (solo si la rama actual es protegida):** proponer al usuario el nombre `feature/us-<id>[-<slug>]` y la base (`develop` por defecto); con su aprobación explícita ejecutar `devtools run start --us <id> --create-branch [--slug <texto>] [--base <rama>]`. Crea la rama desde la base local, sin push, y exige árbol limpio; si falla tras crearla, la deshace. Nunca se crean runs ni se actúa sobre ramas protegidas.
 1. **DISCOVER:** `devtools project inventory --evidence` → gate `project_inventory`.
 2. **STACK_DETECT:** `devtools stack detect --evidence`; si hay ambigüedad (exit 1), pedir al usuario `--resolve`.
 3. **CONFIG:** `devtools config validate --evidence` → `config_valid`.

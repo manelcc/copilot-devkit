@@ -2,7 +2,7 @@
 
 | Síntoma | Causa probable | Qué hacer |
 |---|---|---|
-| `run start` se niega | Rama protegida (`develop`, `main`, `master`, `release/*`) o `agent.enabled: false` | Crea `feature/us-XXX-…`; revisa `.devkit/project.yaml` |
+| `run start` se niega | Rama protegida (`develop`, `main`, `master`, `release/*`) o `agent.enabled: false` | Usa `--create-branch` (INIT crea `feature/us-XXX-…` desde `develop`, con árbol limpio) o pasa a una rama feature; revisa `.devkit/project.yaml` |
 | «falta la variable de entorno …» | `token_ref` apunta a una variable no exportada | `export NOMBRE=…` en tu shell; el nombre debe estar en MAYÚSCULAS |
 | «GitLab/GitHub rechazó el token (HTTP 401/403)» | Token sin alcance o caducado | Genera uno con alcance `api` (GitLab) o permisos de PR y Actions (GitHub) |
 | «limitó las peticiones» (429) | Rate limit | Espera y repite; no insistas en bucle |

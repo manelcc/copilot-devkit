@@ -29,7 +29,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 
 ## Pre-Execution Checks
 
-1. La rama no está protegida; existe un run activo (`devtools run status`).
+1. Si la rama es protegida, INIT la crea con aprobación del usuario (`devtools run start --us <id> --create-branch`); si no, existe un run activo (`devtools run status`).
 2. `devtools config validate` pasa; si no, parar y mostrar los problemas.
 
 ## Skills consumidas
