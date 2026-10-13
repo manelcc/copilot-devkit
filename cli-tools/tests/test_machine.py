@@ -17,9 +17,10 @@ def test_area_boundaries_chain_the_workflow():
 
 def test_ci_loop_overrides():
     assert machine.allowed_next("INT.MR", "passed") == ("INT.CI_MONITOR",)
-    assert machine.allowed_next("INT.CI_MONITOR", "passed") == ("INT.READY",)
+    assert machine.allowed_next("INT.CI_MONITOR", "passed") == ("INT.MERGE",)
     assert machine.allowed_next("INT.CI_MONITOR", "failed") == ("INT.CI_REPAIR",)
     assert machine.allowed_next("INT.CI_REPAIR", "passed") == ("INT.CI_MONITOR",)
+    assert machine.allowed_next("INT.MERGE", "passed") == ("INT.READY",)
 
 
 def test_failed_has_no_transition_by_default():
@@ -46,6 +47,19 @@ def test_every_state_is_reachable_from_the_first_one():
 
 def test_requirements_refer_to_real_states():
     assert set(machine.DEFAULT_REQUIREMENTS) <= set(machine.ALL_STATES)
+
+
+def test_contractual_gates_cannot_be_removed_from_persisted_requirements():
+    configured = {"DEV.GATES": ["build", "custom_gate"]}
+    assert machine.required_gates("DEV.GATES", configured) == (
+        "build", "static_analysis", "unit_tests", "secrets_scan", "clean_code", "architecture", "custom_gate",
+    )
+
+
+def test_initialization_context_requires_documentation_review():
+    assert set(machine.DEFAULT_REQUIREMENTS["INIT.CONTEXT"]) == {
+        "project_context", "documentation_context",
+    }
 
 
 def test_area_and_step_helpers():

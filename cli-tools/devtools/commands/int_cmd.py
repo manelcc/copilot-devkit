@@ -52,7 +52,7 @@ _cwd_option = click.option("--cwd", type=click.Path(file_okay=False, path_type=P
 
 @click.group(name="integration")
 def integration() -> None:
-    """Integración: commits, push, MR y CI (Ola 4). Nunca fusiona ni toca la CI."""
+    """Integración: commits, push, MR/PR, CI y merge con aprobación explícita."""
 
 
 @integration.group("commit")
@@ -163,13 +163,86 @@ def mr_cmd(run_id: str, branch: str, target: str, title: str, description_file: 
                 click.echo(f"aviso: la rama {target} no está protegida en el servidor", err=True)
         description = description_file.read_text(encoding="utf-8")
         mr = scm.create_change_request(branch, target, title, description, draft=True)
-        service.record_action(run_id, "mr", f"mr:{branch}", None, mr.url)
+        service.record_action(run_id, "mr", f"mr:{branch}", mr.id, mr.url)
         passed, summary = True, f"MR !{mr.id} {mr.url} (borrador={mr.draft})"
     except DevkitRuntimeError as exc:
         passed, summary = False, str(exc)
     _emit("mr_recorded", passed, "devtools-int-mr", _hash_of(branch, summary), started, summary, None, evidence)
     if not passed:
         raise SystemExit(1)
+
+
+@integration.command("merge")
+@click.argument("run_id")
+@click.option("--branch", required=True)
+@click.option("--target", default="develop", show_default=True)
+@click.option("--approved-sha", required=True, help="SHA exacto de la MR/PR que el usuario aprobó en el chat.")
+@click.option("--user-approved", is_flag=True, required=True,
+              help="La persona confirmó explícitamente en el chat que autoriza esta fusión.")
+@_env_option
+@_project_option
+@_evidence_option
+def merge_cmd(run_id: str, branch: str, target: str, approved_sha: str, user_approved: bool, env: str,
+              project_dir: Path, evidence: bool) -> None:
+    """Fusiona una MR/PR tras consentimiento por chat y verifica el estado remoto."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    service = _service(root)
+    try:
+        state = service.get(run_id)
+        if state.status != "active" or state.current_state != "INT.MERGE":
+            raise PolicyViolation("el merge solo se permite en un run activo situado en INT.MERGE")
+        if not user_approved:
+            raise PolicyViolation("se requiere un sí explícito del usuario antes de fusionar")
+        if branch != state.branch:
+            raise PolicyViolation("la rama indicada no coincide con la rama del run")
+        provider = env_provider(root, env)
+        if provider not in ("gitlab", "github"):
+            raise PolicyViolation(f"proveedor SCM no soportado para merge: {provider}")
+        mr_action = service.find_action(run_id, f"mr:{branch}")
+        if mr_action is None or not mr_action.get("ref"):
+            raise PolicyViolation("no hay una MR/PR registrada para esta rama; completa antes el step INT.MR")
+        if not str(mr_action["ref"]).isdigit():
+            raise PolicyViolation("el identificador registrado de la MR/PR no es válido")
+
+        scm, ci = _adapters(root, env)
+        change_request = scm.get_change_request(str(mr_action["ref"]))
+        if change_request.source_branch != branch or change_request.target_branch != target:
+            raise PolicyViolation(
+                f"la MR/PR apunta de {change_request.source_branch} a {change_request.target_branch}, "
+                f"no de {branch} a {target}"
+            )
+        if not change_request.head_sha or change_request.head_sha != approved_sha:
+            raise PolicyViolation(
+                "el SHA actual de la MR/PR no coincide con el SHA aprobado; "
+                "revisa CI y solicita aprobación de nuevo"
+            )
+        pipeline = ci.pipeline_for_sha(branch, change_request.head_sha)
+        if pipeline is None or pipeline.status != "success":
+            raise PolicyViolation(f"CI no está verde para el SHA aprobado {change_request.head_sha[:12]}")
+        merged = scm.merge_change_request(str(mr_action["ref"]), approved_sha)
+        if (
+            merged.state != "merged" or merged.source_branch != branch or merged.target_branch != target
+            or merged.head_sha != approved_sha
+        ):
+            raise PolicyViolation("el proveedor no confirmó una fusión de la MR/PR esperada")
+
+        service.record_merge_result(
+            run_id, provider, merged.id, merged.url, merged.source_branch, merged.target_branch,
+            merged.head_sha, user_approved,
+        )
+        service.record_action(
+            run_id, "merge", f"merge:{branch}:{approved_sha}", merged.id,
+            f"user-approved-in-chat; {merged.url}; {branch}->{target}; sha={approved_sha}",
+        )
+        summary = f"MR/PR {merged.id} integrada en {target} para {approved_sha[:12]} (verificado por API)"
+        _emit(
+            "merge_verified", True, "devtools-int-merge",
+            _hash_of(provider, merged.id, branch, target, approved_sha, "user-approved"),
+            started, summary, merged.url, evidence,
+        )
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
 
 
 @integration.group("ci")

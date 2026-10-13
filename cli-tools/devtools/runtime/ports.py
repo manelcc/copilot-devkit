@@ -49,6 +49,10 @@ class ScmPort(Protocol):
 
     def update_description(self, change_request_id: str, description: str) -> ChangeRequest: ...
 
+    def get_change_request(self, change_request_id: str) -> ChangeRequest: ...
+
+    def merge_change_request(self, change_request_id: str, expected_head_sha: str) -> ChangeRequest: ...
+
     def remote_head(self, branch: str) -> str | None: ...
 
 
@@ -65,7 +69,8 @@ def contract_problems(scm: Any = None, ci: Any = None) -> list[str]:
     """Comprobación estructural mínima de un adaptador (los tests de contrato la usan además del comportamiento)."""
     problems = []
     for name, obj, methods in (
-        ("scm", scm, ("find_change_request", "create_change_request", "update_description", "remote_head")),
+        ("scm", scm, ("find_change_request", "create_change_request", "update_description", "get_change_request",
+                      "merge_change_request", "remote_head")),
         ("ci", ci, ("pipeline_for_sha", "failed_jobs", "retry_pipeline")),
     ):
         if obj is not None:

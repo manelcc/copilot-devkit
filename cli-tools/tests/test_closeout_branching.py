@@ -31,16 +31,17 @@ def start(repo: Path, *extra: str):
 
 @pytest.mark.parametrize("us,slug,expected", [
     ("US-123", "", "feature/us-123"),
-    ("123", "Login con huella!", "feature/us-123-login-con-huella"),
-    ("#45", "x", "feature/us-45-x"),
+    ("US-05", "Adaptador CardioScore", "feature/us-05-adaptador-cardioscore"),
+    ("US-013-PLUS", "x", "feature/us-013-plus-x"),
 ])
 def test_branch_name(us: str, slug: str, expected: str) -> None:
     assert feature_branch_name(us, slug) == expected
 
 
-def test_invalid_id_rejected() -> None:
+@pytest.mark.parametrize("invalid", ["22", "#22", "US-22.0", "!!!"])
+def test_tracker_issue_id_is_not_accepted_as_user_story_key(invalid: str) -> None:
     with pytest.raises(ValidationError):
-        feature_branch_name("!!!", "")
+        feature_branch_name(invalid, "")
 
 
 def test_start_on_develop_without_flag_is_still_refused(repo: Path) -> None:
@@ -48,11 +49,29 @@ def test_start_on_develop_without_flag_is_still_refused(repo: Path) -> None:
 
 
 def test_create_branch_from_develop_starts_run(repo: Path) -> None:
-    result = start(repo, "--create-branch", "--slug", "login")
+    result = start(repo, "--create-branch", "--us-key", "US-123", "--slug", "login")
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
     assert data["branch"] == "feature/us-123-login" and data["branch_created"] is True
     assert git(repo, "branch", "--show-current") == "feature/us-123-login"
+
+
+def test_create_branch_never_uses_tracker_iid(repo: Path) -> None:
+    result = CliRunner().invoke(
+        main,
+        ["run", "--project-dir", str(repo), "start", "--us", "22", "--create-branch", "--us-key", "US-05", "--json"],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["branch"] == "feature/us-05"
+
+
+def test_create_branch_rejects_tracker_iid_without_story_key(repo: Path) -> None:
+    result = CliRunner().invoke(
+        main, ["run", "--project-dir", str(repo), "start", "--us", "22", "--create-branch", "--json"]
+    )
+    assert result.exit_code != 0
+    assert "clave textual de US no válida" in result.output
+    assert git(repo, "branch", "--show-current") == "develop"
 
 
 def test_dirty_tree_blocks_branch_creation(repo: Path) -> None:

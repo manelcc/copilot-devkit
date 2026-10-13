@@ -19,6 +19,48 @@ def test_entering_another_area_requires_adopt(service, settings):
         service.start("US-9", "feature/x", settings, area="DEV")
 
 
+def test_init_context_cannot_pass_without_documentation_evidence(service, settings):
+    run_id = service.start("US-9", "feature/us-9", settings).run_id
+    from .helpers import walk_to
+
+    walk_to(service, run_id, "INIT.CONTEXT")
+    with pytest.raises(TransitionError, match="documentation_context"):
+        service.checkpoint(run_id, result(run_id, "INIT.CONTEXT", gates=["project_context"]))
+    state = service.checkpoint(run_id, result(run_id, "INIT.CONTEXT"))
+    assert state.current_state == "INIT.PLAN"
+
+
+def test_work_item_checkpoint_requires_confirmed_gitlab_backlog_transition(service, settings):
+    run_id = service.start("22", "feature/us-05-cardioscoring", settings).run_id
+    from .helpers import walk_to
+
+    walk_to(service, run_id, "INIT.WORK_ITEM")
+    with pytest.raises(TransitionError) as caught:
+        service.checkpoint(run_id, result(run_id, "INIT.WORK_ITEM", gates=["work_item_resolved"]))
+    assert "IN-PROGRESS" in str(caught.value)
+    assert "backlog_in_progress" in str(caught.value)
+
+    service.record_backlog_transition(
+        run_id, "22", "gitlab", "IN-PROGRESS", ["IN-PROGRESS"], "IN-PROGRESS", "BACKLOG",
+    )
+    state = service.checkpoint(run_id, result(run_id, "INIT.WORK_ITEM"))
+    assert state.current_state == "INIT.BASELINE"
+
+
+def test_work_item_checkpoint_accepts_explicit_user_confirmation(service, settings):
+    run_id = service.start("22", "feature/us-05-cardioscoring", settings).run_id
+    from .helpers import walk_to
+
+    walk_to(service, run_id, "INIT.WORK_ITEM")
+    service.record_backlog_user_confirmation(run_id, "22")
+
+    state = service.checkpoint(run_id, result(run_id, "INIT.WORK_ITEM"))
+
+    assert state.current_state == "INIT.BASELINE"
+    assert state.backlog_transition["verification"] == "user_confirmed"
+    assert state.backlog_transition["confirmed"] is True
+
+
 @pytest.mark.parametrize(
     "kwargs, fragment",
     [
@@ -59,11 +101,40 @@ def test_adopted_area_demands_extra_evidence_before_moving_on(service, settings)
     assert state.current_state == "DEV.IMPLEMENT"
 
 
+def test_dev_gates_block_without_both_quality_audits_even_for_older_runs(service, settings):
+    run_id = _adopt(service, settings, "DEV").run_id
+    service.checkpoint(
+        run_id, result(run_id, "DEV.PREPARE", gates=machine.ADOPTION_REQUIREMENTS["DEV"])
+    )
+    service.checkpoint(run_id, result(run_id, "DEV.IMPLEMENT"))
+
+    # Emulate a run persisted by an older CLI version before these gates were contractual.
+    state = service.store.load(run_id)
+    state.requirements["DEV.GATES"] = [
+        gate for gate in state.requirements["DEV.GATES"] if gate not in ("clean_code", "architecture")
+    ]
+    service.store.save(state, state.version)
+
+    missing_audits = [gate for gate in machine.DEFAULT_REQUIREMENTS["DEV.GATES"]
+                      if gate not in ("clean_code", "architecture")]
+    with pytest.raises(TransitionError) as caught:
+        service.checkpoint(run_id, result(run_id, "DEV.GATES", gates=missing_audits))
+    assert "clean_code" in str(caught.value)
+    assert "architecture" in str(caught.value)
+    assert {"clean_code", "architecture"} <= set(service.next_info(run_id)["required_gates"])
+
+    state = service.checkpoint(run_id, result(run_id, "DEV.GATES"))
+    assert state.current_state == "DEV.READY"
+
+
 def test_adopting_integration_reruns_local_gates_before_committing(service, settings):
     state = _adopt(service, settings, "INT")
     assert state.current_state == "INT.COMMIT"
     required = state.requirements["INT.COMMIT"]
-    assert {"build", "static_analysis", "unit_tests", "secrets_scan", "commit_recorded"} <= set(required)
+    assert {
+        "build", "static_analysis", "unit_tests", "secrets_scan",
+        "clean_code", "architecture", "commit_recorded",
+    } <= set(required)
     assert "INT.CI_REPAIR" not in {s["id"] for s in state.completed_steps}
     assert {s["id"] for s in state.completed_steps} >= {"DEV.GATES", "DEV.READY"}
 

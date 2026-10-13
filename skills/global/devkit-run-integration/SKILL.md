@@ -16,7 +16,7 @@ non_triggers:
 ## Purpose
 
 Ejecuta el área INT del runtime sobre un run con `DEV.READY`. Cada gate produce evidencia con `--evidence`
-que `devtools run checkpoint` valida. No fusiona ni modifica la CI.
+que `devtools run checkpoint` valida. Fusiona la MR/PR únicamente tras aprobación explícita por chat y no modifica la CI.
 
 ## When to use
 
@@ -46,20 +46,25 @@ que `devtools run checkpoint` valida. No fusiona ni modifica la CI.
 
 1. **COMMIT:** `devtools integration commit plan <run>`; `devtools integration commit run <run> --evidence`.
 2. **PUSH:** `devtools integration push <run> --branch <rama> [--expected-remote-head <sha>] --evidence`.
-3. **MR:** `devtools integration render-mr <run> --branch <rama> > mr.md`; `devtools integration mr <run> --branch <rama> --title ... --description-file mr.md --evidence` (borrador; reutiliza la MR existente).
-4. **CI_MONITOR:** `devtools integration ci status --branch <rama> --sha <sha> --wait 900 --evidence`.
-5. **CI_REPAIR:** `devtools integration ci failures ...` clasifica cada job. `transient`: un único `ci retry`. `product_code`: hipótesis, cambio, gates locales, commit atómico, push y `repair record`. Resto de categorías: BLOCKED y escalar.
-6. **Verificación:** `devtools integration repair status <run> --check-no-relaxation --base <sha> --evidence`.
-7. Tras cada step: `devtools run checkpoint <run> --result result.json`.
+3. **MR:** `devtools integration render-mr <run> --branch <rama> > mr.md`; `devtools integration mr <run> --branch <rama> --title ... --description-file mr.md --evidence` (borrador; reutiliza la MR/PR existente).
+4. **CI_MONITOR:** `devtools integration ci status --branch <rama> --sha <sha> --wait 900 --evidence`. CI verde lleva a `INT.MERGE`, nunca directamente a `INT.READY`; CI fallida lleva a `INT.CI_REPAIR`.
+5. **CI_REPAIR:** `devtools integration ci failures ...` clasifica cada job. `transient`: un único retry y volver a monitorizar el mismo SHA. `product_code`: hipótesis, cambio, gates locales, commit atómico, push, `repair record` y verificación de reparación; después se vuelve a `CI_MONITOR` contra el SHA nuevo. El presupuesto predeterminado es de cuatro ciclos de reparación. Resto de categorías: BLOCKED y escalar.
+6. **Verificación de reparación:** `devtools integration repair status <run> --check-no-relaxation --base <sha> --evidence`. Solo tras pasarla se vuelve a CI; arreglar código sin un nuevo commit/push y un CI verde no completa INT.
+7. **MERGE:** tras confirmar CI verde, pregunta por chat si autoriza fusionar la MR/PR, indicando número, destino y SHA exacto. Si responde que no, no ejecutes el merge y deja el run esperando en `INT.MERGE`. Si responde que sí, ejecuta `devtools integration merge <run> --branch <rama> --target <destino> --approved-sha <sha> --user-approved --evidence`. El comando reconsulta la MR/PR y CI del mismo SHA, fusiona y vuelve a leer el estado remoto; no des por integrado solo por HTTP exitoso.
+8. Tras cada step: `devtools run checkpoint <run> --result result.json` y comunica al usuario el resultado, las decisiones y el siguiente step. Antes de operaciones largas, anticipa brevemente qué vas a ejecutar.
 
 ## Expected outputs
 
 - Commits, push y MR registrados en `external-actions.jsonl`; `repair-journal.json` si hubo reparación.
-- Run en `INT.READY` o bloqueado con causa.
+- Run en `INT.READY` solo tras CI verde para el SHA fusionado y confirmación remota de MR/PR integrada; o bloqueado/esperando en `INT.MERGE` con causa.
+- Al llegar a `INT.READY`, resume commits, push, MR/PR, CI del SHA y resultado de merge y detente antes de iniciar QA hasta recibir autorización explícita. Autopilot no sustituye esa autorización.
 
 ## Validation
 
 - [ ] Ningún commit, push ni MR duplicado al reanudar.
+- [ ] Cada reparación de producto produce commit y push, y vuelve a monitorizar CI para el SHA actualizado.
+- [ ] La MR/PR solo se fusiona tras el sí explícito del usuario y CI verde para el SHA aprobado.
+- [ ] INT solo se da por listo tras comprobar por API que la MR/PR figura como fusionada.
 - [ ] Ninguna modificación de CI, umbrales o tests para obtener verde.
 - [ ] Ningún secreto ni token en salida, MR o trazas.
 

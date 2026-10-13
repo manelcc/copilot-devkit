@@ -44,29 +44,35 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 
 0. **SELECCIÓN DE US (interactiva aunque el agente sea autónomo):**
    a. *Config guiada:* si falta `.devkit/project.yaml`, no pedir al usuario que ejecute comandos. Detectar repositorios Git hijos, mostrar la propuesta (`lifecycle.mode: runtime`, `repository.role: coordinator`, `repository.repos` y `backlog`) y pedir aprobación para escribirla. Después guiar, una pregunta por turno, la creación de `.devkit/environments/default.yaml`: pedir URL/proyecto GitLab, el fichero que contiene el token (`token_env_file`, por ejemplo `.env.dev`) y el nombre de la variable (`token_ref`). Nunca pedir el token. Escribir y validar ambos ficheros solo tras aprobación; cargar esa variable automáticamente en cada llamada.
-   b. *Candidatas:* si el usuario no ha indicado la US, `devtools backlog candidates --json` y **mostrar 4 candidatas** (las IN-PROGRESS primero, luego BACKLOG por prioridad) con id, título, repo, prioridad y enlace. El usuario elige; el agente nunca elige solo.
-   c. *Mover:* con la elección confirmada, `devtools backlog start <id>` (BACKLOG → IN-PROGRESS en el proveedor, verificado; idempotente). Si falla, informar del estado real y no seguir.
+   b. *Documentación:* leer `documentation` en `.devkit/project.yaml`. Si falta, preguntar por la fuente oficial (repositorio/wiki), ubicación e índice antes de cerrar INIT; no inventar ni escoger entre fuentes ambiguas. Leer el índice y referencias relevantes. Si `required: true` y no se puede acceder, bloquear INIT. Adjuntar evidencia `documentation_context` al checkpoint CONTEXT, con índice/referencias consultados y resumen; no copiar contenido sensible a logs.
+   c. *Candidatas:* si el usuario no ha indicado la US, `devtools backlog candidates --json` y **mostrar 4 candidatas** (las IN-PROGRESS primero, luego BACKLOG por prioridad) con id, título, repo, prioridad y enlace. El usuario elige; el agente nunca elige solo.
    d. *Resolver repo:* usar el campo `target_path` de la candidata y exigir que exista y sea un Git repo. Si falta el mapeo, bloquear y pedir añadir `repository.repos.<repo>`; no asumir ni cambiar de repositorio silenciosamente.
-   e. *Abrir run:* cambiar el contexto de trabajo al `target_path` resuelto y ejecutar allí `devtools run start --us <id> --pre-branch` (en una rama protegida el run abre en solo lectura).
+   e. *Abrir run:* cambiar el contexto de trabajo al `target_path` resuelto y ejecutar allí `devtools run start --us <id> --pre-branch`. `<id>` es el IID del proveedor y solo identifica el run; nunca usarlo por sí solo como identificador textual de la historia.
 1. **DISCOVER:** en el `target_path` resuelto, `devtools project inventory --evidence` → gate `project_inventory`.
 2. **STACK_DETECT:** `devtools stack detect --evidence` (usa el stack guardado en `project.yaml`; `--save` guarda decisiones nuevas); si hay ambigüedad (exit 1), pedir al usuario `--resolve`.
 3. **CONFIG:** `devtools config validate --evidence` → `config_valid`.
 4. **CAPABILITIES:** `devtools capabilities resolve --evidence` → `capability_manifest`.
-5. **WORK_ITEM:** `devtools workitem resolve --evidence`. Sin entorno o token → `BLOCKED`, sin inventar la US.
+5. **WORK_ITEM (GitLab obligatorio):** `devtools workitem resolve --evidence` y, con el run en `INIT.WORK_ITEM`, `devtools backlog start <iid> --run-id <run_id> --evidence`. Adjunta las dos evidencias (`work_item_resolved` y `backlog_in_progress`) al mismo checkpoint. El comando verifica en GitLab que `BACKLOG` se retiró y `IN-PROGRESS` está presente.
+   - Si falla la conexión o GitLab no está accesible, no afirmes que el cambio está verificado: explica el bloqueo y pregunta al usuario si puede comprobar/mover la Issue en GitLab y confirmar en el chat que está en `IN-PROGRESS` (y fuera de `BACKLOG`).
+   - Solo tras un "sí" explícito ejecuta `devtools backlog confirm <iid> --run-id <run_id> --confirm-in-progress --evidence`. Adjunta esa evidencia `backlog_in_progress`; el run la registra como `user_confirmed`, distinta de la verificación automática. Sin confirmación explícita, deja INIT bloqueado. Esta alternativa no resuelve la US ni reemplaza `work_item_resolved`.
+   - Si falta configuración/token, el proveedor no está soportado o el IID no coincide con el run, pregunta cómo proceder y no avances hasta resolverlo. GitHub todavía no está soportado; no uses backlog local como sustituto.
 6. **BASELINE:** `devtools baseline run --evidence`; separa fallos preexistentes de regresiones.
-7. **CONTEXT:** `devtools context build --evidence`; respeta reglas de acceso y redacta secretos.
-7b. **BRANCH (tras CONTEXT, antes de redactar el plan):** ya con US, stack y contexto conocidos, proponer `feature/us-<id>-<título>` y, con aprobación explícita, `devtools run branch <run_id> --slug <título> [--base <rama>]`. Crea la rama desde la base local (sin push, árbol limpio), la asocia al run y la deshace si falla. `INIT.PLAN` no se cierra en una rama protegida.
+7. **CONTEXT:** `devtools context build --evidence`; respeta reglas de acceso y redacta secretos. Además, lee el índice y las referencias documentales configuradas, y adjunta evidencia independiente `documentation_context`. Ambos gates (`project_context` y `documentation_context`) son obligatorios.
+7b. **BRANCH (tras CONTEXT, antes de redactar el plan):** toma el identificador textual de la US (por ejemplo `US-05`) del título/contenido de la historia resuelta, no del IID del tracker (por ejemplo `22`). Si no está explícito o hay ambigüedad, pregunta al usuario y no crees la rama hasta confirmarlo. Propón `feature/<US-textual>-<slug-del-título>` y, con aprobación explícita, ejecuta `devtools run branch <run_id> --us-key <US-textual> --slug <título> [--base <rama>]`. El CLI rechaza IID numéricos como `--us-key`. Crea la rama desde la base local (sin push, árbol limpio), la asocia al run y la deshace si falla. `INIT.PLAN` no se cierra en una rama protegida.
 8. **PLAN:** redactar el plan JSON v2 y ejecutar `devtools plan validate --evidence`; luego
    `devtools plan request-approval <run_id>`. La aprobación la da una persona con `devtools run approve`.
 9. **Skills remotas (opcional):** `devtools skills resolve <run_id> --origin <origen>`; exit 2 = scripts nuevos a revisar.
 
-Tras cada step: `devtools run checkpoint <run_id> --result result.json`.
+Tras cada step: `devtools run checkpoint <run_id> --result result.json` y comunica al usuario el resultado y
+el siguiente step. Antes de operaciones largas, anticipa brevemente qué vas a ejecutar.
 
 ## Expected outputs
 
 - Evidencias por gate y artefactos en `.devkit/runs/<run_id>/artifacts/`.
 - Plan validado con su hash y solicitud de aprobación registrada.
 - Éxito: el run llega a `INIT.READY` tras la aprobación; fallo: step `BLOCKED` con causa.
+- Al llegar a `INIT.READY`, resume la US y el plan y espera aprobación explícita antes de iniciar DEV.
+  Autopilot no sustituye esa aprobación.
 
 ## Validation
 

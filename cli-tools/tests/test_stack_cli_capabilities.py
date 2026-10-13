@@ -37,6 +37,16 @@ def all_names(profile_id: str) -> tuple[list[str], list[str]]:
 def test_registry_is_coherent() -> None:
     assert validate_registry() == []
     assert {"android-compose", "android-legacy", "ios-swiftui", "ios-uikit", "kmp", "cmp", "python"} <= set(PROFILES)
+    architecture_skills = {
+        "android-compose": "devkit-android-clean-architecture-quality",
+        "android-legacy": "devkit-android-clean-architecture-quality",
+        "ios-swiftui": "devkit-ios-clean-architecture-quality",
+        "ios-uikit": "devkit-ios-clean-architecture-quality",
+        "python": "devkit-python-clean-architecture-quality",
+    }
+    for profile_id, profile in PROFILES.items():
+        expected = architecture_skills.get(profile_id, "devkit-clean-architecture-quality")
+        assert expected in profile.areas["DEV"].skills
 
 
 def test_manifest_ready_when_everything_exists(tmp_path: Path) -> None:

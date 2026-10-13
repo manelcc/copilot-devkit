@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 
@@ -11,6 +13,7 @@ from .errors import ValidationError
 DEFAULT_PROTECTED_BRANCHES = ("develop", "main", "master", "release/*")
 DATA_POLICIES = ("standard", "restricted")
 LIFECYCLE_MODES = ("legacy", "shadow", "runtime")
+DOCUMENTATION_SOURCES = ("repository", "wiki")
 
 
 @dataclass(frozen=True)
@@ -20,11 +23,20 @@ class AgentSettings:
 
 
 @dataclass(frozen=True)
+class DocumentationSettings:
+    source: str
+    location: str
+    index: str
+    required: bool = True
+
+
+@dataclass(frozen=True)
 class ProjectSettings:
     agent: AgentSettings = AgentSettings()
     protected_branches: tuple[str, ...] = DEFAULT_PROTECTED_BRANCHES
     lifecycle_mode: str = "runtime"
     retention_days: int = 30
+    documentation: DocumentationSettings | None = None
 
 
 def config_path(project_dir: Path) -> Path:
@@ -64,6 +76,50 @@ def load_settings(project_dir: Path) -> ProjectSettings:
             problems.append("repository.protected_branches: debe ser una lista de cadenas")
         else:
             branches = tuple(dict.fromkeys((*DEFAULT_PROTECTED_BRANCHES, *extra)))
+
+    documentation: DocumentationSettings | None = None
+    documentation_raw = data.get("documentation")
+    if documentation_raw is not None:
+        if not isinstance(documentation_raw, dict):
+            problems.append("documentation: debe ser un mapa")
+        else:
+            source = documentation_raw.get("source")
+            location = documentation_raw.get("location")
+            default_index = "README.md" if source == "repository" else "Home"
+            index = documentation_raw.get("index", default_index)
+            required = documentation_raw.get("required", True)
+            wiki_url_valid = False
+            if source not in DOCUMENTATION_SOURCES:
+                problems.append(f"documentation.source: debe ser uno de {list(DOCUMENTATION_SOURCES)}")
+            if not isinstance(location, str) or not location.strip():
+                problems.append("documentation.location: ruta de repositorio o URL de wiki no vacía")
+            elif source == "repository" and PurePosixPath(location).is_absolute():
+                problems.append("documentation.location: la ruta del repositorio debe ser relativa al workspace")
+            elif source == "wiki":
+                parsed = urlparse(location)
+                wiki_url_valid = (
+                    parsed.scheme in ("http", "https")
+                    and bool(parsed.netloc)
+                    and parsed.username is None
+                    and parsed.password is None
+                )
+                if not wiki_url_valid:
+                    problems.append(
+                        "documentation.location: wiki debe usar URL HTTP(S) absoluta sin credenciales embebidas"
+                    )
+            if not isinstance(index, str) or not index.strip():
+                problems.append("documentation.index: debe ser una ruta o página no vacía")
+            if not isinstance(required, bool):
+                problems.append("documentation.required: debe ser true o false")
+            valid_location = (
+                isinstance(location, str) and bool(location.strip())
+                and (source != "repository" or not PurePosixPath(location).is_absolute())
+                and (source != "wiki" or wiki_url_valid)
+            )
+            if (source in DOCUMENTATION_SOURCES and valid_location
+                    and isinstance(index, str) and bool(index.strip()) and isinstance(required, bool)):
+                documentation = DocumentationSettings(source, location.strip(), index.strip(), required)
+
     mode = "runtime"
     lifecycle_raw = data.get("lifecycle", {})
     if not isinstance(lifecycle_raw, dict):
@@ -82,4 +138,4 @@ def load_settings(project_dir: Path) -> ProjectSettings:
             problems.append("retention.days: debe ser un entero >= 1")
     if problems:
         raise ValidationError(problems)
-    return ProjectSettings(AgentSettings(enabled, policy), branches, mode, days)
+    return ProjectSettings(AgentSettings(enabled, policy), branches, mode, days, documentation)

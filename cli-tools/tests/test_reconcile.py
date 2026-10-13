@@ -91,7 +91,15 @@ def test_unrecorded_commits_make_development_gates_stale(svc, repo, run_id):
 
     with pytest.raises(TransitionError, match="build"):
         svc.checkpoint(run_id, result(run_id, "INT.COMMIT"))
-    fresh = ["commit_recorded", "build", "static_analysis", "unit_tests", "secrets_scan"]
+    fresh = [
+        "commit_recorded",
+        "build",
+        "static_analysis",
+        "unit_tests",
+        "secrets_scan",
+        "clean_code",
+        "architecture",
+    ]
     after = svc.checkpoint(run_id, result(run_id, "INT.COMMIT", gates=fresh))
     assert after.stale_gates == []
 

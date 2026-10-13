@@ -5,18 +5,19 @@ Para cualquier desarrollador que use el ciclo en un proyecto consumidor. Resumen
 ## 1. Requisitos (una vez por proyecto)
 1. `devtools` instalado y en el PATH.
 2. `devtools sync --dry-run` y después `devtools sync`: copia agentes, skills y prompts según `devtools.manifest.json`.
-3. `devtools config migrate --write` y `devtools config set-mode shadow` (empieza siempre en `shadow`).
+3. Para proyecto nuevo, `devtools config init --write`; para migrar una configuración legacy, `devtools config migrate --write`. El modo predeterminado es `runtime`; no inicies nuevos proyectos en `shadow`.
 4. `.devkit/environments/dev.yaml` con `provider: gitlab|github`, proyecto o repo, `token_ref` y `token_env_file` (por ejemplo `.env.dev`). El runtime lee únicamente esa variable del fichero indicado; nunca imprime ni copia el token.
-5. Añade `.devkit/runs/` al `.gitignore` si el proyecto no lo tiene.
+5. Configura la fuente documental oficial en `documentation` de `.devkit/project.yaml` (repositorio o wiki, ubicación e índice). INIT y las áreas posteriores deben leer la documentación relevante; consulta [Configuración de la documentación del proyecto](15-configuracion-documentacion-proyecto.md).
+6. Añade `.devkit/runs/` al `.gitignore` si el proyecto no lo tiene.
 
 ## 2. Modos
 | Modo | Quién manda | Cuándo |
 |---|---|---|
-| `legacy` | El ciclo antiguo (fases A–J) | Sin runtime; vuelta atrás |
-| `shadow` | El ciclo antiguo; el runtime solo registra | Primera US |
-| `runtime` | El runtime impone gates, aprobaciones y política | Segunda US en adelante |
+| `legacy` | El ciclo antiguo (fases A–J), deprecated | Solo proyectos existentes que lo declaren explícitamente |
+| `shadow` | El ciclo antiguo; el runtime solo registra | Transición temporal en proyectos existentes |
+| `runtime` | El runtime impone gates, aprobaciones y política | Predeterminado y recomendado para proyectos nuevos |
 
-Consulta el modo con `devtools config mode`; en un proyecto nuevo será `runtime` aunque todavía no exista `.devkit/project.yaml`. Cámbialo con `devtools config set-mode <modo>`.
+Consulta el modo con `devtools config mode`; en un proyecto nuevo será `runtime` aunque todavía no exista `.devkit/project.yaml`. Cambia el modo solo para compatibilidad mediante `devtools config set-mode <modo>`.
 
 ## 3. Flujo de una US por chat (forma habitual)
 Tú trabajas en el chat con un agente; **el agente ejecuta `devtools` por ti**. No lanzas los comandos del ciclo, solo respondes a sus preguntas.
@@ -36,15 +37,17 @@ En `runtime` el trabajo pasa por cuatro áreas: **INIT → DEV → INT → QA**,
 |---|---|---|---|
 | INIT | Lee la US, detecta stack, genera el plan con matriz AC → cambio → test → riesgo | `devkit-initialization-specialist` | `devkit-run-initialization` |
 | DEV | Implementa, tests, gates de calidad, escaneo de secretos | `devkit-development-specialist` | `devkit-run-development` |
-| INT | Commits, push, MR (borrador) y CI | `devkit-integration-specialist` | `devkit-run-integration` |
+| INT | Commits, push, MR (borrador), CI hasta verde y merge opcional con aprobación explícita y verificación remota | `devkit-integration-specialist` | `devkit-run-integration` |
 | QA | Plan de riesgo, ejecución y clasificación de fallos | `devkit-qa-specialist` | `devkit-run-qa` |
 
 Entrar a mitad (p. ej. QA sobre un MR existente) exige adopción explícita con motivo (`run start --area qa --adopt --reason … --mr …`); el agente te lo pedirá.
 
+**Movimiento del backlog es obligatorio:** para GitLab, el runtime no acepta el checkpoint `INIT.WORK_ITEM` sin evidencia `backlog_in_progress` además de `work_item_resolved`. Normalmente el agente mueve/verifica la Issue en GitLab y liga la confirmación al run. Si falla la conexión, pregunta si puedes comprobar o mover la Issue en GitLab; solo tras tu confirmación explícita registra `devtools backlog confirm <iid> --run-id <run_id> --confirm-in-progress --evidence`. Esa evidencia queda marcada como `user_confirmed` (no verificada automáticamente). Sin tu confirmación, INIT se bloquea y DEV no empieza. Esto no sustituye `work_item_resolved`; GitHub está pendiente de implementación y un backlog local no sustituye al proveedor.
+
 ## 4. Qué decides tú (nunca lo hace el agente solo)
 - Aprobar el plan (`devtools plan request-approval` y `devtools run approve`).
 - Hallazgos LOW o smell: corregir, aceptar deuda o ignorar (`devtools decision record`).
-- Publicar el MR/PR y hacer push. El agente nunca fusiona ni modifica la CI.
+- Autorizar (o no) el merge de la MR/PR cuando INT lo pregunte, indicando el SHA que se va a integrar. El agente nunca fusiona sin un sí explícito ni modifica la CI.
 - Cualquier acción con efecto externo pide una aprobación de un solo uso.
 
 ## 5. Comandos útiles (apoyo en terminal)

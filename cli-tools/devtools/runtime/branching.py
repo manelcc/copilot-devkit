@@ -9,6 +9,7 @@ from .errors import ValidationError
 from .git import GitPort
 
 MAX_SLUG = 40
+_USER_STORY_KEY_RE = re.compile(r"^US-\d+(?:-[A-Za-z0-9]+)*$", re.IGNORECASE)
 
 
 def _slug(text: str) -> str:
@@ -16,12 +17,14 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")
 
 
-def feature_branch_name(work_item: str, slug: str = "") -> str:
-    """`feature/us-<id>[-<slug>]` con partes saneadas; vacío en el id es un error."""
-    ident = _slug(work_item)
-    if not ident:
-        raise ValidationError([f"identificador de US no válido: {work_item!r}"])
-    ident = ident if ident.startswith("us-") else f"us-{ident}"
+def feature_branch_name(user_story_key: str, slug: str = "") -> str:
+    """Genera la rama desde la clave textual de la US, nunca desde el IID del tracker."""
+    key = user_story_key.strip()
+    if not _USER_STORY_KEY_RE.fullmatch(key):
+        raise ValidationError([
+            f"clave textual de US no válida: {user_story_key!r} (usa el identificador de la historia, p. ej. US-05)"
+        ])
+    ident = _slug(key)
     tail = _slug(slug)[:MAX_SLUG].strip("-")
     return f"feature/{ident}" + (f"-{tail}" if tail else "")
 
@@ -30,9 +33,9 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
 
 
-def create_feature_branch(cwd: Path, work_item: str, slug: str, base: str) -> str:
+def create_feature_branch(cwd: Path, user_story_key: str, slug: str, base: str) -> str:
     """Crea y activa la rama de la US desde `base` local. Sin red, sin borrar ni sobrescribir nada."""
-    name = feature_branch_name(work_item, slug)
+    name = feature_branch_name(user_story_key, slug)
     port = GitPort(cwd)
     problems = []
     if not port.available():

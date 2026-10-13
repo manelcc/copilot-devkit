@@ -184,7 +184,7 @@ class RunState:
     version: int = 0
     attempt: int = 0
     max_attempts: int = 3
-    max_repair_cycles: int = 3
+    max_repair_cycles: int = 4
     loops: dict[str, int] = field(default_factory=dict)
     completed_steps: list[dict[str, Any]] = field(default_factory=list)
     checkpoints: list[dict[str, Any]] = field(default_factory=list)
@@ -199,6 +199,8 @@ class RunState:
     head_sha: str | None = None
     adoption: dict[str, Any] | None = None
     stale_gates: list[str] = field(default_factory=list)
+    backlog_transition: dict[str, Any] | None = None
+    merge_result: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -62,6 +62,66 @@ def test_start_moves_label_and_is_idempotent(backlog) -> None:
     assert adapter.start("2")["moved"] is False and len(fake.puts) == 1
 
 
+def test_backlog_start_command_attaches_gitlab_confirmation_to_run(backlog, tmp_path: Path, monkeypatch) -> None:
+    from devtools.commands import backlog_cmd
+    from devtools.runtime import machine
+    from devtools.runtime.projectconfig import ProjectSettings
+    from devtools.runtime.service import RunService
+    from devtools.runtime.store import FileStateStore
+
+    adapter, _ = backlog
+    service = RunService(FileStateStore(tmp_path / ".devkit" / "runs"))
+    run = service.start("2", "feature/us-2-story", ProjectSettings())
+    current = service.store.load(run.run_id)
+    current.current_state = "INIT.WORK_ITEM"
+    service.store.save(current, current.version)
+    monkeypatch.setattr(backlog_cmd, "_adapter", lambda _root: (adapter, 4))
+
+    result = CliRunner().invoke(
+        main, ["backlog", "start", "2", "--run-id", run.run_id, "--evidence",
+               "--project-dir", str(tmp_path)],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["gate_id"] == "backlog_in_progress"
+    assert service.get(run.run_id).backlog_transition == {
+        "provider": "gitlab",
+        "work_item_id": "2",
+        "state": "IN-PROGRESS",
+        "labels": ["IN-PROGRESS", "priority/P0", "repo/api"],
+        "verified": True,
+        "verified_at": service.get(run.run_id).backlog_transition["verified_at"],
+    }
+    assert machine.DEFAULT_REQUIREMENTS["INIT.WORK_ITEM"] == ("work_item_resolved", "backlog_in_progress")
+
+
+def test_backlog_confirm_records_explicit_user_attestation(tmp_path: Path) -> None:
+    from devtools.runtime.observability import validate_events
+    from devtools.runtime.projectconfig import ProjectSettings
+    from devtools.runtime.service import RunService
+    from devtools.runtime.store import FileStateStore
+
+    service = RunService(FileStateStore(tmp_path / ".devkit" / "runs"))
+    run = service.start("2", "feature/us-2-story", ProjectSettings())
+    current = service.store.load(run.run_id)
+    current.current_state = "INIT.WORK_ITEM"
+    service.store.save(current, current.version)
+
+    result = CliRunner().invoke(
+        main, ["backlog", "confirm", "2", "--run-id", run.run_id, "--confirm-in-progress",
+               "--evidence", "--project-dir", str(tmp_path)],
+    )
+
+    assert result.exit_code == 0, result.output
+    evidence = json.loads(result.output)
+    assert evidence["gate_id"] == "backlog_in_progress"
+    confirmation = service.get(run.run_id).backlog_transition
+    assert confirmation["verification"] == "user_confirmed"
+    assert confirmation["confirmed"] is True
+    assert "verified" not in confirmation
+    assert validate_events(service.store.read_events(run.run_id)) == []
+
+
 def test_start_rejects_unknown_and_wrong_state(backlog) -> None:
     adapter, _ = backlog
     with pytest.raises(Exception, match="no existe"):
@@ -111,11 +171,13 @@ def test_init_branch_after_context_before_plan(tmp_path: Path) -> None:
     assert started.exit_code == 0, started.output
     run_id = json.loads(started.output)["run_id"]
     assert runner.invoke(main, [*base, "start", "--us", "US-9"]).exit_code != 0
-    branched = runner.invoke(main, [*base, "branch", run_id, "--slug", "Mi título", "--json"])
+    branched = runner.invoke(
+        main, [*base, "branch", run_id, "--us-key", "US-09", "--slug", "Mi título", "--json"]
+    )
     assert branched.exit_code == 0, branched.output
-    assert json.loads(branched.output)["branch"] == "feature/us-9-mi-titulo"
-    assert git(tmp_path, "branch", "--show-current") == "feature/us-9-mi-titulo"
-    again = runner.invoke(main, [*base, "branch", run_id])
+    assert json.loads(branched.output)["branch"] == "feature/us-09-mi-titulo"
+    assert git(tmp_path, "branch", "--show-current") == "feature/us-09-mi-titulo"
+    again = runner.invoke(main, [*base, "branch", run_id, "--us-key", "US-09"])
     assert again.exit_code != 0 and "ya está" in again.output
 
 

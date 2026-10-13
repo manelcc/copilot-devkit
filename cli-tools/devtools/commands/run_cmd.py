@@ -102,11 +102,12 @@ def run(ctx: click.Context, project_dir: Path) -> None:
 @click.option("--us", "work_item", required=True, help="Identificador de la User Story.")
 @click.option("--branch", default=None, help="Rama de trabajo (por defecto, la rama actual de git).")
 @click.option("--create-branch", is_flag=True,
-              help="INIT crea `feature/us-<id>[-<slug>]` desde --base y arranca el run en ella.")
+              help="INIT crea `feature/<us-key>[-<slug>]` desde --base y arranca el run en ella.")
 @click.option("--base", default="develop", show_default=True, help="Rama local de partida con --create-branch.")
 @click.option("--pre-branch", is_flag=True,
               help="Abre el run de INIT aunque la rama sea protegida (solo lectura); la rama se crea después con `run branch`.")
 @click.option("--slug", default="", help="Descripción corta para el nombre de la rama (con --create-branch).")
+@click.option("--us-key", default=None, help="Clave textual de la US (p. ej. US-05); no es el IID de GitLab.")
 @click.option(
     "--area", type=click.Choice(sorted(machine.AREA_ALIASES)), default="initialization", show_default=True,
     help="Área en la que empezar. Distinta de initialization exige --adopt.",
@@ -118,7 +119,7 @@ def run(ctx: click.Context, project_dir: Path) -> None:
 @click.pass_context
 def start_cmd(
     ctx: click.Context, work_item: str, branch: str | None, create_branch: bool, base: str, pre_branch: bool,
-    slug: str, area: str, adopt: bool, reason: str, mr: str | None, as_json: bool,
+    slug: str, us_key: str | None, area: str, adopt: bool, reason: str, mr: str | None, as_json: bool,
 ) -> None:
     """Crea un run. Se niega en ramas protegidas o si el agente está desactivado."""
     from devtools.runtime import branching
@@ -135,7 +136,7 @@ def start_cmd(
         settings = load_settings(project_dir)
         if create_branch:
             previous = _current_branch(project_dir)
-            created = branching.create_feature_branch(project_dir, work_item, slug, base)
+            created = branching.create_feature_branch(project_dir, us_key or work_item, slug, base)
         state = _service(ctx).start(
             work_item, created or branch or _current_branch(project_dir), settings,
             area=machine.AREA_ALIASES[area], adopt=adopt, reason=reason, mr=mr, pre_branch=pre_branch,
@@ -155,11 +156,12 @@ def start_cmd(
 @run.command("branch")
 @click.argument("run_id", required=False)
 @click.option("--slug", default="", help="Título corto de la US para el nombre de la rama.")
+@click.option("--us-key", required=True, help="Clave textual de la US (p. ej. US-05), distinta del IID del tracker.")
 @click.option("--base", default="develop", show_default=True, help="Rama local de partida.")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
-def branch_cmd(ctx: click.Context, run_id: str | None, slug: str, base: str, as_json: bool) -> None:
-    """INIT crea `feature/us-<id>-<slug>` desde la base y la asocia al run (antes de cerrar INIT.PLAN)."""
+def branch_cmd(ctx: click.Context, run_id: str | None, slug: str, us_key: str, base: str, as_json: bool) -> None:
+    """INIT crea `feature/<us-key>-<slug>` desde la base y la asocia al run (antes de cerrar INIT.PLAN)."""
     from devtools.runtime import branching
     project_dir = ctx.obj["project_dir"]
     service = _service(ctx)
@@ -174,7 +176,7 @@ def branch_cmd(ctx: click.Context, run_id: str | None, slug: str, base: str, as_
             raise click.ClickException(f"el run es de '{state.branch}' y estás en '{previous}'")
         if not is_protected_branch(state.branch, settings.protected_branches):
             raise click.ClickException(f"el run ya está en la rama de feature '{state.branch}'")
-        created = branching.create_feature_branch(project_dir, state.work_item_id, slug, base)
+        created = branching.create_feature_branch(project_dir, us_key, slug, base)
         state = service.bind_branch(state.run_id, created, settings)
     except DevkitRuntimeError as exc:
         if created:
@@ -352,6 +354,29 @@ def request_approval_cmd(
         raise _fail(exc) from exc
     _emit(approval, as_json,
           f"Aprobación {approval['id']} ({approval['action']}) {approval['status']}; caduca {approval['expires_at']}\n"
+          f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+
+
+@run.command("request-area-approval")
+@click.argument("run_id")
+@click.option("--reason", default="", help="Resumen del informe de área mostrado al usuario.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, as_json: bool) -> None:
+    """Solicita la aprobación humana para pasar al área siguiente (se usa en INIT/DEV/INT.READY)."""
+    service = _service(ctx)
+    try:
+        state = service.get(run_id)
+        if "area_transition" not in machine.approvals_required(state.current_state, state.approval_requirements):
+            raise click.ClickException(f"el step {state.current_state} no exige aprobación de cambio de área")
+        params = machine.area_transition_hash(run_id, state.current_state)
+        approval = service.request_approval(run_id, "area_transition", params, reason)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    approval = {**approval, "approval_params": {"area_transition": params}}
+    _emit(approval, as_json,
+          f"Aprobación {approval['id']} (area_transition) {approval['status']}; caduca {approval['expires_at']}\n"
+          f"approval_params del checkpoint: {json.dumps(approval['approval_params'])}\n"
           f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
 
 

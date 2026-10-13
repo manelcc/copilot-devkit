@@ -34,6 +34,21 @@ Qué hace:
 - Añade `COPILOT_DEVKIT_HOME` y `devtools` a tu `~/.zshrc` (o bashrc)
 - Crea un venv Python e instala el CLI `devtools`
 - Enlaza `skills/global/` → `~/.copilot/skills/` para que Copilot las detecte siempre
+- Enlaza `agents/global/` → `~/.copilot/agents/` para actualizar los agentes globales
+
+Después de actualizar el repositorio, vuelve a ejecutar el setup si has añadido artefactos globales.
+Si solo quieres revisar/actualizar los enlaces de agentes y skills globales sin tocar Python, hooks ni
+la configuración del shell, ejecuta:
+
+```bash
+./scripts/setup.sh --globals-only
+```
+
+Los symlinks existentes al checkout se actualizan automáticamente al cambiar el contenido; los ficheros
+globales que no sean symlinks se conservan y se notifican, para no pisar personalizaciones locales.
+
+La fuente documental del producto (repositorio o wiki) se configura por proyecto en `.devkit/project.yaml`;
+consulta la [referencia de configuración documental](docs/agentic-architecture/15-configuracion-documentacion-proyecto.md).
 
 ### 2 — Por proyecto (una vez por repo consumidor)
 
@@ -293,4 +308,3 @@ devtools validate skill skills/global/mi-nueva-skill/
 | [`docs/implementation/user-stories/backlog-index.md`](docs/implementation/user-stories/backlog-index.md) | Backlog completo con estado de US |
 | [`docs/implementation/sync-strategy.md`](docs/implementation/sync-strategy.md) | Estrategia de sync entre repo y consumidores |
 | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) | Guía para contributors |
-

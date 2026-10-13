@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
 
 from devtools.commands.run_cmd import _fail
+from devtools.runtime.evidence import build_evidence
 from devtools.runtime.backlog import MAX_CANDIDATES, GitLabBacklog, load_backlog_config
-from devtools.runtime.errors import DevkitRuntimeError
+from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
+from devtools.runtime.git import GitPort
+from devtools.runtime.service import RunService
+from devtools.runtime.store import FileStateStore
 from devtools.runtime.workitem import WorkItemUnavailable, load_gitlab_config, load_provider_environment
 
 _project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),
@@ -56,17 +62,90 @@ def candidates_cmd(project_dir: Path, limit: int | None, as_json: bool) -> None:
 @backlog.command("start")
 @click.argument("us_id")
 @_project_option
+@click.option("--run-id", default=None, help="Registra el cambio confirmado en el run durante INIT.WORK_ITEM.")
+@click.option("--evidence", "emit_evidence", is_flag=True, help="Imprime evidencia JSON para el checkpoint.")
 @click.option("--json", "as_json", is_flag=True)
-def start_cmd(us_id: str, project_dir: Path, as_json: bool) -> None:
+def start_cmd(us_id: str, project_dir: Path, run_id: str | None,
+              emit_evidence: bool, as_json: bool) -> None:
     """Mueve la US elegida de BACKLOG a IN-PROGRESS y verifica la respuesta. Idempotente."""
+    started = datetime.now(timezone.utc)
     try:
+        if emit_evidence and not run_id:
+            raise click.ClickException("--evidence requiere --run-id para vincular la transición al run")
         adapter, _ = _adapter(project_dir)
+        service = (
+            RunService(
+                FileStateStore(project_dir.resolve() / ".devkit" / "runs"),
+                git=GitPort(project_dir.resolve()),
+            )
+            if run_id else None
+        )
+        if service and run_id:
+            state = service.get(run_id)
+            expected_id = state.work_item_id.removeprefix("US-").lstrip("#")
+            requested_id = us_id.lstrip("#").removeprefix("US-")
+            if state.current_state != "INIT.WORK_ITEM":
+                raise TransitionError(["el cambio del backlog para el run solo se admite durante INIT.WORK_ITEM"])
+            if expected_id != requested_id:
+                raise ValidationError([
+                    f"la US #{requested_id} no coincide con la US #{expected_id} asociada al run"
+                ])
         item = adapter.start(us_id.lstrip("#").removeprefix("US-"))
+        if service and run_id:
+            service.record_backlog_transition(
+                run_id, item["id"], "gitlab", item["state"], item["labels"],
+                adapter.backlog.label("in_progress"), adapter.backlog.label("backlog"),
+            )
     except WorkItemUnavailable as exc:
         raise click.ClickException(f"BLOCKED: {exc}") from exc
     except (DevkitRuntimeError, ValueError) as exc:
         raise _fail(exc) if isinstance(exc, DevkitRuntimeError) else click.ClickException(f"id no válido: {us_id}") from exc
+    if emit_evidence:
+        digest = hashlib.sha256(
+            f"gitlab\0{item['id']}\0{item['state']}\0{','.join(sorted(item['labels']))}".encode()
+        ).hexdigest()
+        click.echo(json.dumps(build_evidence(
+            "backlog_in_progress", True, "devtools backlog start (GitLab)",
+            f"sha256:{digest}", started, datetime.now(timezone.utc),
+            f"GitLab confirmó la US #{item['id']} en IN-PROGRESS",
+        ), indent=2, ensure_ascii=False))
+        return
     if as_json:
         click.echo(json.dumps(item, indent=2, ensure_ascii=False))
     else:
         click.echo(f"US #{item['id']} {'movida a' if item['moved'] else 'ya estaba en'} IN-PROGRESS: {item['title']}")
+
+
+@backlog.command("confirm")
+@click.argument("us_id")
+@_project_option
+@click.option("--run-id", required=True, help="Run activo durante INIT.WORK_ITEM.")
+@click.option("--confirm-in-progress", is_flag=True, required=True,
+              help="Confirma que el usuario comprobó en GitLab que la US está en IN-PROGRESS.")
+@click.option("--evidence", "emit_evidence", is_flag=True, required=True,
+              help="Imprime evidencia JSON para el checkpoint.")
+def confirm_cmd(us_id: str, project_dir: Path, run_id: str, confirm_in_progress: bool,
+                emit_evidence: bool) -> None:
+    """Registra una confirmación humana explícita cuando GitLab no está accesible."""
+    started = datetime.now(timezone.utc)
+    try:
+        if not confirm_in_progress:
+            raise click.ClickException("--confirm-in-progress es obligatorio")
+        service = RunService(
+            FileStateStore(project_dir.resolve() / ".devkit" / "runs"),
+            git=GitPort(project_dir.resolve()),
+        )
+        state = service.record_backlog_user_confirmation(run_id, us_id)
+    except (DevkitRuntimeError, ValueError) as exc:
+        raise _fail(exc) if isinstance(exc, DevkitRuntimeError) else click.ClickException(f"id no válido: {us_id}") from exc
+
+    transition = state.backlog_transition or {}
+    digest = hashlib.sha256(
+        f"gitlab\0{transition['work_item_id']}\0{transition['state']}\0user_confirmed".encode()
+    ).hexdigest()
+    click.echo(json.dumps(build_evidence(
+        "backlog_in_progress", True, "confirmación explícita del usuario (GitLab no accesible)",
+        f"sha256:{digest}", started, datetime.now(timezone.utc),
+        f"El usuario confirmó que la US #{transition['work_item_id']} está en IN-PROGRESS; "
+        "no verificado automáticamente por GitLab",
+    ), indent=2, ensure_ascii=False))

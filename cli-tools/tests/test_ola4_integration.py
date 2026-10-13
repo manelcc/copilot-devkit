@@ -129,6 +129,7 @@ class FakeGitLab:
         self.mrs: list[dict[str, Any]] = []
         self.calls: list[tuple[str, str]] = []
         self.rate = False
+        self.pipeline_status = "failed"
 
     def __call__(self, method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None):
         self.calls.append((method, url))
@@ -137,6 +138,8 @@ class FakeGitLab:
             return 429, None
         if method == "GET" and "/merge_requests?" in url:
             return 200, list(self.mrs)
+        if method == "GET" and "/merge_requests/" in url:
+            return (200, self.mrs[0]) if self.mrs else (404, None)
         if method == "POST" and url.endswith("/merge_requests"):
             mr = {"iid": 7, "web_url": "http://gl/mr/7", "source_branch": body["source_branch"],
                   "target_branch": body["target_branch"], "title": body["title"], "state": "opened", "sha": "a" * 40,
@@ -144,14 +147,20 @@ class FakeGitLab:
             self.mrs.append(mr)
             return 201, mr
         if method == "PUT":
-            self.mrs[0]["description"] = body["description"]
+            if url.endswith("/merge"):
+                self.mrs[0]["state"] = "merged"
+                self.mrs[0]["merged_at"] = "2026-10-13T10:00:00Z"
+            elif "title" in body:
+                self.mrs[0]["title"] = body["title"]
+            elif "description" in body:
+                self.mrs[0]["description"] = body["description"]
             return 200, self.mrs[0]
         if "/repository/branches/" in url:
             return (200, {"commit": {"id": "b" * 40}}) if "feature" in url else (404, None)
         if "/protected_branches/" in url:
             return (200, {}) if "develop" in url else (404, None)
         if "/pipelines?" in url:
-            return 200, [{"id": 5, "sha": "a" * 40, "status": "failed", "web_url": "u"},
+            return 200, [{"id": 5, "sha": "a" * 40, "status": self.pipeline_status, "web_url": "u"},
                          {"id": 4, "sha": "c" * 40, "status": "success"}]
         if "scope[]=failed" in url:
             return 200, [{"id": 9, "name": "unit", "stage": "test", "status": "failed"}]
@@ -179,6 +188,29 @@ def test_contract_and_no_duplicate_mr_after_restart() -> None:
     assert first.id == second.id and first.draft
     assert sum(1 for m, u in fake.calls if m == "POST" and u.endswith("/merge_requests")) == 1
     assert fake.mrs[0]["title"].startswith("Draft: ")
+
+
+def test_gitlab_merge_requires_approved_head_and_verifies_remote_state() -> None:
+    fake = FakeGitLab()
+    scm, _ = adapters(fake)
+    mr = scm.create_change_request("feature/us-1", "develop", "Titulo", "desc")
+
+    merged = scm.merge_change_request(mr.id, "a" * 40)
+
+    assert merged.state == "merged"
+    assert fake.mrs[0]["title"] == "Titulo"
+    assert any(url.endswith("/merge_requests/7/merge") for method, url in fake.calls if method == "PUT")
+    assert scm.merge_change_request(mr.id, "a" * 40).state == "merged"
+
+
+def test_gitlab_merge_rejects_head_sha_changed_after_approval() -> None:
+    fake = FakeGitLab()
+    scm, _ = adapters(fake)
+    mr = scm.create_change_request("feature/us-1", "develop", "Titulo", "desc")
+    fake.mrs[0]["sha"] = "b" * 40
+
+    with pytest.raises(WorkItemUnavailable, match="cambió desde la aprobación"):
+        scm.merge_change_request(mr.id, "a" * 40)
 
 
 def test_mr_description_is_redacted_and_ci_logs_too() -> None:
@@ -233,6 +265,73 @@ def test_cli_mr_and_ci_flow(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     retry = ["integration", "ci", "retry", run, "--branch", "feature/us-1", "--sha", "a" * 40, "--project-dir", str(repo)]
     assert invoke(*retry).exit_code == 0
     assert invoke(*retry).exit_code != 0
+
+
+def test_cli_merge_requires_user_approval_and_green_ci_for_approved_sha(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, run = env["repo"], env["run"]
+    fake = FakeGitLab()
+    fake.pipeline_status = "success"
+    _gitlab_env(repo, monkeypatch, fake)
+    scm, _ = adapters(fake)
+    mr = scm.create_change_request("feature/us-1", "develop", "T", "desc")
+
+    current = env["service"].get(run)
+    current.current_state = "INT.MERGE"
+    env["service"].store.save(current, current.version)
+    env["service"].record_action(run, "mr", "mr:feature/us-1", mr.id, mr.url)
+
+    result = invoke(
+        "integration", "merge", run, "--branch", "feature/us-1", "--target", "develop",
+        "--approved-sha", "a" * 40, "--user-approved", "--project-dir", str(repo), "--evidence",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert '"gate_id": "merge_verified"' in result.output
+    assert env["service"].get(run).merge_result["verified"] is True
+    assert env["service"].find_action(run, f"merge:feature/us-1:{'a' * 40}") is not None
+    assert scm.get_change_request(mr.id).state == "merged"
+
+
+def test_cli_merge_refuses_without_user_approval(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, run = env["repo"], env["run"]
+    fake = FakeGitLab()
+    _gitlab_env(repo, monkeypatch, fake)
+    scm, _ = adapters(fake)
+    mr = scm.create_change_request("feature/us-1", "develop", "T", "desc")
+    current = env["service"].get(run)
+    current.current_state = "INT.MERGE"
+    env["service"].store.save(current, current.version)
+    env["service"].record_action(run, "mr", "mr:feature/us-1", mr.id, mr.url)
+
+    result = invoke(
+        "integration", "merge", run, "--branch", "feature/us-1", "--approved-sha", "a" * 40,
+        "--project-dir", str(repo),
+    )
+
+    assert result.exit_code != 0
+    assert fake.mrs[0]["state"] == "opened"
+
+
+def test_cli_merge_refuses_when_latest_ci_is_not_green(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, run = env["repo"], env["run"]
+    fake = FakeGitLab()
+    _gitlab_env(repo, monkeypatch, fake)
+    scm, _ = adapters(fake)
+    mr = scm.create_change_request("feature/us-1", "develop", "T", "desc")
+    current = env["service"].get(run)
+    current.current_state = "INT.MERGE"
+    env["service"].store.save(current, current.version)
+    env["service"].record_action(run, "mr", "mr:feature/us-1", mr.id, mr.url)
+
+    result = invoke(
+        "integration", "merge", run, "--branch", "feature/us-1", "--target", "develop",
+        "--approved-sha", "a" * 40, "--user-approved", "--project-dir", str(repo),
+    )
+
+    assert result.exit_code != 0 and "CI no está verde" in result.output
+    assert fake.mrs[0]["state"] == "opened"
 
 
 def test_protection_block(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -11,7 +11,8 @@ EVENT_TYPES = ("transition", "tool_call", "model_call", "gate", "policy", "appro
 CATEGORY = {
     "run_started": "transition", "run_adopted": "transition", "run_paused": "transition",
     "run_resumed": "transition", "run_aborted": "transition", "checkpoint_accepted": "transition",
-    "branch_rebound": "transition",
+    "branch_rebound": "transition", "backlog_transition_verified": "transition",
+    "backlog_transition_user_confirmed": "transition", "merge_verified": "transition",
     "checkpoint_rejected": "error", "resume_rejected": "error",
     "approval_requested": "approval", "approval_granted": "approval", "approval_denied": "approval",
     "approval_expired": "approval", "action_recorded": "external_action",

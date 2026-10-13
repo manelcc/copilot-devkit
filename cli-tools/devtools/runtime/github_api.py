@@ -129,16 +129,17 @@ def _is_rate_limit(payload: Any) -> bool:
 
 
 def _pr(body: dict[str, Any]) -> ChangeRequest:
+    state = "merged" if body.get("merged_at") else str(body.get("state") or "")
     return ChangeRequest(
         id=str(body.get("number", "")), url=str(body.get("html_url") or ""),
         source_branch=str((body.get("head") or {}).get("ref") or ""),
         target_branch=str((body.get("base") or {}).get("ref") or ""),
-        draft=bool(body.get("draft")), state=str(body.get("state") or ""),
+        draft=bool(body.get("draft")), state=state,
         head_sha=str((body.get("head") or {}).get("sha") or ""))
 
 
 class GitHubScm(_Client):
-    """Pull requests de GitHub; borrador nativo. Nunca fusiona."""
+    """Pull requests de GitHub; el merge se ejecuta solo tras aprobación y se verifica por API."""
 
     def find_change_request(self, source_branch: str) -> ChangeRequest | None:
         owner = self.config.repo.split("/")[0]
@@ -169,6 +170,40 @@ class GitHubScm(_Client):
         if status != 200 or not isinstance(body, dict):
             raise WorkItemUnavailable(f"no se pudo actualizar la PR (HTTP {status})")
         return _pr(body)
+
+    def get_change_request(self, change_request_id: str) -> ChangeRequest:
+        status, body = self.call("GET", f"/pulls/{int(change_request_id)}")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkItemUnavailable(f"no se pudo leer la PR #{change_request_id} (HTTP {status})")
+        return _pr(body)
+
+    def merge_change_request(self, change_request_id: str, expected_head_sha: str) -> ChangeRequest:
+        current = self.get_change_request(change_request_id)
+        if current.state == "merged":
+            return current
+        if current.state != "open":
+            raise WorkItemUnavailable(f"la PR #{change_request_id} no está abierta (estado: {current.state})")
+        if current.head_sha != expected_head_sha:
+            raise WorkItemUnavailable(
+                f"la rama origen de la PR #{change_request_id} cambió desde la aprobación; "
+                "vuelve a verificar CI y solicita aprobación de nuevo"
+            )
+        if current.draft:
+            ready_status, _ = self.call("POST", f"/pulls/{int(change_request_id)}/ready_for_review")
+            if ready_status not in (200, 201):
+                raise WorkItemUnavailable(f"no se pudo marcar como lista para revisión la PR #{change_request_id}")
+        status, body = self.call(
+            "PUT", f"/pulls/{int(change_request_id)}/merge",
+            {"sha": expected_head_sha, "merge_method": "merge"},
+        )
+        if status != 200 or not isinstance(body, dict) or body.get("merged") is not True:
+            raise WorkItemUnavailable(f"GitHub no pudo fusionar la PR #{change_request_id} (HTTP {status})")
+        merged = self.get_change_request(change_request_id)
+        if merged.state != "merged":
+            raise WorkItemUnavailable(
+                f"GitHub no confirmó la fusión de la PR #{change_request_id} (estado: {merged.state})"
+            )
+        return merged
 
     def remote_head(self, branch: str) -> str | None:
         status, body = self.call("GET", f"/branches/{urllib.parse.quote(branch, safe='')}")

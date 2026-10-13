@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 AREA_ORDER = ("INIT", "DEV", "INT", "QA")
 
 AREA_STEPS: dict[str, tuple[str, ...]] = {
@@ -8,7 +10,7 @@ AREA_STEPS: dict[str, tuple[str, ...]] = {
         "WORK_ITEM", "BASELINE", "CONTEXT", "PLAN", "READY",
     ),
     "DEV": ("PREPARE", "IMPLEMENT", "GATES", "READY"),
-    "INT": ("COMMIT", "PUSH", "MR", "CI_MONITOR", "CI_REPAIR", "READY"),
+    "INT": ("COMMIT", "PUSH", "MR", "CI_MONITOR", "CI_REPAIR", "MERGE", "READY"),
     "QA": ("PLAN", "GENERATE", "EXECUTE", "REGRESSION", "READY"),
 }
 
@@ -21,7 +23,7 @@ ALL_STATES = frozenset(
 
 # Transiciones que no siguen el orden lineal de la tabla anterior.
 _OVERRIDES: dict[str, dict[str, tuple[str, ...]]] = {
-    "INT.CI_MONITOR": {"passed": ("INT.READY",), "failed": ("INT.CI_REPAIR",)},
+    "INT.CI_MONITOR": {"passed": ("INT.MERGE",), "failed": ("INT.CI_REPAIR",)},
     "INT.CI_REPAIR": {"passed": ("INT.CI_MONITOR",)},
 }
 
@@ -31,18 +33,22 @@ DEFAULT_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "INIT.STACK_DETECT": ("stack_detection",),
     "INIT.CONFIG": ("config_valid",),
     "INIT.CAPABILITIES": ("capability_manifest",),
-    "INIT.WORK_ITEM": ("work_item_resolved",),
+    "INIT.WORK_ITEM": ("work_item_resolved", "backlog_in_progress"),
     "INIT.BASELINE": ("baseline_report",),
-    "INIT.CONTEXT": ("project_context",),
+    "INIT.CONTEXT": ("project_context", "documentation_context"),
     "INIT.PLAN": ("plan_traceability",),
     "DEV.PREPARE": ("plan_current",),
     "DEV.IMPLEMENT": ("scope", "no_quality_relaxation"),
-    "DEV.GATES": ("build", "static_analysis", "unit_tests", "secrets_scan"),
+    "DEV.GATES": (
+        "build", "static_analysis", "unit_tests", "secrets_scan",
+        "clean_code", "architecture",
+    ),
     "INT.COMMIT": ("commit_recorded",),
     "INT.PUSH": ("push_recorded",),
     "INT.MR": ("mr_recorded",),
     "INT.CI_MONITOR": ("ci_green",),
     "INT.CI_REPAIR": ("repair_verified",),
+    "INT.MERGE": ("merge_verified",),
     "QA.PLAN": ("qa_plan",),
     "QA.GENERATE": ("qa_cases",),
     "QA.EXECUTE": ("qa_execution",),
@@ -93,10 +99,32 @@ def default_requirements() -> dict[str, list[str]]:
     return {state: list(gates) for state, gates in DEFAULT_REQUIREMENTS.items()}
 
 
+def required_gates(state: str, configured: dict[str, list[str]]) -> tuple[str, ...]:
+    """Combina los gates contractuales con requisitos persistidos en el run."""
+    return tuple(dict.fromkeys((*DEFAULT_REQUIREMENTS.get(state, ()), *configured.get(state, ()))))
+
+
 # Acciones que requieren una aprobación humana vigente y ligada a parámetros exactos (R3).
 APPROVAL_REQUIRED: dict[str, tuple[str, ...]] = {
     "INIT.PLAN": ("plan_approval",),
+    "INIT.READY": ("area_transition",),
+    "DEV.READY": ("area_transition",),
+    "INT.READY": ("area_transition",),
 }
+
+
+def area_transition_hash(run_id: str, state: str) -> str:
+    """Hash que liga la aprobación al run y al salto de área exacto (p. ej. INIT.READY -> DEV)."""
+    area = area_of(state)
+    following = _linear_next(state)
+    target = area_of(following) if following else None
+    digest = hashlib.sha256(f"{run_id}:{area}->{target}".encode()).hexdigest()
+    return f"sha256:{digest}"
+
+
+def approvals_required(state: str, configured: dict[str, list[str]]) -> tuple[str, ...]:
+    """Combina las aprobaciones contractuales con las persistidas (los runs antiguos no tienen las nuevas)."""
+    return tuple(dict.fromkeys((*APPROVAL_REQUIRED.get(state, ()), *configured.get(state, ()))))
 
 
 def default_approval_requirements() -> dict[str, list[str]]:
@@ -108,8 +136,13 @@ def default_approval_requirements() -> dict[str, list[str]]:
 _ADOPTION_BASE = ("stack_detection", "capability_manifest")
 ADOPTION_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "DEV": (*_ADOPTION_BASE, "work_item_resolved", "plan_current"),
-    "INT": (*_ADOPTION_BASE, "build", "static_analysis", "unit_tests", "secrets_scan"),
-    "QA": (*_ADOPTION_BASE, "mr_recorded", "ci_green"),
+    "INT": (
+        *_ADOPTION_BASE, "build", "static_analysis", "unit_tests", "secrets_scan",
+        "clean_code", "architecture",
+    ),
+    "QA": (
+        *_ADOPTION_BASE, "mr_recorded", "ci_green", "clean_code", "architecture",
+    ),
 }
 
 AREA_ALIASES = {

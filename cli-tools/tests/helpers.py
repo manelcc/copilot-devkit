@@ -32,9 +32,22 @@ def walk_to(service: Any, run_id: str, target: str) -> None:
     while service.get(run_id).current_state != target:
         state = service.get(run_id)
         extra: dict[str, Any] = {}
-        for action in state.approval_requirements.get(state.current_state, []):
-            approve(service, run_id, action)
-            extra["approval_params"] = {action: HASH}
+        for action in machine.approvals_required(state.current_state, state.approval_requirements):
+            params = (machine.area_transition_hash(run_id, state.current_state)
+                      if action == "area_transition" else HASH)
+            approve(service, run_id, action, params)
+            extra["approval_params"] = {action: params}
+        if state.current_state == "INIT.WORK_ITEM":
+            work_item_id = state.work_item_id.removeprefix("US-").lstrip("#")
+            service.record_backlog_transition(
+                run_id, work_item_id, "gitlab", "IN-PROGRESS", ["IN-PROGRESS"],
+                "IN-PROGRESS", "BACKLOG",
+            )
+        if state.current_state == "INT.MERGE":
+            service.record_merge_result(
+                run_id, "gitlab", "1", "https://gitlab.example/merge_requests/1", state.branch,
+                "develop", "a" * 40, True,
+            )
         service.checkpoint(run_id, result(run_id, state.current_state, **extra))
 
 

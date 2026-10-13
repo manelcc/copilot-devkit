@@ -29,7 +29,7 @@ from .store import FileStateStore
 
 Clock = Callable[[], datetime]
 
-ACTION_TYPES = frozenset({"commit", "push", "mr", "comment", "transition"})
+ACTION_TYPES = frozenset({"commit", "push", "mr", "merge", "comment", "transition"})
 _KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _APPROVAL_ACTION_RE = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,79}$")
 DEFAULT_APPROVAL_TTL_HOURS = 24
@@ -265,6 +265,106 @@ class RunService:
             )
             return state
 
+    def record_backlog_transition(
+        self, run_id: str, work_item_id: str, provider: str, state_name: str, labels: list[str],
+        in_progress_label: str, backlog_label: str,
+    ) -> RunState:
+        """Persists a provider-confirmed work-item status before INIT.WORK_ITEM can pass."""
+        normalized_id = work_item_id.removeprefix("US-").lstrip("#")
+        if provider != "gitlab":
+            raise ValidationError(["solo GitLab tiene integración de transición de backlog disponible"])
+        if state_name != "IN-PROGRESS" or in_progress_label not in labels or backlog_label in labels:
+            raise ValidationError(["GitLab no confirmó etiquetas coherentes de IN-PROGRESS"])
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            expected_id = state.work_item_id.removeprefix("US-").lstrip("#")
+            if state.status != RUN_ACTIVE or state.current_state != "INIT.WORK_ITEM":
+                raise TransitionError(["la US solo se registra como IN-PROGRESS durante INIT.WORK_ITEM"])
+            if normalized_id != expected_id:
+                raise ValidationError([
+                    f"la US GitLab {normalized_id!r} no coincide con la US del run {expected_id!r}"
+                ])
+            transition = {
+                "provider": provider,
+                "work_item_id": normalized_id,
+                "state": state_name,
+                "labels": sorted(set(labels)),
+                "verified": True,
+                "verified_at": self._now(),
+            }
+            state.backlog_transition = transition
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(run_id, self._event(state, "backlog_transition_verified", transition=transition))
+            return state
+
+    def record_backlog_user_confirmation(self, run_id: str, work_item_id: str) -> RunState:
+        """Persists an explicit user attestation when GitLab cannot be reached."""
+        normalized_id = work_item_id.removeprefix("US-").lstrip("#")
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            expected_id = state.work_item_id.removeprefix("US-").lstrip("#")
+            if state.status != RUN_ACTIVE or state.current_state != "INIT.WORK_ITEM":
+                raise TransitionError(["la confirmación manual solo se admite durante INIT.WORK_ITEM"])
+            if normalized_id != expected_id:
+                raise ValidationError([
+                    f"la US GitLab {normalized_id!r} no coincide con la US del run {expected_id!r}"
+                ])
+            confirmation = {
+                "provider": "gitlab",
+                "work_item_id": normalized_id,
+                "state": "IN-PROGRESS",
+                "verification": "user_confirmed",
+                "confirmed": True,
+                "confirmed_at": self._now(),
+            }
+            state.backlog_transition = confirmation
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(
+                run_id,
+                self._event(state, "backlog_transition_user_confirmed", confirmation=confirmation),
+            )
+            return state
+
+    def record_merge_result(
+        self, run_id: str, provider: str, change_request_id: str, url: str, source_branch: str,
+        target_branch: str, head_sha: str, user_approved: bool,
+    ) -> RunState:
+        """Stores provider-verified merge state for the INT.MERGE gate."""
+        if provider not in ("gitlab", "github"):
+            raise ValidationError([f"proveedor SCM no soportado: {provider!r}"])
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            if state.status != RUN_ACTIVE or state.current_state != "INT.MERGE":
+                raise TransitionError(["la fusión solo se registra durante INT.MERGE"])
+            if source_branch != state.branch:
+                raise ValidationError(["la rama origen fusionada no coincide con la rama del run"])
+            if not user_approved:
+                raise ValidationError(["falta la aprobación explícita del usuario para fusionar"])
+            if not change_request_id or not url or not head_sha:
+                raise ValidationError(["la confirmación de fusión no contiene MR/PR, URL y SHA"])
+            result = {
+                "provider": provider,
+                "change_request_id": change_request_id,
+                "url": url,
+                "source_branch": source_branch,
+                "target_branch": target_branch,
+                "head_sha": head_sha,
+                "state": "merged",
+                "verified": True,
+                "user_approved": True,
+                "verified_at": self._now(),
+            }
+            state.merge_result = result
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(run_id, self._event(state, "merge_verified", merge=result))
+            return state
+
     def _apply(self, state: RunState, result: StepResult) -> None:
         now = self._now()
         origin = state.current_state
@@ -397,7 +497,7 @@ class RunService:
     def _consume_approvals(self, state: RunState, result: StepResult, now: str) -> list[str]:
         used: list[str] = []
         moment = self._clock()
-        for action in state.approval_requirements.get(state.current_state, []):
+        for action in machine.approvals_required(state.current_state, state.approval_requirements):
             wanted = (result.approval_params or {}).get(action, "")
             approval = gates.find_approval(state, action, wanted, moment)
             if approval is not None:
@@ -582,8 +682,8 @@ class RunService:
             "run_id": state.run_id,
             "current_state": current,
             "status": state.status,
-            "required_gates": list(state.requirements.get(current, [])),
-            "required_approvals": list(state.approval_requirements.get(current, [])),
+            "required_gates": list(machine.required_gates(current, state.requirements)),
+            "required_approvals": list(machine.approvals_required(current, state.approval_requirements)),
             "allowed_next": {
                 "passed": list(machine.allowed_next(current, "passed")),
                 "failed": list(machine.allowed_next(current, "failed")),

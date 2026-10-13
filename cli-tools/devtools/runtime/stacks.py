@@ -76,12 +76,12 @@ def _profiles() -> dict[str, StackProfile]:
         StackProfile(
             "kmp", "Kotlin Multiplatform", ("kotlin",), "devkit-kmp-project-orchestrator",
             _areas("devkit-kmp-project-orchestrator", ("devkit-kmp-expert",), ("devkit-kmp-shared-module-patterns",),
-                   (), ("gradle",)),
+                   ("devkit-clean-architecture-quality",), ("gradle",)),
             (*_ANDROID_PROTECTED, *_IOS_PROTECTED)),
         StackProfile(
             "cmp", "Compose Multiplatform", ("kotlin",), "devkit-cmp-project-orchestrator",
             _areas("devkit-cmp-project-orchestrator", ("devkit-cmp-expert",), ("devkit-cmp-ui-patterns",),
-                   (), ("gradle",)),
+                   ("devkit-clean-architecture-quality",), ("gradle",)),
             (*_ANDROID_PROTECTED, *_IOS_PROTECTED)),
         StackProfile(
             "python", "Python", ("python",), "devkit-backend-python-project-orchestrator",
@@ -92,12 +92,12 @@ def _profiles() -> dict[str, StackProfile]:
         StackProfile(
             "backend-kotlin", "Backend Kotlin/Ktor", ("kotlin",), "devkit-backend-kotlin-project-orchestrator",
             _areas("devkit-backend-kotlin-project-orchestrator", ("devkit-kotlin-expert-pattern",),
-                   ("devkit-unit-testing-kotlin",), (), ("gradle",)),
+                   ("devkit-unit-testing-kotlin",), ("devkit-clean-architecture-quality",), ("gradle",)),
             ()),
         StackProfile(
             "backend-spring", "Backend Spring/Java", ("java",), "devkit-backend-java-project-orchestrator",
             _areas("devkit-backend-java-project-orchestrator", ("devkit-spring-java-expert",),
-                   ("devkit-spring-java-patterns",), (), ("gradle",)),
+                   ("devkit-spring-java-patterns",), ("devkit-clean-architecture-quality",), ("gradle",)),
             ()),
     ]
     return {p.id: p for p in profiles}

@@ -195,6 +195,20 @@ class InMemoryProvider:
     def update_description(self, change_request_id, description):  # noqa: ANN001
         return next(iter(self.mrs.values()))
 
+    def get_change_request(self, change_request_id):
+        return next(mr for mr in self.mrs.values() if mr.id == change_request_id)
+
+    def merge_change_request(self, change_request_id, expected_head_sha):
+        from devtools.runtime.ports import ChangeRequest
+        mr = self.get_change_request(change_request_id)
+        if mr.head_sha != expected_head_sha:
+            raise ValueError("head SHA changed")
+        merged = ChangeRequest(
+            mr.id, mr.url, mr.source_branch, mr.target_branch, False, "merged", mr.head_sha,
+        )
+        self.mrs[mr.source_branch] = merged
+        return merged
+
     def remote_head(self, branch):  # noqa: ANN001
         return None
 

@@ -168,7 +168,7 @@ def test_abort_is_terminal(service, settings):
 def test_ci_repair_loop_is_bounded(service, settings):
     run_id = _start(service, settings)
     _walk_to(service, run_id, "INT.CI_MONITOR")
-    for cycle in range(3):
+    for cycle in range(4):
         state = service.checkpoint(run_id, result(run_id, "INT.CI_MONITOR", "failed", gates=[]))
         assert state.current_state == "INT.CI_REPAIR" and state.loops["INT.CI_REPAIR"] == cycle + 1
         state = service.checkpoint(run_id, result(run_id, "INT.CI_REPAIR"))
@@ -176,6 +176,22 @@ def test_ci_repair_loop_is_bounded(service, settings):
     state = service.checkpoint(run_id, result(run_id, "INT.CI_MONITOR", "failed", gates=[]))
     assert state.status == "blocked" and state.blockers[-1]["code"] == "max_repair_cycles_exceeded"
     assert state.current_state == "INT.CI_MONITOR"
+
+
+def test_int_ready_requires_verified_merge(service, settings):
+    run_id = _start(service, settings)
+    walk_to(service, run_id, "INT.MERGE")
+
+    with pytest.raises(TransitionError, match="falta evidencia"):
+        service.checkpoint(run_id, result(run_id, "INT.MERGE"))
+
+    service.record_merge_result(
+        run_id, "gitlab", "17", "https://gitlab.example/merge_requests/17", "feature/us-123",
+        "develop", "a" * 40, True,
+    )
+    state = service.checkpoint(run_id, result(run_id, "INT.MERGE"))
+
+    assert state.current_state == "INT.READY"
 
 
 # -- flujo completo y consulta -----------------------------------------------------------

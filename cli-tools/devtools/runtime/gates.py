@@ -64,8 +64,41 @@ def evaluate(state: RunState, result: StepResult, now: datetime) -> list[str]:
 
 def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[str]:
     problems: list[str] = []
+    if state.current_state == "INIT.WORK_ITEM":
+        transition = state.backlog_transition or {}
+        expected_id = state.work_item_id.removeprefix("US-").lstrip("#")
+        provider_verified = (
+            transition.get("provider") == "gitlab"
+            and transition.get("work_item_id") == expected_id
+            and transition.get("state") == "IN-PROGRESS"
+            and transition.get("verified") is True
+        )
+        user_confirmed = (
+            transition.get("provider") == "gitlab"
+            and transition.get("work_item_id") == expected_id
+            and transition.get("state") == "IN-PROGRESS"
+            and transition.get("verification") == "user_confirmed"
+            and transition.get("confirmed") is True
+        )
+        if not (provider_verified or user_confirmed):
+            problems.append(
+                "falta confirmación válida de que esta US está en IN-PROGRESS; "
+                "verifica con `devtools backlog start` o solicita confirmación explícita al usuario "
+                "y registra `devtools backlog confirm`"
+            )
+    if state.current_state == "INT.MERGE":
+        merge = state.merge_result or {}
+        if (
+            merge.get("verified") is not True
+            or merge.get("user_approved") is not True
+            or merge.get("state") != "merged"
+            or merge.get("source_branch") != state.branch
+        ):
+            problems.append(
+                "falta evidencia remota de que la MR/PR de esta rama quedó fusionada tras aprobación del usuario"
+            )
     by_gate = {e.gate_id: e for e in result.evidence}
-    for gate_id in state.requirements.get(state.current_state, []):
+    for gate_id in machine.required_gates(state.current_state, state.requirements):
         evidence = by_gate.get(gate_id)
         if evidence is None:
             problems.append(f"falta la evidencia del gate '{gate_id}'")
@@ -82,9 +115,12 @@ def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[st
 def _check_approvals(state: RunState, result: StepResult, now: datetime) -> list[str]:
     problems: list[str] = []
     supplied = result.approval_params or {}
-    for action in state.approval_requirements.get(state.current_state, []):
+    for action in machine.approvals_required(state.current_state, state.approval_requirements):
         wanted = supplied.get(action)
-        if wanted is None:
+        if action == "area_transition" and wanted is not None and wanted != machine.area_transition_hash(
+                state.run_id, state.current_state):
+            problems.append("la aprobación area_transition no corresponde a este run y salto de área")
+        elif wanted is None:
             problems.append(f"falta approval_params para la acción '{action}'")
         elif find_approval(state, action, wanted, now) is None:
             problems.append(

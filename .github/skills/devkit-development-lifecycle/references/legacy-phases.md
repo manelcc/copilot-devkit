@@ -1,7 +1,8 @@
 # Fases del ciclo legacy/shadow (referencia)
 
-> Detalle de las fases -1 a J. SKILL.md es un router: este fichero solo se lee en modo legacy o shadow.
-> En modo runtime el control lo llevan las skills devkit-run-* y el CLI devtools run.
+> **DEPRECATED — compatibilidad únicamente.** No iniciar proyectos nuevos con este flujo ni seleccionarlo como fallback.
+> Detalle de las fases -1 a J. SKILL.md es un router: este fichero solo se lee si un proyecto existente declara `lifecycle.mode: legacy` o `shadow`.
+> En modo runtime (predeterminado y recomendado) el control lo llevan las skills devkit-run-* y el CLI devtools run.
 
 
 ---
@@ -31,7 +32,10 @@ NUNCA se puede resolver una US directamente en develop/main.
 Todo el desarrollo debe realizarse en una rama de feature dedicada.
 
 Rama sugerida para este trabajo:
-  feature/us-XXX-<descripción-corta>
+  feature/<US-textual>-<descripción-corta>
+
+Usa la clave textual de la historia (por ejemplo `US-05`), nunca el IID numérico del issue. Si no
+aparece claramente en la historia, pregunta al usuario antes de crear la rama.
 
 ¿Qué quieres hacer?
 [A] Crear la rama ahora y continuar el ciclo en ella

@@ -10,7 +10,7 @@ from devtools.runtime.devloop import CorrectionJournal
 CATEGORIES = ("transient", "product_code", "test_flaky", "infrastructure", "security", "protected_scope", "unknown")
 # Solo `transient` y `product_code` permiten actuar; el resto bloquea o se registra.
 ACTIONABLE = {"transient": "retry", "product_code": "fix", "test_flaky": "retry_and_record"}
-DEFAULT_MAX_REPAIR_CYCLES = 3
+DEFAULT_MAX_REPAIR_CYCLES = 4
 
 _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("security", re.compile(r"secret detection|gitleaks|vulnerabilit|CVE-\d{4}-\d+|sast|trivy|dependency.?check", re.I)),

@@ -44,6 +44,14 @@ def _find_agent(name: str, roots: tuple[Path, ...]) -> str | None:
     for root in roots:
         if not root.is_dir():
             continue
+        direct = root / f"{name}.agent.md"
+        if direct.is_file():
+            return str(direct)
+        for child in root.iterdir():
+            if child.is_dir():
+                sub = child / f"{name}.agent.md"
+                if sub.is_file():
+                    return str(sub)
         for match in root.rglob(f"{name}.agent.md"):
             return str(match)
     return None
@@ -53,6 +61,14 @@ def _find_skill(name: str, roots: tuple[Path, ...]) -> str | None:
     for root in roots:
         if not root.is_dir():
             continue
+        direct = root / name / "SKILL.md"
+        if direct.is_file():
+            return str(root / name)
+        for child in root.iterdir():
+            if child.is_dir():
+                sub = child / name / "SKILL.md"
+                if sub.is_file():
+                    return str(child / name)
         for match in root.rglob("SKILL.md"):
             if match.parent.name == name:
                 return str(match.parent)
