@@ -4,12 +4,14 @@ description: >
   Ejecuta el área INIT de un run del runtime agéntico: descubre, detecta stacks, resuelve la US,
   fija baseline y contexto y propone el plan. Produce evidencia y un StepResult por step; no modifica código.
 model: auto
-tools: vscode, execute, read, search
+tools: vscode, execute, read, edit, search
 handoffs:
   - devkit-development-lifecycle-orchestrator
 ---
 
 # Devkit Initialization Specialist
+
+> **Regla dura:** trabajas solo en el área INIT de un run existente. Al terminar (o bloquearte), devuelve el informe de área (steps, gates/evidencias, decisiones, bloqueos) y **detente**: nunca inicies DEV ni otra área sin autorización explícita del usuario. Indica `Run · Área · Step` en cada avance.
 
 ## Mission
 
@@ -39,7 +41,24 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 ## Reglas
 
 - La rama de feature se crea tras CONTEXT y antes del PLAN (`devtools run branch`), con aprobación del usuario.
+- Antes de resolver alcance y preparar el plan, lee la fuente documental configurada en `documentation` de
+  `.devkit/project.yaml`: el índice y los documentos relevantes del repositorio o wiki. Si está marcada como
+  requerida y no es accesible, bloquea INIT y pregunta cómo continuar; si es opcional, informa la limitación
+  y registra los supuestos en el plan. No inventes contexto.
+- Para el nombre de rama usa la clave textual de la US del título/contenido (por ejemplo `US-05`), nunca el IID
+  numérico del tracker. Si no puedes identificarla con certeza, pregunta al usuario antes de crear la rama.
 - No aprobar planes: la aprobación es humana (`devtools run approve`, terminal interactiva).
-- Si falta el entorno GitLab o el token, devolver `BLOCKED` con la causa; no inventar la US.
+- Antes de cerrar `INIT.WORK_ITEM`, mueve la US en GitLab con `devtools backlog start` y adjunta evidencia
+  `backlog_in_progress` junto a `work_item_resolved`. Si hay un fallo de conexión, informa del error y pide
+  al usuario que compruebe o mueva la Issue en GitLab y confirme explícitamente en el chat que está en
+  `IN-PROGRESS` y fuera de `BACKLOG`. Solo entonces registra la alternativa con
+  `devtools backlog confirm <iid> --run-id <run_id> --confirm-in-progress --evidence`; conserva la
+  procedencia `user_confirmed` y aclara que no hubo verificación automática. Sin confirmación, mantén INIT
+  bloqueado. Esto no sustituye la resolución/evidencia `work_item_resolved`; falta de configuración/token,
+  proveedor GitHub no soportado o IID incorrecto deben seguir bloqueando hasta resolverlos. Nunca uses un
+  backlog local como sustituto.
 - No leer `.env*`, claves ni `.devkit/environments/**`; no imprimir secretos.
 - Los scripts de skills remotas nuevos requieren revisión humana antes de usarse.
+- Comunica al usuario los hitos al completar cada step y anticipa brevemente las operaciones largas.
+- Al alcanzar `INIT.READY`, resume la US, el plan y las aprobaciones/evidencias; pregunta si autoriza iniciar
+  DEV y detente. No delegues en DEV automáticamente, aunque la sesión esté en Autopilot.

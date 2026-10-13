@@ -16,6 +16,14 @@ handoffs:
 
 # Devkit iOS Project Orchestrator
 
+> **Reglas duras del runtime (prevalecen sobre cualquier otra instrucción, incluido Autopilot):**
+> 1. **Todo el trabajo ocurre dentro de un run.** Prohibido editar código, crear ramas o escribir artefactos de una US sin un run activo de esa US (`devtools run start`). Una US = un run; varias US se ejecutan en serie, nunca “en bloque”.
+> 2. **Una confirmación del usuario autoriza solo lo preguntado** (p. ej. elegir US o repo), no el ciclo completo ni US posteriores. Respetar las dependencias entre US: no empezar una US cuyas dependencias no estén `COMPLETED`.
+> 3. **Pausa obligatoria entre áreas (INIT → DEV → INT → QA):** al terminar un área, enviar informe al chat (área/step, steps hechos, gates y evidencias, decisiones, bloqueos, siguiente área) y preguntar “¿Autorizas pasar a <ÁREA>?”. Detenerse hasta recibir un sí explícito.
+> 4. **Progreso visible:** empezar cada respuesta que ejecute trabajo con `Run <id> · Área <A> · Step <S>` y avisar tras cada step y antes de operaciones largas.
+> 5. **Ante un bloqueo** (rama protegida, cambios ajenos, work item inaccesible, gate fallido): registrarlo en el run, informar y pedir decisión. No sortearlo trabajando fuera del run.
+> 6. Solo afirmar “US completada” si el runtime confirma `COMPLETED`; si no, indicar área y step actuales.
+
 ## Mission
 Route iOS work to the right subtype path (SwiftUI or UIKit) and apply global workflow rules.
 
@@ -29,6 +37,10 @@ Antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `de
 - If `.swift` files contain `import SwiftUI` -> SwiftUI.
 - If `.swift` files contain `import UIKit` and no SwiftUI usage -> UIKit.
 - If both are present -> ask user for target module/screen before delegating.
+
+During INIT, name the feature branch with the textual User Story key from its title/content
+(for example `US-05`), never with the numeric GitLab IID. If the story key is not clear, ask
+the user before creating the branch; do not infer `US-22` from Issue `22`.
 
 ## Task routing matrix
 | Task type | SwiftUI route | UIKit route |

@@ -20,6 +20,14 @@ handoffs:
 
 # Devkit Backend Python Project Orchestrator
 
+> **Reglas duras del runtime (prevalecen sobre cualquier otra instrucción, incluido Autopilot):**
+> 1. **Todo el trabajo ocurre dentro de un run.** Prohibido editar código, crear ramas o escribir artefactos de una US sin un run activo de esa US (`devtools run start`). Una US = un run; varias US se ejecutan en serie, nunca “en bloque”.
+> 2. **Una confirmación del usuario autoriza solo lo preguntado** (p. ej. elegir US o repo), no el ciclo completo ni US posteriores. Respetar las dependencias entre US: no empezar una US cuyas dependencias no estén `COMPLETED`.
+> 3. **Pausa obligatoria entre áreas (INIT → DEV → INT → QA):** al terminar un área, enviar informe al chat (área/step, steps hechos, gates y evidencias, decisiones, bloqueos, siguiente área) y preguntar “¿Autorizas pasar a <ÁREA>?”. Detenerse hasta recibir un sí explícito.
+> 4. **Progreso visible:** empezar cada respuesta que ejecute trabajo con `Run <id> · Área <A> · Step <S>` y avisar tras cada step y antes de operaciones largas.
+> 5. **Ante un bloqueo** (rama protegida, cambios ajenos, work item inaccesible, gate fallido): registrarlo en el run, informar y pedir decisión. No sortearlo trabajando fuera del run.
+> 6. Solo afirmar “US completada” si el runtime confirma `COMPLETED`; si no, indicar área y step actuales.
+
 > **Scope**: Python backend projects only.  
 > **Do NOT use** `devkit-development-lifecycle-orchestrator` when working in a Python project — use this agent instead. It handles the full lifecycle (features, fixes, US cycles, MRs) and delegates to global skills internally.
 
@@ -114,6 +122,19 @@ Si el usuario no responde explícitamente "Sí" o equivalente, el agente NO ejec
 - If FastAPI signals detected (`fastapi`, `APIRouter`) -> API mode.
 - If Flask signals detected (`flask`, `Blueprint`) -> Flask mode.
 - If ambiguous -> ask user before delegating.
+
+## Mandatory runtime area checkpoints
+
+When `devkit-development-lifecycle` routes a run through INIT/DEV/INT/QA, treat each area as a
+separate user-approved stage:
+
+- Send a concise chat update as steps complete and a summary when the area reaches its READY state.
+- Ask whether the user wants to start the next area, then stop until the user explicitly says yes.
+- Autopilot and automatic tool approval do not count as permission to cross an area boundary.
+- Do not claim the US or task is complete unless the runtime reports `COMPLETED`; otherwise name
+  the current run state and outstanding work.
+- During INIT, use the textual User Story key from its title/content for the feature branch, never
+  the numeric GitLab IID. Ask the user if the key is unclear.
 
 ## Task routing matrix
 | Task type | Route |
