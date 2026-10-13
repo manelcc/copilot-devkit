@@ -1,0 +1,76 @@
+---
+name: "devkit-run-development"
+description: "Recorre los steps de DEV de un run agéntico: worktree aislado, unidades de cambio, gates de calidad con evidencia, hallazgos con decisiones D.5 y bucle de corrección acotado."
+triggers:
+  - "implementa el run"
+  - "ejecuta el área de desarrollo del run"
+non_triggers:
+  - "inicializa el run"
+  - "proyecto en modo legacy"
+---
+
+# Devkit Run Development
+
+## Purpose
+
+Ejecuta el área DEV del runtime sobre un plan ya aprobado. Cada gate produce evidencia con `--evidence`
+que `devtools run checkpoint` valida. No hace push, MR ni merge.
+
+## When to use
+
+- El run está en `DEV` y el plan está aprobado.
+- Se reanuda un run interrumpido en DEV (`devtools unit list` indica la unidad siguiente).
+
+**Trigger phrases:**
+- "implementa el run"
+- "ejecuta el área de desarrollo del run"
+
+## When NOT to use
+
+- Para planificar o resolver la US → `devkit-run-initialization`.
+- En proyectos con `lifecycle.mode: legacy`.
+
+## Inputs
+
+**Contexto requerido:**
+- `run_id` y plan JSON v2 aprobado.
+- Comandos de gates en `.devkit/project.yaml` (`gates.<gate>`) si el perfil no tiene valores por defecto (iOS, Spring).
+
+**Contexto opcional:**
+- `mobile.device_smoke.steps` para el smoke en dispositivo.
+
+## Steps
+
+1. **PREPARE:** `devtools gate plan-current <run> --plan plan.json --work-item wi.json --evidence`; `devtools workspace create <run>`; `devtools workspace status <run>` (debe indicar `exists: true`); `devtools unit init <run> --plan plan.json`.
+2. **IMPLEMENT:** por cada unidad, implementar en el worktree, `devtools unit set <run> <id> --status done`; después `devtools gate scope <run> --plan plan.json --evidence` y `devtools gate relaxation <run> --evidence`.
+   Las rutas protegidas (`docker-compose*.yml`, `infra/**`, CI, etc.) **no se pueden escribir ni con `allow` en `access.rules` ni cambiando `--profile`**. Si la US las necesita: parar, listar las rutas y ejecutar `devtools run request-protected-write <run> --path <ruta>... --reason "<motivo>"`; la persona concede con `devtools run approve`. El permiso es temporal (máx. 8 h), vale para ese run y esas rutas exactas, y no se persiste en políticas. Secretos y `.devkit/**` nunca se desbloquean. Nunca editar `access.rules` para saltarse una ruta protegida.
+3. **GATES:** `devtools gate run <run> build|static_analysis|unit_tests|coverage --evidence`; `devtools secrets scan --evidence`; si el cambio toca UI, `devtools gate smoke <run> --evidence` (exit 3 = degradado, requiere `--accept-degraded` explícito).
+4. **Auditorías obligatorias:** ejecutar Clean Code y Clean Architecture como auditorías independientes sobre el diff de la rama. Persistir ambos informes Markdown y sus `findings.json` compañeros en `docs/quality/` antes del checkpoint; si un preflight impide auditar, detener DEV y registrar el bloqueo, nunca omitir o simular la evidencia. Después ejecutar `devtools findings check <run> <informe> --source clean_code --evidence` y `devtools findings check <run> <informe> --source architecture --evidence`; cada LOW/smell se decide con `devtools decision record` (fix, accept_debt, ignore con justificación).
+5. **Corrección:** `devtools correction record ...` por intento. Exit 2 = escalar a una persona.
+6. Tras cada step: `devtools run checkpoint <run> --result result.json` y comunica al usuario el resultado, decisiones y siguiente step. Antes de operaciones largas, anticipa brevemente qué vas a ejecutar.
+
+## Expected outputs
+
+- Evidencias y artefactos en `.devkit/runs/<run>/artifacts/gates/`, `units.json`, `decisions.json`, `correction-journal.json`.
+- Documentación del proyecto actualizada cuando la US cambia contratos, configuración, API o instrucciones de uso; las fuentes externas/wiki solo se modifican con aprobación.
+- Run en `DEV.READY` o bloqueado con causa.
+- En `DEV.READY`, entrega un resumen del área y espera aprobación explícita antes de iniciar INT. No elimines el worktree mientras el run no sea terminal; si falta, detente y no uses el checkout raíz como sustituto.
+
+## Validation
+
+- [ ] Ningún gate se da por superado sin evidencia `passed`.
+- [ ] `clean_code` y `architecture` tienen cada uno un informe Markdown persistido, un `findings.json` y evidencia `passed` de `findings check`.
+- [ ] `no_quality_relaxation` y `scope` pasan tras el último cambio.
+- [ ] Ningún secreto en artefactos ni salida.
+
+## Examples
+
+### Ejemplo: gate de tests en un proyecto Kotlin
+
+**Prompt del usuario:**
+> "implementa el run de la US-12"
+
+**Acción del agente:**
+1. Prepara worktree y unidades; implementa unidad a unidad.
+2. Ejecuta scope, relaxation y los gates; si fallan, anota cada intento en el diario.
+3. Registra decisiones D.5 y entrega el run en READY sin hacer push.

@@ -150,3 +150,19 @@ def test_service_and_cli_share_the_same_state(runner, tmp_path):
     run_id = _start(runner, tmp_path)
     assert _service(tmp_path).status(run_id)["run_id"] == run_id
     assert ProjectSettings().agent.enabled
+
+
+def test_protected_write_request_is_temporary_exact_and_refuses_secrets(runner, repo):
+    run_id = _start(runner, repo)
+    ok = invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "docker-compose.yml",
+                "--ttl-hours", "2", "--json")
+    assert ok.exit_code == 0, ok.output
+    approval = json.loads(ok.output)
+    assert approval["action"] == "protected_write" and approval["status"] == "pending"
+    assert "docker-compose.yml" in approval["reason"]
+    for path in (".env", ".devkit/policies/access.rules", "../x"):
+        refused = invoke(runner, repo, "run", "request-protected-write", run_id, "--path", path)
+        assert refused.exit_code != 0 and "nunca" in refused.output
+    assert invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "infra/a.tf",
+                  "--ttl-hours", "99").exit_code != 0
+    assert not (repo / ".devkit" / "policies").exists()

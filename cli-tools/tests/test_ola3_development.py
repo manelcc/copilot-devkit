@@ -380,3 +380,33 @@ def test_lifecycle_mode_default_and_validation(repo: Path) -> None:
     _write_project(repo, "lifecycle:\n  mode: turbo\n")
     assert cli(repo, "config", "mode").exit_code != 0
     assert cli(repo, "config", "validate").exit_code == 1
+
+
+def test_protected_write_needs_exact_human_approval(repo: Path) -> None:
+    from devtools.runtime.access import protected_write_hash
+
+    (repo / "docker-compose.yml").write_text("services: {}\n")
+    (repo / "infra").mkdir()
+    (repo / "infra" / "main.tf").write_text("x\n")
+    rules = AccessRules(repo, "allow docker-compose.yml\nallow **")
+    blocked = check_scope(repo, "HEAD", ["*", "**"], rules, run_id="r1")
+    assert not blocked["passed"] and blocked["unlockable"] == ["docker-compose.yml", "infra/main.tf"]
+
+    other = frozenset({protected_write_hash("r1", ["docker-compose.yml"]), protected_write_hash("r2", blocked["unlockable"])})
+    assert not check_scope(repo, "HEAD", ["*", "**"], rules, run_id="r1", approved_hashes=other)["passed"]
+
+    exact = frozenset({protected_write_hash("r1", blocked["unlockable"])})
+    report = check_scope(repo, "HEAD", ["*", "**"], rules, run_id="r1", approved_hashes=exact)
+    assert report["passed"] and report["unlocked_with_approval"]
+
+
+def test_secrets_and_devkit_policy_are_never_unlockable(repo: Path) -> None:
+    from devtools.runtime.access import protected_write_hash
+
+    (repo / ".devkit" / "policies").mkdir(parents=True)
+    (repo / ".devkit" / "policies" / "access.rules").write_text("allow **\n")
+    (repo / ".env").write_text("K=1\n")
+    report = check_scope(repo, "HEAD", ["**", "*"], AccessRules(repo, ""), run_id="r1")
+    assert report["unlockable"] == [] and not report["passed"]
+    everything = frozenset({protected_write_hash("r1", [".env", ".devkit/policies/access.rules"])})
+    assert not check_scope(repo, "HEAD", ["**", "*"], AccessRules(repo, ""), run_id="r1", approved_hashes=everything)["passed"]

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -14,19 +16,21 @@ _STRICTNESS = {mode: index for index, mode in enumerate(MODES)}
 OP_READ, OP_WRITE = "read", "write"
 
 BASE_RULES = """
+allow **/*.example
+allow **/*.sample
+allow **/*.template
+"""
+
+# Suelo no negociable: ni el proyecto ni un "allow all" lo relajan (03 §2.3b). Las rutas `protect` solo
+# se escriben con una aprobación humana temporal y ligada al run (`run request-protected-write`);
+# las `hidden` y `.devkit/**` no se pueden desbloquear nunca.
+FLOOR_RULES = """
 protect infra/**
 protect terraform/**
 protect fastlane/**
 protect gradle/wrapper/**
 protect docker-compose*.yml
 protect docker-compose*.yaml
-allow **/*.example
-allow **/*.sample
-allow **/*.template
-"""
-
-# Suelo no negociable: el proyecto puede endurecerlo pero no relajarlo (03 §2.3b).
-FLOOR_RULES = """
 hidden .env
 hidden .env.*
 allow .env.example
@@ -200,6 +204,29 @@ class AccessRules:
         if mode == APPROVE:
             return Decision(path, op, "require_approval", mode, rule, f"requiere aprobación: {origin}")
         return Decision(path, op, "deny", mode, rule, f"protegido: {origin}")
+
+
+NEVER_UNLOCK_PREFIX = ".devkit/"
+PROTECTED_WRITE_ACTION = "protected_write"
+
+
+def is_unlockable(path: str, decision: Decision) -> bool:
+    """Una ruta protegida puede desbloquearse con aprobación humana; secretos y política del agente, nunca."""
+    return decision.mode != HIDDEN and not normalize_rel(path).lower().startswith(NEVER_UNLOCK_PREFIX)
+
+
+def normalize_rel(path: str) -> str:
+    """Ruta relativa en formato posix sin prefijos `./` (conserva el punto de ficheros como `.env`)."""
+    text = path.strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    return text
+
+
+def protected_write_hash(run_id: str, paths: list[str]) -> str:
+    """Liga la aprobación al run y al conjunto exacto de rutas protegidas."""
+    payload = json.dumps({"run_id": run_id, "paths": sorted(set(paths))}, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
 
 
 RULES_RELATIVE_PATH = Path(".devkit") / "policies" / "access.rules"

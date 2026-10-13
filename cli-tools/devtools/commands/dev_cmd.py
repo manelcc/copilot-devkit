@@ -9,7 +9,8 @@ import click
 
 from devtools.commands.init_cmd import _evidence_option, _project_option, _read_json
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime.access import AccessRules, RULES_RELATIVE_PATH
+from devtools.runtime.access import PROTECTED_WRITE_ACTION, RULES_RELATIVE_PATH, AccessRules
+from devtools.runtime.gates import is_expired
 from devtools.runtime.devloop import DEFAULT_MAX_ITERATIONS, CorrectionJournal
 from devtools.runtime.devsmoke import load_smoke_steps, run_device_smoke, touches_ui
 from devtools.runtime.errors import DevkitRuntimeError, ValidationError
@@ -217,6 +218,20 @@ def gate_run(project_dir: Path, run_id: str, gate_id: str, profile: str | None, 
     _emit(gate_id, passed, report["tool"], report["inputs_hash"], started, summary, artifact, evidence)
 
 
+def _granted_protected_writes(root: Path, run_id: str) -> frozenset[str]:
+    """Hashes de aprobaciones humanas vigentes para escribir rutas protegidas (temporales, nunca persistidas)."""
+    now = datetime.now(timezone.utc)
+    try:
+        state = FileStateStore(runs_root(root)).load(run_id)
+    except DevkitRuntimeError:
+        return frozenset()
+    return frozenset(
+        a["params_hash"] for a in state.approvals
+        if a.get("action") == PROTECTED_WRITE_ACTION and a.get("status") == "granted"
+        and not is_expired(a, now)
+    )
+
+
 @gate.command("scope")
 @_project_option
 @click.argument("run_id")
@@ -238,9 +253,12 @@ def gate_scope(project_dir: Path, run_id: str, plan_file: Path, allow: tuple[str
         rules_file = root / RULES_RELATIVE_PATH
         rules = AccessRules(root, rules_file.read_text(encoding="utf-8") if rules_file.is_file() else "")
         chosen = _profile(root, profile)
-        protected = PROFILES[chosen].protected_paths if chosen else ()
+        # --profile solo puede añadir rutas protegidas: nunca reemplazar las de los stacks detectados.
+        profile_ids = {*detect_stacks(root)["profiles"], *([chosen] if chosen else [])}
+        protected = tuple(sorted({p for pid in profile_ids for p in PROFILES[pid].protected_paths}))
         workdir, base_ref = _workdir(root, run_id, cwd), _base(root, run_id, base)
-        report = check_scope(workdir, base_ref, allowed, rules, protected)
+        report = check_scope(workdir, base_ref, allowed, rules, protected, run_id,
+                             _granted_protected_writes(root, run_id))
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     artifact = _store_artifact(root, run_dir, "gates/scope.json", report)

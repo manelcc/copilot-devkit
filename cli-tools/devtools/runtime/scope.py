@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from devtools.runtime.access import AccessRules, OP_WRITE
+from devtools.runtime.access import AccessRules, OP_WRITE, is_unlockable, protected_write_hash
 from devtools.runtime.workspace import run_git
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -76,17 +76,29 @@ def added_lines(cwd: Path, base: str) -> dict[str, set[int]]:
 
 
 def check_scope(cwd: Path, base: str, allowed: list[str], rules: AccessRules,
-                protected: tuple[str, ...] = ()) -> dict[str, Any]:
-    """Diff frente al plan: ficheros fuera de alcance y rutas protegidas (escritura denegada)."""
+                protected: tuple[str, ...] = (), run_id: str | None = None,
+                approved_hashes: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Diff frente al plan: ficheros fuera de alcance y rutas protegidas (escritura denegada).
+
+    Las rutas protegidas desbloqueables solo pasan si `approved_hashes` contiene la aprobación humana
+    vigente de ese run para el conjunto exacto de rutas (`protected_write_hash`).
+    """
     files = changed_files(cwd, base)
-    out_of_scope, blocked = [], []
+    blocked: list[dict[str, Any]] = []
     for name in files:
         decision = rules.evaluate(name, OP_WRITE)
         if not decision.allowed or _matches(name, protected):
-            blocked.append({"file": name, "reason": decision.reason or "ruta protegida por el perfil"})
-        elif not _matches(name, allowed):
-            out_of_scope.append(name)
+            blocked.append({"file": name, "reason": decision.reason or "ruta protegida por el perfil",
+                            "unlockable": is_unlockable(name, decision)})
+    unlockable = sorted(b["file"] for b in blocked if b["unlockable"])
+    unlock_hash = protected_write_hash(run_id, unlockable) if run_id and unlockable else None
+    unlocked = bool(unlock_hash and unlock_hash in approved_hashes)
+    if unlocked:
+        blocked = [b for b in blocked if not b["unlockable"]]
+    blocked_names = {b["file"] for b in blocked}
+    out_of_scope = [n for n in files if n not in blocked_names and not _matches(n, allowed)]
     return {"changed": files, "out_of_scope": out_of_scope, "protected": blocked,
+            "unlockable": unlockable, "unlocked_with_approval": unlocked,
             "passed": not out_of_scope and not blocked}
 
 

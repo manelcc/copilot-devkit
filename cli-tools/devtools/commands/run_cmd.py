@@ -10,6 +10,9 @@ from typing import Any
 import click
 
 from devtools.runtime import machine, observability
+from devtools.runtime.access import (
+    OP_WRITE, PROTECTED_WRITE_ACTION, RULES_RELATIVE_PATH, AccessRules, is_unlockable, normalize_rel, protected_write_hash,
+)
 from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
 from devtools.runtime.git import GitPort
 from devtools.runtime.projectconfig import load_settings
@@ -377,6 +380,40 @@ def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, as_j
     _emit(approval, as_json,
           f"Aprobación {approval['id']} (area_transition) {approval['status']}; caduca {approval['expires_at']}\n"
           f"approval_params del checkpoint: {json.dumps(approval['approval_params'])}\n"
+          f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+
+
+@run.command("request-protected-write")
+@click.argument("run_id")
+@click.option("--path", "paths", multiple=True, required=True, help="Ruta protegida a escribir (repetible).")
+@click.option("--reason", default="", help="Justificación mostrada a la persona.")
+@click.option("--ttl-hours", default=4, show_default=True, type=click.IntRange(1, 8))
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def request_protected_write_cmd(
+    ctx: click.Context, run_id: str, paths: tuple[str, ...], reason: str, ttl_hours: int, as_json: bool
+) -> None:
+    """Pide permiso humano TEMPORAL para escribir rutas protegidas; nada se guarda en las políticas.
+
+    Caduca en horas, vale solo para este run y para el conjunto exacto de rutas. Secretos y `.devkit/**`
+    no se pueden desbloquear.
+    """
+    project_dir = ctx.obj["project_dir"]
+    rules_file = project_dir / RULES_RELATIVE_PATH
+    rules = AccessRules(project_dir, rules_file.read_text(encoding="utf-8") if rules_file.is_file() else "")
+    clean = sorted({normalize_rel(p) for p in paths})
+    refused = [p for p in clean if ".." in p.split("/") or p.startswith("/") or not is_unlockable(p, rules.evaluate(p, OP_WRITE))]
+    if refused:
+        raise click.ClickException(f"rutas que no se pueden desbloquear nunca: {', '.join(refused)}")
+    params = protected_write_hash(run_id, clean)
+    text = f"Escritura en rutas protegidas: {', '.join(clean)}. {reason}".strip()
+    try:
+        approval = _service(ctx).request_approval(run_id, PROTECTED_WRITE_ACTION, params, text, ttl_hours)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    _emit(approval, as_json,
+          f"Aprobación {approval['id']} ({PROTECTED_WRITE_ACTION}) {approval['status']}; caduca {approval['expires_at']}\n"
+          f"Rutas: {', '.join(clean)}\n"
           f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
 
 
