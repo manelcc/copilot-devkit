@@ -183,6 +183,42 @@ def branch_cmd(ctx: click.Context, run_id: str | None, slug: str, base: str, as_
     _emit({"run_id": state.run_id, "branch": created, "base": base}, as_json, f"Rama creada: {created} (desde {base})")
 
 
+@run.command("rebind-branch")
+@click.argument("run_id")
+@click.option("--expected-branch", required=True, help="Rama que figura ahora asociada al run (control CAS).")
+@click.option("--us-key", required=True, help="Clave textual de US, p. ej. US-05; nunca el IID del tracker.")
+@click.option("--slug", default="", help="Descripción corta para generar el nombre canónico de la rama.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def rebind_branch_cmd(
+    ctx: click.Context,
+    run_id: str,
+    expected_branch: str,
+    us_key: str,
+    slug: str,
+    as_json: bool,
+) -> None:
+    """Reasocia el run a la rama actual; solo en INT.PUSH y antes de push/MR."""
+    service = _service(ctx)
+    try:
+        state = service.rebind_branch(
+            run_id,
+            expected_branch,
+            us_key,
+            slug,
+            load_settings(ctx.obj["project_dir"]),
+        )
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    data = {
+        "run_id": state.run_id,
+        "previous_branch": expected_branch,
+        "branch": state.branch,
+        "head_sha": state.head_sha,
+    }
+    _emit(data, as_json, f"Rama del run reasociada: {expected_branch} -> {state.branch}")
+
+
 @run.command("status")
 @click.argument("run_id", required=False)
 @click.option("--json", "as_json", is_flag=True)

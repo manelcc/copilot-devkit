@@ -23,7 +23,7 @@ from .models import (
     StepResult,
 )
 from .projectconfig import DEFAULT_PROTECTED_BRANCHES, ProjectSettings
-from .reconcile import Finding, Report, reconcile
+from .reconcile import BLOCKING, WARNING, Finding, Report, reconcile
 from .redact import redact, redact_json
 from .store import FileStateStore
 
@@ -166,6 +166,76 @@ class RunService:
             state.branch = branch
 
         return self._mutate(run_id, "branch_bound", change, branch=branch)
+
+    def rebind_branch(
+        self,
+        run_id: str,
+        expected_branch: str,
+        user_story_key: str,
+        slug: str,
+        settings: ProjectSettings,
+    ) -> RunState:
+        """Reasocia un run a la rama actual tras validar identidad, fase y estado local."""
+        from .branching import feature_branch_name
+
+        branch = feature_branch_name(user_story_key, slug)
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected_version = state.version
+            if state.status != RUN_ACTIVE or state.current_state != "INT.PUSH":
+                raise TransitionError(["la rama solo se puede reasociar en un run activo en INT.PUSH"])
+            if state.branch != expected_branch:
+                raise TransitionError([
+                    f"la rama esperada '{expected_branch}' no coincide con la asociada al run '{state.branch}'"
+                ])
+            if branch == state.branch:
+                raise ValidationError(["la nueva rama debe ser distinta de la rama asociada actual"])
+            if self.git is None or not self.git.available():
+                raise ValidationError(["no se puede reasociar la rama sin acceso al repositorio git"])
+            current_branch = self.git.branch()
+            if current_branch != branch:
+                message = (
+                    f"el checkout actual es '{current_branch or 'HEAD desacoplado'}'; "
+                    f"la nueva rama validada es '{branch}'"
+                )
+                raise TransitionError([
+                    message
+                ])
+            if is_protected_branch(branch, settings.protected_branches):
+                raise PolicyViolation(f"la rama '{branch}' está protegida")
+            if self.git.is_dirty():
+                raise TransitionError(["no se puede reasociar la rama con cambios sin confirmar"])
+
+            actions = self.store.read_actions(run_id)
+            if any(action.get("type") in {"push", "mr"} for action in actions):
+                raise TransitionError(["no se puede reasociar la rama después de registrar un push o una MR"])
+
+            report = reconcile(state, actions, self.git)
+            # A binding must not hide new commits or rewritten history.
+            unsafe = [
+                finding for finding in report.findings
+                if finding.code != "branch_changed" and finding.severity in {BLOCKING, WARNING}
+            ]
+            if unsafe:
+                raise TransitionError([f"[{finding.code}] {finding.message}" for finding in unsafe])
+
+            previous_branch = state.branch
+            state.branch = branch
+            state.head_sha = self._head() or state.head_sha
+            state.recovery["last_reconciliation"] = reconcile(state, actions, self.git).to_list()
+            state.updated_at = self._now()
+            self.store.save(state, expected_version)
+            self.store.append_event(
+                run_id,
+                self._event(
+                    state,
+                    "branch_rebound",
+                    previous_branch=previous_branch,
+                    branch=branch,
+                    head_sha=state.head_sha,
+                ),
+            )
+            return state
 
     def checkpoint(self, run_id: str, payload: Any, protected_branches: tuple[str, ...] | None = None) -> RunState:
         payload, redacted = redact_json(payload)  # un secreto en un resumen no debe llegar al estado
@@ -512,7 +582,7 @@ class RunService:
             "run_id": state.run_id,
             "current_state": current,
             "status": state.status,
-            "required_gates": list(state.requirements.get(current, [])),
+            "required_gates": list(machine.required_gates(current, state.requirements)),
             "required_approvals": list(state.approval_requirements.get(current, [])),
             "allowed_next": {
                 "passed": list(machine.allowed_next(current, "passed")),

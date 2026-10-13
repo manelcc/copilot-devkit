@@ -64,6 +64,12 @@ devtools run prune                   # dry-run de limpieza; con --apply borra
 ## 5b. Retomar tras un corte
 `devtools run status` muestra el punto exacto. `devtools run reconcile` compara el estado con git y las acciones registradas. Después, `devtools run resume ID`.
 
+Si se renombró localmente una rama antes del push y el run conserva el nombre anterior, usa
+`devtools run rebind-branch ID --expected-branch RAMA_ANTERIOR --us-key US-05 --slug DESCRIPCION`.
+La operación solo se permite en `INT.PUSH`, con el checkout situado en la rama canónica generada
+desde la clave textual de la US, árbol limpio y sin push/MR registrado. No la uses para encubrir
+commits sin registrar ni divergencias.
+
 ## 6. Reglas que no se saltan
 - Un gate fallido no se «arregla» relajando lint, cobertura o CI: el gate de no-relajación lo detecta.
 - Los secretos se redactan antes de escribir eventos, checkpoints y logs de CI.
