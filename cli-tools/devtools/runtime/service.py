@@ -582,7 +582,7 @@ class RunService:
             "run_id": state.run_id,
             "current_state": current,
             "status": state.status,
-            "required_gates": list(machine.required_gates(current, state.requirements)),
+            "required_gates": list(state.requirements.get(current, [])),
             "required_approvals": list(state.approval_requirements.get(current, [])),
             "allowed_next": {
                 "passed": list(machine.allowed_next(current, "passed")),
