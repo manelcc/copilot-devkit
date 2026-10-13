@@ -45,7 +45,7 @@ Entrar a mitad (p. ej. QA sobre un MR existente) exige adopción explícita con 
 **Movimiento del backlog es obligatorio:** para GitLab, el runtime no acepta el checkpoint `INIT.WORK_ITEM` sin evidencia `backlog_in_progress` además de `work_item_resolved`. Normalmente el agente mueve/verifica la Issue en GitLab y liga la confirmación al run. Si falla la conexión, pregunta si puedes comprobar o mover la Issue en GitLab; solo tras tu confirmación explícita registra `devtools backlog confirm <iid> --run-id <run_id> --confirm-in-progress --evidence`. Esa evidencia queda marcada como `user_confirmed` (no verificada automáticamente). Sin tu confirmación, INIT se bloquea y DEV no empieza. Esto no sustituye `work_item_resolved`; GitHub está pendiente de implementación y un backlog local no sustituye al proveedor.
 
 ## 4. Qué decides tú (nunca lo hace el agente solo)
-- Aprobar el plan (`devtools plan request-approval` y `devtools run approve`).
+- Aprobar el plan (`devtools plan request-approval`; la persona aprueba en el chat y el agente registra `devtools run grant` con la cita literal; `agent.approval_channel: terminal` exige `devtools run approve`).
 - Hallazgos LOW o smell: corregir, aceptar deuda o ignorar (`devtools decision record`).
 - Autorizar (o no) el merge de la MR/PR cuando INT lo pregunte, indicando el SHA que se va a integrar. El agente nunca fusiona sin un sí explícito ni modifica la CI.
 - Cualquier acción con efecto externo pide una aprobación de un solo uso.

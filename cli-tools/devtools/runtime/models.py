@@ -201,6 +201,7 @@ class RunState:
     stale_gates: list[str] = field(default_factory=list)
     backlog_transition: dict[str, Any] | None = None
     merge_result: dict[str, Any] | None = None
+    backlog_testing: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

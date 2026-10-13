@@ -48,6 +48,9 @@ def walk_to(service: Any, run_id: str, target: str) -> None:
                 run_id, "gitlab", "1", "https://gitlab.example/merge_requests/1", state.branch,
                 "develop", "a" * 40, True,
             )
+            service.record_backlog_testing(
+                run_id, state.work_item_id, ["TESTING"], "IN-PROGRESS", "TESTING",
+            )
         service.checkpoint(run_id, result(run_id, state.current_state, **extra))
 
 

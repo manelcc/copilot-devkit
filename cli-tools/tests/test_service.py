@@ -189,6 +189,10 @@ def test_int_ready_requires_verified_merge(service, settings):
         run_id, "gitlab", "17", "https://gitlab.example/merge_requests/17", "feature/us-123",
         "develop", "a" * 40, True,
     )
+    with pytest.raises(TransitionError, match="TESTING"):
+        service.checkpoint(run_id, result(run_id, "INT.MERGE"))
+
+    service.record_backlog_testing(run_id, "US-123", ["TESTING"], "IN-PROGRESS", "TESTING")
     state = service.checkpoint(run_id, result(run_id, "INT.MERGE"))
 
     assert state.current_state == "INT.READY"

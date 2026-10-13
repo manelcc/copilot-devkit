@@ -47,7 +47,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
   y registra los supuestos en el plan. No inventes contexto.
 - Para el nombre de rama usa la clave textual de la US del título/contenido (por ejemplo `US-05`), nunca el IID
   numérico del tracker. Si no puedes identificarla con certeza, pregunta al usuario antes de crear la rama.
-- No aprobar planes: la aprobación es humana (`devtools run approve`, terminal interactiva).
+- No aprobar planes por tu cuenta: solo registras la aprobación (`devtools run grant`) tras un sí explícito de la persona en el chat, citando su mensaje literal. Nunca la deduzcas ni la des por implícita.
 - Antes de cerrar `INIT.WORK_ITEM`, mueve la US en GitLab con `devtools backlog start` y adjunta evidencia
   `backlog_in_progress` junto a `work_item_resolved`. Si hay un fallo de conexión, informa del error y pide
   al usuario que compruebe o mueva la Issue en GitLab y confirme explícitamente en el chat que está en

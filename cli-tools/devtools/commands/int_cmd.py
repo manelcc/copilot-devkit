@@ -236,6 +236,7 @@ def merge_cmd(run_id: str, branch: str, target: str, approved_sha: str, user_app
             f"user-approved-in-chat; {merged.url}; {branch}->{target}; sha={approved_sha}",
         )
         summary = f"MR/PR {merged.id} integrada en {target} para {approved_sha[:12]} (verificado por API)"
+        summary += _move_story_to_testing(root, service, run_id)
         _emit(
             "merge_verified", True, "devtools-int-merge",
             _hash_of(provider, merged.id, branch, target, approved_sha, "user-approved"),
@@ -243,6 +244,21 @@ def merge_cmd(run_id: str, branch: str, target: str, approved_sha: str, user_app
         )
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
+
+
+def _move_story_to_testing(root: Path, service: RunService, run_id: str) -> str:
+    """Tras el merge la US pasa a TESTING; si GitLab falla el merge sigue válido y el gate INT.MERGE lo reclamará."""
+    from devtools.commands.backlog_cmd import move_to_testing
+
+    state = service.get(run_id)
+    if not (state.backlog_transition or {}).get("verified"):
+        return ""
+    try:
+        item = move_to_testing(root, service, run_id, state.work_item_id)
+    except Exception as exc:  # noqa: BLE001 - el merge ya ocurrió: se informa y se puede reintentar
+        click.echo(f"AVISO: no se pudo mover la US a TESTING ({exc}); reintenta con `devtools backlog testing`", err=True)
+        return "; US pendiente de mover a TESTING"
+    return f"; US #{item['id']} en TESTING"
 
 
 @integration.group("ci")

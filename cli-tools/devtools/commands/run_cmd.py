@@ -16,6 +16,7 @@ from devtools.runtime.access import (
 from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
 from devtools.runtime.git import GitPort
 from devtools.runtime.projectconfig import load_settings
+from devtools.runtime.redact import redact
 from devtools.runtime.service import RunService, is_protected_branch
 from devtools.runtime.store import FileStateStore
 
@@ -357,7 +358,7 @@ def request_approval_cmd(
         raise _fail(exc) from exc
     _emit(approval, as_json,
           f"Aprobación {approval['id']} ({approval['action']}) {approval['status']}; caduca {approval['expires_at']}\n"
-          f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+          f"Pregunta a la persona en el chat; si responde que sí: devtools run grant {run_id} {approval['id']} --user-message \"<su mensaje>\"")
 
 
 @run.command("request-area-approval")
@@ -380,7 +381,7 @@ def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, as_j
     _emit(approval, as_json,
           f"Aprobación {approval['id']} (area_transition) {approval['status']}; caduca {approval['expires_at']}\n"
           f"approval_params del checkpoint: {json.dumps(approval['approval_params'])}\n"
-          f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+          f"Pregunta a la persona en el chat; si responde que sí: devtools run grant {run_id} {approval['id']} --user-message \"<su mensaje>\"")
 
 
 @run.command("request-protected-write")
@@ -414,7 +415,7 @@ def request_protected_write_cmd(
     _emit(approval, as_json,
           f"Aprobación {approval['id']} ({PROTECTED_WRITE_ACTION}) {approval['status']}; caduca {approval['expires_at']}\n"
           f"Rutas: {', '.join(clean)}\n"
-          f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+          f"Pregunta a la persona en el chat; si responde que sí: devtools run grant {run_id} {approval['id']} --user-message \"<su mensaje>\"")
 
 
 def _is_interactive() -> bool:
@@ -446,6 +447,41 @@ def approve_cmd(ctx: click.Context, run_id: str, approval_id: str) -> None:
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     click.echo(f"Aprobación {approval_id} concedida.")
+
+
+@run.command("grant")
+@click.argument("run_id")
+@click.argument("approval_id")
+@click.option("--user-message", required=True,
+              help="Cita literal del mensaje en el que la persona autoriza esta acción en el chat.")
+@click.pass_context
+def grant_cmd(ctx: click.Context, run_id: str, approval_id: str, user_message: str) -> None:
+    """Registra una aprobación dada por la persona en el chat (canal `agent.approval_channel: chat`).
+
+    Solo debe ejecutarse DESPUÉS de que la persona haya respondido afirmativamente a la pregunta
+    concreta del agente. La cita literal queda en el registro de auditoría del run.
+    """
+    quote = redact(" ".join(user_message.split()))[0]
+    if not 2 <= len(quote) <= 500:
+        raise click.ClickException("--user-message debe ser la cita literal (2-500 caracteres) del usuario")
+    try:
+        settings = load_settings(ctx.obj["project_dir"])
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if settings.agent.approval_channel != "chat":
+        raise click.ClickException(
+            "este proyecto exige aprobar en un terminal (agent.approval_channel: terminal): "
+            f"ejecuta `devtools run approve {run_id} {approval_id}`")
+    service = _service(ctx)
+    try:
+        approval = next((a for a in service.list_approvals(run_id) if a["id"] == approval_id), None)
+        if approval is None:
+            raise click.ClickException(f"no existe la aprobación {approval_id!r}")
+        service.decide_approval(run_id, approval_id, True,
+                                {"channel": "chat", "interactive": False, "quote": quote}, note="aprobado en el chat")
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"Aprobación {approval_id} ({approval['action']}) concedida por el usuario en el chat.")
 
 
 @run.command("deny")

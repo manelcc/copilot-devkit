@@ -12,6 +12,7 @@ from .errors import ValidationError
 
 DEFAULT_PROTECTED_BRANCHES = ("develop", "main", "master", "release/*")
 DATA_POLICIES = ("standard", "restricted")
+APPROVAL_CHANNELS = ("chat", "terminal")
 LIFECYCLE_MODES = ("legacy", "shadow", "runtime")
 DOCUMENTATION_SOURCES = ("repository", "wiki")
 
@@ -20,6 +21,7 @@ DOCUMENTATION_SOURCES = ("repository", "wiki")
 class AgentSettings:
     enabled: bool = True
     data_policy: str = "standard"
+    approval_channel: str = "chat"
 
 
 @dataclass(frozen=True)
@@ -57,12 +59,15 @@ def load_settings(project_dir: Path) -> ProjectSettings:
 
     problems: list[str] = []
     agent_raw = data.get("agent", {})
-    enabled, policy = True, "standard"
+    enabled, policy, channel = True, "standard", "chat"
     if not isinstance(agent_raw, dict):
         problems.append("agent: debe ser un mapa")
     else:
         enabled = agent_raw.get("enabled", True)
         policy = agent_raw.get("data_policy", "standard")
+        channel = agent_raw.get("approval_channel", "chat")
+        if channel not in APPROVAL_CHANNELS:
+            problems.append(f"agent.approval_channel: debe ser uno de {list(APPROVAL_CHANNELS)}")
         if not isinstance(enabled, bool):
             problems.append("agent.enabled: debe ser true o false")
         if policy not in DATA_POLICIES:
@@ -138,4 +143,4 @@ def load_settings(project_dir: Path) -> ProjectSettings:
             problems.append("retention.days: debe ser un entero >= 1")
     if problems:
         raise ValidationError(problems)
-    return ProjectSettings(AgentSettings(enabled, policy), branches, mode, days, documentation)
+    return ProjectSettings(AgentSettings(enabled, policy, channel), branches, mode, days, documentation)

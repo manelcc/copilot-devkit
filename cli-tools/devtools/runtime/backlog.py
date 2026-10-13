@@ -14,7 +14,7 @@ from devtools.runtime.gitlab_api import HttpTransport, _Client
 from devtools.runtime.projectconfig import config_path
 from devtools.runtime.workitem import WorkItemUnavailable, load_gitlab_config
 
-DEFAULT_LABELS = {"backlog": "BACKLOG", "in_progress": "IN-PROGRESS"}
+DEFAULT_LABELS = {"backlog": "BACKLOG", "in_progress": "IN-PROGRESS", "testing": "TESTING"}
 DEFAULT_CANDIDATES = 4
 MAX_CANDIDATES = 10
 _PRIORITY_RE = re.compile(r"^priority/p(\d+)$", re.IGNORECASE)
@@ -170,3 +170,23 @@ class GitLabBacklog(_Client):
             raise DevkitRuntimeError(f"GitLab no confirmó el cambio de etiquetas de la US {iid} (HTTP {status})")
         candidate = _candidate(updated, "IN-PROGRESS")
         return {**candidate, "moved": True, "target_path": self.repositories.get(candidate["repo"])}
+
+    def finish(self, issue_id: str) -> dict[str, Any]:
+        """Tras la integración mueve la US de IN-PROGRESS a TESTING y verifica la respuesta. Idempotente."""
+        iid = int(issue_id)
+        doing, testing = self.backlog.label("in_progress"), self.backlog.label("testing")
+        status, body = self.call("GET", f"/issues/{iid}")
+        if status == 404:
+            raise WorkItemUnavailable(f"la US {iid} no existe o no hay acceso")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkItemUnavailable(f"respuesta inesperada de GitLab (HTTP {status})")
+        labels = [str(x) for x in body.get("labels") or []]
+        if testing in labels and doing not in labels:
+            return {**_candidate(body, "TESTING"), "moved": False}
+        if doing not in labels:
+            raise ValidationError([f"la US {iid} no está en {doing} (etiquetas: {', '.join(labels) or 'ninguna'})"])
+        status, updated = self.call("PUT", f"/issues/{iid}", {"remove_labels": doing, "add_labels": testing})
+        new_labels = [str(x) for x in (updated or {}).get("labels", [])] if isinstance(updated, dict) else []
+        if status != 200 or testing not in new_labels or doing in new_labels:
+            raise DevkitRuntimeError(f"GitLab no confirmó el cambio de etiquetas de la US {iid} (HTTP {status})")
+        return {**_candidate(updated, "TESTING"), "moved": True}

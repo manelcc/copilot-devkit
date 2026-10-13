@@ -166,3 +166,21 @@ def test_protected_write_request_is_temporary_exact_and_refuses_secrets(runner, 
     assert invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "infra/a.tf",
                   "--ttl-hours", "99").exit_code != 0
     assert not (repo / ".devkit" / "policies").exists()
+
+
+def test_grant_records_the_chat_quote_and_respects_terminal_channel(runner, repo):
+    run_id = _start(runner, repo)
+    request = invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "infra/a.tf", "--json")
+    approval_id = json.loads(request.output)["id"]
+    assert "run grant" in invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "infra/a.tf").output
+    (repo / ".devkit").mkdir(exist_ok=True)
+    (repo / ".devkit" / "project.yaml").write_text("agent:\n  approval_channel: terminal\n")
+    blocked = invoke(runner, repo, "run", "grant", run_id, approval_id, "--user-message", "autorizo")
+    assert blocked.exit_code != 0 and "terminal" in blocked.output
+    (repo / ".devkit" / "project.yaml").write_text("agent:\n  approval_channel: chat\n")
+    assert invoke(runner, repo, "run", "grant", run_id, approval_id, "--user-message", "").exit_code != 0
+    granted = invoke(runner, repo, "run", "grant", run_id, approval_id, "--user-message", "Sí, autorizo INT")
+    assert granted.exit_code == 0, granted.output
+    stored = next(a for a in _service(repo).list_approvals(run_id) if a["id"] == approval_id)
+    assert stored["status"] == "granted" and stored["decided_by"]["channel"] == "chat"
+    assert stored["decided_by"]["quote"] == "Sí, autorizo INT"

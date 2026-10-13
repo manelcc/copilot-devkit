@@ -267,7 +267,8 @@ def plan_request_approval(project_dir: Path, run_id: str, plan_file: Path, work_
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     click.echo(f"Aprobación {approval['id']} {approval['status']}; caduca {approval['expires_at']}\n"
-               f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+               f"Pregunta a la persona en el chat; si responde que sí: devtools run grant {run_id} "
+               f"{approval['id']} --user-message \"<su mensaje>\"")
 
 
 def _allowed_origins(project_dir: Path) -> tuple[str, ...]:

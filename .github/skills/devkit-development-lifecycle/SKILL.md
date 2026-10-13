@@ -64,7 +64,7 @@ Cada área (`INIT`, `DEV`, `INT`, `QA`) es una unidad de trabajo independiente. 
 El runtime lo impone: `INIT.READY`, `DEV.READY` e `INT.READY` solo se superan con una aprobación
 `area_transition` concedida por una persona. Tras el informe, ejecutar
 `devtools run request-area-approval <run_id> --reason "<resumen>"`, pasar el `approval_params`
-impreso en el checkpoint y esperar a que el usuario ejecute `devtools run approve`.
+impreso en el checkpoint, preguntar en el chat y, solo tras el sí del usuario, registrarlo con `devtools run grant <run> <ap-id> --user-message "<mensaje literal>"`. El usuario no necesita abrir un terminal (salvo `agent.approval_channel: terminal`). Prohibido ejecutar `grant` sin una respuesta afirmativa del usuario a esa pregunta concreta; la cita queda en el registro del run.
 
 Esto se aplica también cuando el usuario pidió implementar la US completa. Una respuesta anterior
 autoriza el área solicitada, no todas las áreas posteriores. El modo Autopilot o la aceptación

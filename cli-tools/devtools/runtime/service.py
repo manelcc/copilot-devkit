@@ -329,6 +329,31 @@ class RunService:
             )
             return state
 
+    def record_backlog_testing(
+        self, run_id: str, work_item_id: str, labels: list[str], in_progress_label: str, testing_label: str,
+    ) -> RunState:
+        """Persiste que GitLab confirmó la US en TESTING una vez fusionada la MR/PR."""
+        normalized_id = work_item_id.removeprefix("US-").lstrip("#")
+        if testing_label not in labels or in_progress_label in labels:
+            raise ValidationError(["GitLab no confirmó etiquetas coherentes de TESTING"])
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            merge = state.merge_result or {}
+            if merge.get("verified") is not True or merge.get("state") != "merged":
+                raise TransitionError(["la US solo pasa a TESTING después de verificar la fusión de la MR/PR"])
+            if normalized_id != state.work_item_id.removeprefix("US-").lstrip("#"):
+                raise ValidationError([f"la US GitLab {normalized_id!r} no coincide con la US del run"])
+            state.backlog_testing = {
+                "provider": "gitlab", "work_item_id": normalized_id, "state": "TESTING",
+                "labels": sorted(set(labels)), "verified": True, "verified_at": self._now(),
+            }
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(run_id, self._event(state, "backlog_testing_verified",
+                                                        transition=state.backlog_testing))
+            return state
+
     def record_merge_result(
         self, run_id: str, provider: str, change_request_id: str, url: str, source_branch: str,
         target_branch: str, head_sha: str, user_approved: bool,

@@ -97,6 +97,12 @@ def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[st
             problems.append(
                 "falta evidencia remota de que la MR/PR de esta rama quedó fusionada tras aprobación del usuario"
             )
+        transition = state.backlog_transition or {}
+        if transition.get("verified") is True and (state.backlog_testing or {}).get("verified") is not True:
+            problems.append(
+                "la MR/PR está fusionada pero la US sigue en IN-PROGRESS en GitLab: "
+                "ejecuta `devtools backlog testing <US> --run-id <run>` para moverla a TESTING"
+            )
     by_gate = {e.gate_id: e for e in result.evidence}
     for gate_id in machine.required_gates(state.current_state, state.requirements):
         evidence = by_gate.get(gate_id)

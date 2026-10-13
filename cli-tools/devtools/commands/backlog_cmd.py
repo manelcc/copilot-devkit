@@ -149,3 +149,39 @@ def confirm_cmd(us_id: str, project_dir: Path, run_id: str, confirm_in_progress:
         f"El usuario confirmó que la US #{transition['work_item_id']} está en IN-PROGRESS; "
         "no verificado automáticamente por GitLab",
     ), indent=2, ensure_ascii=False))
+
+
+@backlog.command("testing")
+@click.argument("us_id")
+@_project_option
+@click.option("--run-id", required=True, help="Run en INT.MERGE con la fusión ya verificada.")
+@click.option("--json", "as_json", is_flag=True)
+def testing_cmd(us_id: str, project_dir: Path, run_id: str, as_json: bool) -> None:
+    """Mueve la US de IN-PROGRESS a TESTING tras fusionar la MR/PR y lo registra en el run. Idempotente."""
+    try:
+        service = RunService(FileStateStore(project_dir.resolve() / ".devkit" / "runs"),
+                             git=GitPort(project_dir.resolve()))
+        item = move_to_testing(project_dir, service, run_id, us_id)
+    except WorkItemUnavailable as exc:
+        raise click.ClickException(f"BLOCKED: {exc}") from exc
+    except (DevkitRuntimeError, ValueError) as exc:
+        raise _fail(exc) if isinstance(exc, DevkitRuntimeError) else click.ClickException(f"id no válido: {us_id}") from exc
+    if as_json:
+        click.echo(json.dumps(item, indent=2, ensure_ascii=False))
+    else:
+        click.echo(f"US #{item['id']} {'movida a' if item['moved'] else 'ya estaba en'} TESTING: {item['title']}")
+
+
+def move_to_testing(project_dir: Path, service: RunService, run_id: str, us_id: str) -> dict:
+    """Mueve la US a TESTING en GitLab y registra la confirmación en el run (usado también por el merge)."""
+    state = service.get(run_id)
+    requested = us_id.lstrip("#").removeprefix("US-")
+    if requested != state.work_item_id.removeprefix("US-").lstrip("#"):
+        raise ValidationError([f"la US #{requested} no coincide con la US del run"])
+    if not state.merge_result or state.merge_result.get("verified") is not True:
+        raise TransitionError(["la US solo pasa a TESTING después de verificar la fusión de la MR/PR"])
+    adapter, _ = _adapter(project_dir)
+    item = adapter.finish(requested)
+    service.record_backlog_testing(run_id, item["id"], item["labels"],
+                                   adapter.backlog.label("in_progress"), adapter.backlog.label("testing"))
+    return item

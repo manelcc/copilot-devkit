@@ -191,3 +191,16 @@ def test_plan_checkpoint_refused_on_protected_branch(tmp_path: Path) -> None:
     service.store.save(state, state.version)
     with pytest.raises(Exception, match="rama protegida"):
         service.checkpoint(state.run_id, {"run_id": state.run_id, "state": "INIT.PLAN", "status": "passed", "summary": "ok"})
+
+
+def test_finish_moves_to_testing_and_is_idempotent(backlog) -> None:
+    adapter, fake = backlog
+    assert adapter.finish("3")["moved"] is True
+    assert "TESTING" in fake.issues[3]["labels"] and "IN-PROGRESS" not in fake.issues[3]["labels"]
+    assert adapter.finish("3")["moved"] is False and len(fake.puts) == 1
+
+
+def test_finish_rejects_a_story_that_is_not_in_progress(backlog) -> None:
+    adapter, _ = backlog
+    with pytest.raises(ValidationError, match="IN-PROGRESS"):
+        adapter.finish("1")
