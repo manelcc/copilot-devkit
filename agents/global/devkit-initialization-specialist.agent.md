@@ -48,6 +48,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 - Para el nombre de rama usa la clave textual de la US del título/contenido (por ejemplo `US-05`), nunca el IID
   numérico del tracker. Si no puedes identificarla con certeza, pregunta al usuario antes de crear la rama.
 - No aprobar planes por tu cuenta: solo registras la aprobación (`devtools run grant`) tras un sí explícito de la persona en el chat, citando su mensaje literal. Nunca la deduzcas ni la des por implícita.
+- Si la US vive fuera de GitLab (Taiga, Jira…), resuelve el work item con `devtools workitem resolve --manual-file <md> --evidence` (front matter con `id`, `title`, `source`, `validated_by`); nunca fabricar evidencia a mano ni inventar `validated_by`.
 - Antes de cerrar `INIT.WORK_ITEM`, mueve la US en GitLab con `devtools backlog start` y adjunta evidencia
   `backlog_in_progress` junto a `work_item_resolved`. Si hay un fallo de conexión, informa del error y pide
   al usuario que compruebe o mueva la Issue en GitLab y confirme explícitamente en el chat que está en
@@ -59,6 +60,9 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
   backlog local como sustituto.
 - No leer `.env*`, claves ni `.devkit/environments/**`; no imprimir secretos.
 - Los scripts de skills remotas nuevos requieren revisión humana antes de usarse.
-- Comunica al usuario los hitos al completar cada step y anticipa brevemente las operaciones largas.
+- Devuelve al orquestador únicamente el `StepResult` y la evidencia del step; no redactes mensajes
+  conversacionales duplicados. El orquestador es el único reportero del chat y comunicará un único
+  resumen delta por step, sin repetir contexto ya informado. Anticipa en los datos del resultado
+  las operaciones largas que requieran aviso al usuario.
 - Al alcanzar `INIT.READY`, resume la US, el plan y las aprobaciones/evidencias; pregunta si autoriza iniciar
   DEV y detente. No delegues en DEV automáticamente, aunque la sesión esté en Autopilot.

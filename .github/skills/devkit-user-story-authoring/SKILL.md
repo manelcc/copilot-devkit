@@ -51,6 +51,8 @@ Select one of three reusable templates instead of modifying this skill when the 
 - `dependencies`: work, teams, systems, decisions, or environments required beforehand.
 - `repository_conventions`: existing user-story examples and destination path.
 - `template`: `functional`, `technical`, or `integration`. Infer it only when the work type is unambiguous; otherwise ask.
+- `tracker`: where the story lives when it is not GitLab (`taiga`, `jira`, …). When set, also export it as a manual work item.
+- `validated_by`: person who validates the story; required only for the manual work item export.
 
 ## Steps
 
@@ -79,10 +81,12 @@ Select one of three reusable templates instead of modifying this skill when the 
    - Present the completed Markdown and the selected template.
    - Save it only at the user-requested backlog location; preserve the repository naming and numbering convention.
    - Summarize assumptions, open decisions, and blockers separately from committed requirements.
+   - If the story lives outside GitLab, export it with [manual work item](references/template-manual-work-item.md): add the front matter, ask the user for `validated_by` (never invent it), and hand off to `devkit-initialization-specialist` for `devtools workitem resolve --manual-file`.
 
 ## Expected outputs
 
 - One Markdown user story based on the selected template.
+- Optionally, the same story with the manual work item front matter for non-GitLab trackers.
 - Testable, numbered acceptance criteria and focused test scenarios.
 - An INVEST assessment, Definition of Ready, dependencies, risks, and unresolved decisions.
 - A concise readiness verdict: `ready`, `ready with pending decisions`, or `not ready`.

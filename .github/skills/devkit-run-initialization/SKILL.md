@@ -52,7 +52,8 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 2. **STACK_DETECT:** `devtools stack detect --evidence` (usa el stack guardado en `project.yaml`; `--save` guarda decisiones nuevas); si hay ambigüedad (exit 1), pedir al usuario `--resolve`.
 3. **CONFIG:** `devtools config validate --evidence` → `config_valid`.
 4. **CAPABILITIES:** `devtools capabilities resolve --evidence` → `capability_manifest`.
-5. **WORK_ITEM (GitLab obligatorio):** `devtools workitem resolve --evidence` y, con el run en `INIT.WORK_ITEM`, `devtools backlog start <iid> --run-id <run_id> --evidence`. Adjunta las dos evidencias (`work_item_resolved` y `backlog_in_progress`) al mismo checkpoint. El comando verifica en GitLab que `BACKLOG` se retiró y `IN-PROGRESS` está presente.
+5. **WORK_ITEM (GitLab, o manual para otros trackers):** `devtools workitem resolve --evidence` y, con el run en `INIT.WORK_ITEM`, `devtools backlog start <iid> --run-id <run_id> --evidence`. Adjunta las dos evidencias (`work_item_resolved` y `backlog_in_progress`) al mismo checkpoint. El comando verifica en GitLab que `BACKLOG` se retiró y `IN-PROGRESS` está presente.
+   - **US fuera de GitLab (Taiga, Jira, otro tracker):** pide a la persona un fichero Markdown con front matter (`id`, `title`, `source`, `validated_by`, opcional `url`) y los «Criterios de aceptación» en el cuerpo, y ejecuta `devtools workitem resolve --manual-file <fichero> --evidence`. Es la vía legítima para `work_item_resolved`; la evidencia lleva origen y validador. `validated_by` lo aporta la persona; nunca lo inventes. Como no hay GitLab, `backlog_in_progress` se cubre con `backlog confirm` tras el sí explícito del usuario de que la US está en curso en su tracker.
    - Si falla la conexión o GitLab no está accesible, no afirmes que el cambio está verificado: explica el bloqueo y pregunta al usuario si puede comprobar/mover la Issue en GitLab y confirmar en el chat que está en `IN-PROGRESS` (y fuera de `BACKLOG`).
    - Solo tras un "sí" explícito ejecuta `devtools backlog confirm <iid> --run-id <run_id> --confirm-in-progress --evidence`. Adjunta esa evidencia `backlog_in_progress`; el run la registra como `user_confirmed`, distinta de la verificación automática. Sin confirmación explícita, deja INIT bloqueado. Esta alternativa no resuelve la US ni reemplaza `work_item_resolved`.
    - Si falta configuración/token, el proveedor no está soportado o el IID no coincide con el run, pregunta cómo proceder y no avances hasta resolverlo. GitHub todavía no está soportado; no uses backlog local como sustituto.
@@ -63,8 +64,11 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
    `devtools plan request-approval <run_id>`. La aprobación la da la persona en el chat: preséntale el plan, espera su sí y registra con `devtools run grant <run> <ap-id> --user-message "<su mensaje literal>"`. Si el proyecto declara `agent.approval_channel: terminal`, debe ejecutar ella `devtools run approve`.
 9. **Skills remotas (opcional):** `devtools skills resolve <run_id> --origin <origen>`; exit 2 = scripts nuevos a revisar.
 
-Tras cada step: `devtools run checkpoint <run_id> --result result.json` y comunica al usuario el resultado y
-el siguiente step. Antes de operaciones largas, anticipa brevemente qué vas a ejecutar.
+Tras cada step: `devtools run checkpoint <run_id> --result result.json` y devuelve al orquestador el
+`StepResult` y las evidencias. No redactes un resumen conversacional propio: el orquestador es el
+único reportero del chat y emitirá un único mensaje delta con el resultado nuevo, decisiones,
+bloqueos y siguiente step, sin repetir contexto ya comunicado. Marca en el resultado las operaciones
+largas que requieran aviso previo al usuario.
 
 ## Expected outputs
 

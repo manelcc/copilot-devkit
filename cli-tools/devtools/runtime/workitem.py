@@ -236,6 +236,62 @@ class GitLabIssuesAdapter:
         )
 
 
+_FRONT_MATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)", re.DOTALL)
+
+
+class ManualWorkItemAdapter:
+    """US aportada a mano (Taiga, Jira, Azure Boards…): fichero Markdown con front matter YAML.
+
+    Obligatorios: `id`, `title`, `source` y `validated_by` (persona que confirma que la US es la vigente).
+    Opcionales: `url`, `state`, `updated_at`, `labels`. Los criterios se parsean del cuerpo.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def fetch(self, work_item_id: str | None = None) -> WorkItem:
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise WorkItemUnavailable(f"no se pudo leer el work item manual ({self.path}): {exc.strerror}") from exc
+        match = _FRONT_MATTER_RE.match(text)
+        if not match:
+            raise ValidationError([f"{self.path.name}: falta el front matter YAML (--- … ---)"])
+        try:
+            meta = yaml.safe_load(match.group(1)) or {}
+        except yaml.YAMLError as exc:
+            raise ValidationError([f"{self.path.name}: front matter no válido: {exc}"]) from exc
+        if not isinstance(meta, dict):
+            raise ValidationError([f"{self.path.name}: el front matter debe ser un mapa"])
+        problems = [f"{self.path.name}: falta '{key}' en el front matter"
+                    for key in ("id", "title", "source", "validated_by") if not str(meta.get(key) or "").strip()]
+        if problems:
+            raise ValidationError(problems)
+        raw_id = str(meta["id"]).strip()
+        id_match = _ID_RE.match(raw_id)
+        iid = id_match.group(1) if id_match else raw_id
+        if work_item_id and work_item_id != iid:
+            raise ValidationError([f"el work item manual es {iid!r} pero se pidió {work_item_id!r}"])
+        body = match.group(2)
+        labels = meta.get("labels") or []
+        return WorkItem(
+            id=iid,
+            title=str(meta["title"]).strip(),
+            description=body.strip(),
+            acceptance_criteria=parse_acceptance_criteria(body),
+            updated_at=str(meta.get("updated_at") or ""),
+            url=str(meta.get("url") or ""),
+            state=str(meta.get("state") or "manual"),
+            labels=[str(label) for label in labels] if isinstance(labels, list) else [],
+        )
+
+    def provenance(self) -> dict[str, str]:
+        """Origen y validador declarados, para dejarlos en la evidencia del gate."""
+        match = _FRONT_MATTER_RE.match(self.path.read_text(encoding="utf-8"))
+        meta = yaml.safe_load(match.group(1)) if match else {}
+        return {"source": str(meta.get("source", "")), "validated_by": str(meta.get("validated_by", ""))}
+
+
 def check_stale(previous: dict[str, Any] | None, current: WorkItem) -> dict[str, Any]:
     """Compara con la versión con la que se aprobó el plan. Cambia `updated_at` o el hash → plan `stale`."""
     if not previous:

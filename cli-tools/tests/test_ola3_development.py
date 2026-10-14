@@ -114,6 +114,9 @@ def test_relaxation_detects_suppression_threshold_and_config(repo: Path) -> None
     (repo / "a.py").write_text("a = 1  # noqa\n")
     (repo / "build.gradle.kts").write_text("val minCoverage = 40\n")
     (repo / "detekt.yml").write_text("build:\n  maxIssues: 99\n")
+    git(repo, "add", "detekt.yml")
+    git(repo, "commit", "-q", "-m", "detekt")
+    (repo / "detekt.yml").write_text("build:\n  maxIssues: 100\n")
     rules = {f["rule"] for f in check_no_relaxation(repo, "HEAD")["findings"]}
     assert {"suppression", "quality_config_changed"} <= rules
     assert any("umbral" in str(f) or f["rule"].startswith("threshold") for f in check_no_relaxation(repo, "HEAD")["findings"])

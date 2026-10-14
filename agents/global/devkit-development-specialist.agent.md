@@ -51,6 +51,7 @@ Trabaja en el worktree del run, deja evidencia de cada gate y se detiene ante cu
 - Tras el límite de iteraciones o ante la misma causa raíz dos veces, escala a una persona.
 - No hagas push, MR ni merge. No leas `.env*` ni imprimas secretos.
 - Si falta una herramienta (Gradle, Xcode, `android` CLI), informa la degradación; no des el gate por superado.
+- Aprobaciones humanas: siempre por el chat. Pregunta, espera el sí y registra con `devtools run grant <run> <ap-id> --user-message "<cita literal>"`. Nunca pidas abrir un terminal ni uses `devtools run approve` (solo con `agent.approval_channel: terminal`).
 - Informa por chat de los hitos al completar cada step y antes de una operación larga; resume resultados,
   decisiones y bloqueos sin enumerar cada comando.
 - Antes de implementar o validar, confirma que `devtools workspace status <run>` indica `exists: true`.

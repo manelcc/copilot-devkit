@@ -10,6 +10,7 @@ tools: vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
   - devkit-qa-testcase-agent
   - devkit-gitlab-backlog-us-agent
+  - devkit-initialization-specialist
   - devkit-development-lifecycle-orchestrator
   - devkit-backend-kotlin-project-orchestrator
   - devkit-backend-python-project-orchestrator
@@ -79,6 +80,7 @@ whenever backlog or User Story work falls outside their own expertise.
 |---|---|---|
 | `devkit-development-lifecycle-orchestrator` y orquestadores de stack | Delegan aquí cuando el scope de una US no está claro | Antes de iniciar el ciclo de implementación |
 | `devkit-gitlab-backlog-us-agent` | Recibe una US validada para publicarla o sincronizarla | Cuando el usuario confirma la publicación en GitLab |
+| `devkit-initialization-specialist` | Recibe una US validada que vive fuera de GitLab (Taiga, Jira…), exportada como work item manual | Cuando el usuario indica que el tracker no es GitLab y confirma quién valida la US (`validated_by`) |
 | `devkit-qa-testcase-agent` | Recibe el backlog priorizado o la US refinada | Para generar casos unitarios/regresión por historia |
 | `devkit-ai-architecture-expert` | Recibe US técnicas que requieren decisión de arquitectura | Cuando una historia prescribe una decisión de stack o IA |
 
@@ -110,6 +112,10 @@ invoca `devkit-test-strategy-planning` para proponer smoke tests y E2E cruzando 
 Entrega el artefacto (historia, plan de backlog, o estrategia de test) con supuestos y
 decisiones pendientes. Si el resultado requiere implementación, casos de test detallados por
 historia, o una decisión de arquitectura, sugiere el handoff correspondiente.
+
+Si la US vive fuera de GitLab, pregunta el tracker y quién la valida, expórtala con el front matter de
+`devkit-user-story-authoring` (`references/template-manual-work-item.md`) y sugiere el handoff a
+`devkit-initialization-specialist`. Nunca inventes `validated_by`.
 
 ---
 

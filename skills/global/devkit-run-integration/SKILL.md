@@ -51,7 +51,11 @@ que `devtools run checkpoint` valida. Fusiona la MR/PR únicamente tras aprobaci
 5. **CI_REPAIR:** `devtools integration ci failures ...` clasifica cada job. `transient`: un único retry y volver a monitorizar el mismo SHA. `product_code`: hipótesis, cambio, gates locales, commit atómico, push, `repair record` y verificación de reparación; después se vuelve a `CI_MONITOR` contra el SHA nuevo. El presupuesto predeterminado es de cuatro ciclos de reparación. Resto de categorías: BLOCKED y escalar.
 6. **Verificación de reparación:** `devtools integration repair status <run> --check-no-relaxation --base <sha> --evidence`. Solo tras pasarla se vuelve a CI; arreglar código sin un nuevo commit/push y un CI verde no completa INT.
 7. **MERGE:** tras confirmar CI verde, pregunta por chat si autoriza fusionar la MR/PR, indicando número, destino y SHA exacto. Si responde que no, no ejecutes el merge y deja el run esperando en `INT.MERGE`. Si responde que sí, ejecuta `devtools integration merge <run> --branch <rama> --target <destino> --approved-sha <sha> --user-approved --evidence`. El comando reconsulta la MR/PR y CI del mismo SHA, fusiona y vuelve a leer el estado remoto; no des por integrado solo por HTTP exitoso. El mismo comando mueve la US de `IN-PROGRESS` a `TESTING` en GitLab y lo registra en el run; si GitLab falla, el merge sigue válido y `INT.MERGE` no se cierra hasta ejecutar `devtools backlog testing <US> --run-id <run>`.
-8. Tras cada step: `devtools run checkpoint <run> --result result.json` y comunica al usuario el resultado, las decisiones y el siguiente step. Antes de operaciones largas, anticipa brevemente qué vas a ejecutar.
+8. Tras cada step: `devtools run checkpoint <run> --result result.json` y devuelve al orquestador el
+   `StepResult` y las evidencias. No redactes un resumen conversacional propio: el orquestador es el
+   único reportero del chat y emitirá un único mensaje delta con resultado, decisiones, bloqueos y
+   siguiente step nuevos, sin repetir contexto ya comunicado. Marca las operaciones largas para
+   que el orquestador las anticipe al usuario.
 
 ## Expected outputs
 

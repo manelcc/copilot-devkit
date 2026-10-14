@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,9 +70,17 @@ def _find_skill(name: str, roots: tuple[Path, ...]) -> str | None:
                 sub = child / name / "SKILL.md"
                 if sub.is_file():
                     return str(child / name)
-        for match in root.rglob("SKILL.md"):
-            if match.parent.name == name:
-                return str(match.parent)
+        found = _walk_for_skill(root, name)
+        if found:
+            return found
+    return None
+
+
+def _walk_for_skill(root: Path, name: str) -> str | None:
+    """Busca `<...>/name/SKILL.md` siguiendo symlinks de directorio (`setup-project.sh` enlaza skills así)."""
+    for dirpath, _dirs, files in os.walk(root, followlinks=True):
+        if "SKILL.md" in files and Path(dirpath).name == name:
+            return dirpath
     return None
 
 

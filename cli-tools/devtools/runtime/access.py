@@ -36,6 +36,7 @@ hidden .env.*
 allow .env.example
 allow .env.sample
 allow .env.template
+allow .env.*.example
 hidden **/*.keystore
 hidden **/*.jks
 hidden **/*.p12

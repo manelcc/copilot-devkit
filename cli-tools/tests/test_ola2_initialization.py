@@ -507,6 +507,38 @@ def test_cli_workitem_blocked_without_environment(repo: Path) -> None:
     assert result.exit_code != 0 and "BLOCKED" in result.output
 
 
+MANUAL_US = """---
+id: US-42
+title: Login biométrico
+source: taiga
+validated_by: Ana Analista
+url: https://taiga.example.com/project/x/us/42
+---
+Como usuario quiero entrar con huella.
+
+## Criterios de aceptación
+- Acepta huella válida
+- Rechaza huella inválida
+"""
+
+
+def test_cli_workitem_manual_file_produces_gate_evidence(repo: Path) -> None:
+    (repo / "us.md").write_text(MANUAL_US)
+    result = run_cli("workitem", "resolve", "--project-dir", str(repo), "--manual-file", "us.md", "--evidence")
+    assert result.exit_code == 0, result.output
+    evidence = json.loads(result.output)
+    assert evidence["gate_id"] == "work_item_resolved" and evidence["status"] == "passed"
+    assert "taiga" in evidence["summary"] and "Ana Analista" in evidence["summary"]
+
+
+def test_cli_workitem_manual_file_requires_validator_and_criteria(repo: Path) -> None:
+    (repo / "us.md").write_text(MANUAL_US.replace("validated_by: Ana Analista\n", ""))
+    assert run_cli("workitem", "resolve", "--project-dir", str(repo), "--manual-file", "us.md").exit_code != 0
+    (repo / "us.md").write_text(MANUAL_US.split("## Criterios")[0])
+    result = run_cli("workitem", "resolve", "--project-dir", str(repo), "--manual-file", "us.md", "--evidence")
+    assert result.exit_code == 1 and json.loads(result.output)["status"] == "failed"
+
+
 def test_cli_plan_validate_render_and_approval_flow(repo: Path) -> None:
     (repo / "plan.json").write_text(json.dumps(good_plan()))
     (repo / "wi.json").write_text(json.dumps(work_item()))
@@ -540,3 +572,21 @@ def test_cli_skills_denies_unknown_origin(repo: Path) -> None:
     state = RunService(store).start("12", "feature/us-12-login", ProjectSettings())
     result = run_cli("skills", "resolve", "--project-dir", str(repo), state.run_id, "--origin", "github.com/evil/x")
     assert result.exit_code != 0 and "DENEGADO" in result.output
+
+
+def test_manual_work_item_template_round_trips_through_gate(repo: Path) -> None:
+    import re
+    template = (Path(__file__).resolve().parents[2] / "skills" / "global" / "devkit-user-story-authoring"
+                / "references" / "template-manual-work-item.md").read_text()
+    block = re.search(r"```markdown\n(.*?)\n```", template, re.DOTALL).group(1)
+    story = (block.replace("US-[ID]", "US-7")
+             .replace("[Same title as the story heading]", "Login")
+             .replace("[taiga | jira | azure-boards | other tracker name]", "taiga")
+             .replace("[Person who confirmed the story is current]", "Ana")
+             .replace("[Title]", "Login"))
+    story = "\n".join(line for line in story.splitlines()
+                      if not re.match(r"(url|state|updated_at|labels):", line))
+    (repo / "us.md").write_text(story)
+    result = run_cli("workitem", "resolve", "--project-dir", str(repo), "--manual-file", "us.md", "--evidence")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["status"] == "passed"

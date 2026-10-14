@@ -28,7 +28,7 @@ from devtools.runtime.skillsource import (
 from devtools.runtime.stackdetect import detect_stacks
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workitem import (
-    GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
+    GitLabIssuesAdapter, ManualWorkItemAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
     load_provider_environment, resolve_work_item_id,
 )
 
@@ -76,7 +76,7 @@ def _resolutions(values: tuple[str, ...]) -> dict[str, str]:
 
 @click.group(name="workitem")
 def workitem() -> None:
-    """Resolución de la US desde GitLab Issues (solo lectura)."""
+    """Resolución de la US desde GitLab Issues (solo lectura) o desde un fichero manual."""
 
 
 @workitem.command("resolve")
@@ -85,19 +85,29 @@ def workitem() -> None:
 @click.option("--env", default="default", show_default=True, help="Entorno de `.devkit/environments/<env>.yaml`.")
 @click.option("--previous", type=click.Path(dir_okay=False, path_type=Path), default=None,
               help="work-item.json anterior para detectar cambios (plan stale).")
+@click.option("--manual-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="US aportada a mano (Markdown con front matter: id, title, source, validated_by). "
+                   "Sustituye a GitLab; sirve para Taiga, Jira u otro tracker.")
 @_evidence_option
 @_output_option
-def workitem_resolve(project_dir: Path, explicit: str | None, env: str, previous: Path | None, evidence: bool,
-                     output: Path | None) -> None:
+def workitem_resolve(project_dir: Path, explicit: str | None, env: str, previous: Path | None,
+                     manual_file: Path | None, evidence: bool, output: Path | None) -> None:
     """Gate `work_item_resolved`: US inequívoca y accesible, con criterios de aceptación parseados."""
     started = datetime.now(timezone.utc)
     root = project_dir.resolve()
     git = GitPort(root)
     try:
-        iid, source = resolve_work_item_id(explicit, git.branch() if git.available() else None)
-        config = load_gitlab_config(root, env)
-        adapter = GitLabIssuesAdapter(config, load_provider_environment(root, config, dict(os.environ)))
-        item = adapter.fetch(iid)
+        provenance: dict[str, str] | None = None
+        if manual_file is not None:
+            manual = ManualWorkItemAdapter(manual_file if manual_file.is_absolute() else root / manual_file)
+            item = manual.fetch(resolve_work_item_id(explicit, None)[0] if explicit else None)
+            provenance = manual.provenance()
+            source = f"manual:{provenance['source']}"
+        else:
+            iid, source = resolve_work_item_id(explicit, git.branch() if git.available() else None)
+            config = load_gitlab_config(root, env)
+            adapter = GitLabIssuesAdapter(config, load_provider_environment(root, config, dict(os.environ)))
+            item = adapter.fetch(iid)
     except WorkItemUnavailable as exc:
         raise click.ClickException(f"BLOCKED: {exc}") from exc
     except DevkitRuntimeError as exc:
@@ -107,16 +117,22 @@ def workitem_resolve(project_dir: Path, explicit: str | None, env: str, previous
     data["description"] = redact(data["description"])[0]
     data["title"] = redact(data["title"])[0]
     data["resolved_from"] = source
+    if provenance:
+        data["manual"] = provenance
     data["stale"] = stale
     ambiguities = [] if item.acceptance_criteria else ["la US no tiene criterios de aceptación parseables"]
     data["ambiguities"] = ambiguities
     artifact = _write(root, output, data)
     passed = not ambiguities and not stale["stale"]
     summary = (f"US {item.id}: {len(item.acceptance_criteria)} criterios"
+               + (f"; work item manual ({provenance['source']}), validado por {provenance['validated_by']}"
+                  if provenance else "")
                + (f"; {'; '.join(ambiguities)}" if ambiguities else "")
                + (f"; cambió desde la versión aprobada: {'; '.join(stale['reasons'])}" if stale["stale"] else ""))
     if evidence:
-        _evidence("work_item_resolved", passed, "devtools workitem resolve", item.content_hash, started, summary,
+        _evidence("work_item_resolved", passed,
+                  "devtools workitem resolve --manual-file" if provenance else "devtools workitem resolve",
+                  item.content_hash, started, summary,
                   artifact)
     else:
         click.echo(json.dumps(data, indent=2, ensure_ascii=False))

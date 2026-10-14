@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from devtools.runtime.access import AccessRules, OP_WRITE, is_unlockable, protected_write_hash
-from devtools.runtime.workspace import run_git
+from devtools.runtime.workspace import PolicyViolation, run_git
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -16,6 +16,8 @@ QUALITY_CONFIG_GLOBS = (
     "**/ruff.toml", "**/.ruff.toml", "**/.pre-commit-config.yaml", "**/codecov.yml", "**/jacoco*",
     ".gitlab-ci.yml", ".github/workflows/**", "**/.gitlab-ci/**", "**/lint.xml", "**/.flake8",
 )
+# Ficheros de CI donde añadir jobs o stages no relaja nada; solo editar o borrar líneas existentes.
+CI_CONFIG_GLOBS = (".gitlab-ci.yml", ".github/workflows/**", "**/.gitlab-ci/**")
 # Ficheros de build donde solo importan ciertas líneas añadidas.
 BUILD_FILE_GLOBS = ("**/build.gradle", "**/build.gradle.kts", "pyproject.toml", "setup.cfg", "pytest.ini", "tox.ini")
 
@@ -24,7 +26,7 @@ _SUPPRESSIONS = (
     (re.compile(r"swiftlint:disable|swiftformat:disable"), "desactivación de SwiftLint/SwiftFormat"),
     (re.compile(r"#\s*noqa\b|#\s*pylint:\s*disable|#\s*type:\s*ignore"), "supresión de lint/tipos"),
     (re.compile(r"@Ignore\b|@Disabled\b|pytest\.mark\.skip|XCTSkip|@pytest\.mark\.xfail|\.skip\("), "test desactivado"),
-    (re.compile(r"ignoreFailures\s*=\s*true|isIgnoreFailures\s*=\s*true|continue-on-error:\s*true"),
+    (re.compile(r"ignoreFailures\s*=\s*true|isIgnoreFailures\s*=\s*true|continue-on-error:\s*true|allow_failure:\s*true"),
      "fallos ignorados"),
     (re.compile(r"enabled\s*=\s*false|\bactive:\s*false"), "regla o tarea desactivada"),
 )
@@ -102,11 +104,21 @@ def check_scope(cwd: Path, base: str, allowed: list[str], rules: AccessRules,
             "passed": not out_of_scope and not blocked}
 
 
+def _exists_in_base(cwd: Path, base: str, name: str) -> bool:
+    """Crear una configuración de calidad nueva no relaja nada; solo modificar o borrar una existente."""
+    try:
+        run_git(cwd, "cat-file", "-e", f"{base}:{name}")
+    except PolicyViolation:
+        return False
+    return True
+
+
 def check_no_relaxation(cwd: Path, base: str) -> dict[str, Any]:
     """Detecta intentos de pasar un gate relajándolo: configs de calidad, supresiones y umbrales a la baja."""
     findings: list[dict[str, Any]] = []
     for name, lines in _diff_lines(cwd, base).items():
-        if _matches(name, QUALITY_CONFIG_GLOBS):
+        additive_ci_change = _matches(name, CI_CONFIG_GLOBS) and not lines["removed"]
+        if _matches(name, QUALITY_CONFIG_GLOBS) and not additive_ci_change and _exists_in_base(cwd, base, name):
             findings.append({"file": name, "rule": "quality_config_changed",
                              "detail": "configuración de lint, cobertura o CI modificada"})
             continue

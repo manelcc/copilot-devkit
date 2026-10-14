@@ -84,12 +84,30 @@ def test_commit_blocks_unexpected_changes_and_secrets(env: dict[str, Any]) -> No
     assert git(repo, "rev-list", "--count", "develop..HEAD").strip() == "0"
 
 
-def test_precheck_flags_binary_and_ci_config(env: dict[str, Any]) -> None:
+def test_precheck_flags_binary_and_existing_ci_config(env: dict[str, Any]) -> None:
     repo = env["repo"]
-    (repo / "lib.jar").write_bytes(b"PK\x00")
     (repo / ".gitlab-ci.yml").write_text("x: 1\n")
+    git(repo, "add", ".gitlab-ci.yml")
+    git(repo, "commit", "-q", "-m", "ci")
+    (repo / "lib.jar").write_bytes(b"PK\x00")
+    (repo / ".gitlab-ci.yml").write_text("x: 2\n")
     rules = {p["rule"] for p in scm_git.precheck_files(repo, ["lib.jar", ".gitlab-ci.yml"])}
     assert {"binary", "quality_or_ci_config"} <= rules
+
+
+def test_precheck_allows_additive_change_to_existing_ci_config(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    (repo / ".gitlab-ci.yml").write_text("x: 1\n")
+    git(repo, "add", ".gitlab-ci.yml")
+    git(repo, "commit", "-q", "-m", "ci")
+    (repo / ".gitlab-ci.yml").write_text("x: 1\ny: 2\n")
+    assert scm_git.precheck_files(repo, [".gitlab-ci.yml"]) == []
+
+
+def test_precheck_allows_creating_new_ci_config(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    (repo / ".gitlab-ci.yml").write_text("x: 1\n")
+    assert scm_git.precheck_files(repo, [".gitlab-ci.yml"]) == []
 
 
 def test_push_is_guarded_and_idempotent(env: dict[str, Any]) -> None:

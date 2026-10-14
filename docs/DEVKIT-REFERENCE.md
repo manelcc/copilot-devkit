@@ -259,6 +259,7 @@ Migración y reversión: `devtools config migrate [--write]` genera `project.yam
 
 | Skill | Descripción |
 |---|---|
+| `devkit-android-gradle-modularization` | Gradle Kotlin DSL y modularización por capas: version catalogs, convention plugins, build-logic, reglas de dependencia entre módulos y validación del grafo |
 | `devkit-android-xml-java-patterns` | Patrones Android legacy con XML + Java: ViewBinding, Retrofit, Room, MVVM con LiveData y recomendaciones de migración gradual a Kotlin/Compose |
 
 ### Instrucción de Copilot

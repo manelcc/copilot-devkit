@@ -50,13 +50,14 @@ def _profiles() -> dict[str, StackProfile]:
         StackProfile(
             "android-compose", "Android Compose", ("kotlin",), android,
             _areas(android, ("devkit-android-compose-expert", "devkit-android-expert-pattern"),
-                   ("devkit-jetpack-compose-patterns", "devkit-android-patterns"),
+                   ("devkit-jetpack-compose-patterns", "devkit-android-patterns", "devkit-android-gradle-modularization"),
                    ("devkit-android-clean-architecture-quality",), ("gradle",),
                    ("android-cli", "r8-analyzer"), ("android-cli", "adb", "emulator")),
             _ANDROID_PROTECTED),
         StackProfile(
             "android-legacy", "Android Legacy", ("java", "kotlin"), android,
-            _areas(android, ("devkit-android-legacy-expert",), ("devkit-android-xml-java-patterns",),
+            _areas(android, ("devkit-android-legacy-expert",),
+                   ("devkit-android-xml-java-patterns", "devkit-android-gradle-modularization"),
                    ("devkit-android-clean-architecture-quality",), ("gradle",),
                    ("android-cli",), ("android-cli", "adb", "emulator")),
             _ANDROID_PROTECTED),

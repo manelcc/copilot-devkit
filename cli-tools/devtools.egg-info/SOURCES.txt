@@ -74,6 +74,7 @@ tests/test_access.py
 tests/test_actions.py
 tests/test_adoption.py
 tests/test_approvals.py
+tests/test_area_transition.py
 tests/test_cli_run_policy.py
 tests/test_cli_workflow.py
 tests/test_closeout_backlog.py
@@ -91,6 +92,7 @@ tests/test_ola6_observability.py
 tests/test_ola7_migration.py
 tests/test_reconcile.py
 tests/test_redact.py
+tests/test_run_rebind_branch.py
 tests/test_service.py
 tests/test_stack_cli_capabilities.py
 tests/test_stackdetect.py

@@ -47,7 +47,11 @@ que `devtools run checkpoint` valida. No hace push, MR ni merge.
 3. **GATES:** `devtools gate run <run> build|static_analysis|unit_tests|coverage --evidence`; `devtools secrets scan --evidence`; si el cambio toca UI, `devtools gate smoke <run> --evidence` (exit 3 = degradado, requiere `--accept-degraded` explícito).
 4. **Auditorías obligatorias:** ejecutar Clean Code y Clean Architecture como auditorías independientes sobre el diff de la rama. Persistir ambos informes Markdown y sus `findings.json` compañeros en `docs/quality/` antes del checkpoint; si un preflight impide auditar, detener DEV y registrar el bloqueo, nunca omitir o simular la evidencia. Después ejecutar `devtools findings check <run> <informe> --source clean_code --evidence` y `devtools findings check <run> <informe> --source architecture --evidence`; cada LOW/smell se decide con `devtools decision record` (fix, accept_debt, ignore con justificación).
 5. **Corrección:** `devtools correction record ...` por intento. Exit 2 = escalar a una persona.
-6. Tras cada step: `devtools run checkpoint <run> --result result.json` y comunica al usuario el resultado, decisiones y siguiente step. Antes de operaciones largas, anticipa brevemente qué vas a ejecutar.
+6. Tras cada step: `devtools run checkpoint <run> --result result.json` y devuelve al orquestador el
+   `StepResult` y las evidencias. No redactes un resumen conversacional propio: el orquestador es el
+   único reportero del chat y emitirá un único mensaje delta con resultado, decisiones, bloqueos y
+   siguiente step nuevos, sin repetir contexto ya comunicado. Marca las operaciones largas para
+   que el orquestador las anticipe al usuario.
 
 ## Expected outputs
 

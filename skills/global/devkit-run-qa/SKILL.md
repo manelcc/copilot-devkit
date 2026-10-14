@@ -47,9 +47,13 @@ Ejecuta el área QA del runtime sobre un build/SHA concreto, tras la integració
 1. **PLAN:** `devtools qa plan <run> --acceptance ac.json --build-sha <sha> [--ui] --evidence` (gate `qa_plan`).
 2. **GENERATE:** escribir los casos con el framework aprobado; `devtools qa cases <run> --acceptance ac.json --evidence` (gate `qa_cases`).
 3. **EXECUTE:** `devtools qa device provision <run> --platform android|ios --profile <p>`; ejecutar solo `devtools qa pending`; `devtools qa execute <run> --report raw.json --evidence` clasifica fallos y genera defectos (gate `qa_execution`). `devtools qa device teardown <run>` al terminar.
-4. **REGRESSION:** `devtools qa regression propose <run> --evidence`; una persona aprueba `promote_regression` con `devtools qa regression params-hash`; después `devtools qa regression promote`.
+4. **REGRESSION:** `devtools qa regression propose <run> --evidence`; una persona aprueba `promote_regression` con `devtools qa regression params-hash` **en el chat** (registra con `devtools run grant <run> <ap-id> --user-message "<cita literal>"`, sin pedir abrir un terminal); después `devtools qa regression promote`.
 5. Journeys: `devtools qa journey parse|report|replay`; el replay se propone solo tras N ejecuciones consecutivas verdes.
-6. Tras cada step: `devtools run checkpoint <run> --result result.json`.
+6. Tras cada step: `devtools run checkpoint <run> --result result.json` y devuelve al orquestador el
+   `StepResult` y las evidencias. No redactes un resumen conversacional propio: el orquestador es el
+   único reportero del chat y emitirá un único mensaje delta con resultado, decisiones, bloqueos y
+   siguiente step nuevos, sin repetir contexto ya comunicado. Marca las operaciones largas para
+   que el orquestador las anticipe al usuario.
 
 ## Expected outputs
 

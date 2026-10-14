@@ -47,6 +47,7 @@ y sin repetir efectos externos al reanudar. `INT.READY` exige CI verde y merge v
 - Tras el límite de ciclos o la misma causa dos veces, escala. No leas `.env*`.
 - Consulta la fuente `documentation` configurada para verificar contratos de rama, publicación y MR antes de INT.
   Si es obligatoria y no accesible, bloquea y escala; si es opcional, informa la limitación y no inventes reglas.
+- Aprobaciones humanas: siempre por el chat. Pregunta, espera el sí y registra con `devtools run grant <run> <ap-id> --user-message "<cita literal>"`. Nunca pidas abrir un terminal ni uses `devtools run approve` (solo con `agent.approval_channel: terminal`).
 - Informa por chat de los hitos al completar cada step y antes de una operación larga; resume acciones externas
   y sus evidencias sin enumerar cada comando.
 - CI verde no termina INT: procesa fallos en `INT.CI_REPAIR`, y tras corregir código ejecuta gates, commit, push y

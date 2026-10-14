@@ -12,8 +12,8 @@ Los comandos son **valores por defecto a confirmar** en INIT (`project.lock.yaml
 
 | Perfil | Detección (04) | Orquestador existente | Skills/agentes expertos existentes | Gates por defecto (05) | Capas de test (07) |
 |---|---|---|---|---|---|
-| Android Compose | `settings.gradle*`, `@Composable`/`androidx.compose` | `devkit-android-project-orchestrator` | `devkit-android-compose-expert`, `devkit-android-patterns`, `devkit-jetpack-compose-patterns`, `devkit-android-clean-architecture-quality` | Gradle build, lint/Detekt/Spotless, tests unitarios, cobertura (JaCoCo) | JUnit/MockK, Compose Test, screenshot si existe, E2E en emulador |
-| Android Legacy | `res/layout/*.xml` sin Compose | idem | `devkit-android-legacy-expert`, `devkit-android-xml-java-patterns` | idem | JUnit, Espresso/Robolectric, E2E |
+| Android Compose | `settings.gradle*`, `@Composable`/`androidx.compose` | `devkit-android-project-orchestrator` | `devkit-android-compose-expert`, `devkit-android-patterns`, `devkit-jetpack-compose-patterns`, `devkit-android-gradle-modularization`, `devkit-android-clean-architecture-quality` | Gradle build, lint/Detekt/Spotless, tests unitarios, cobertura (JaCoCo) | JUnit/MockK, Compose Test, screenshot si existe, E2E en emulador |
+| Android Legacy | `res/layout/*.xml` sin Compose | idem | `devkit-android-legacy-expert`, `devkit-android-xml-java-patterns`, `devkit-android-gradle-modularization` | idem | JUnit, Espresso/Robolectric, E2E |
 | iOS SwiftUI | `*.xcodeproj/xcworkspace`, `Package.swift`, SwiftUI | `devkit-ios-project-orchestrator` | `devkit-ios-swiftui-expert`, `devkit-ios-patterns`, `devkit-ios-swift-concurrency`, `devkit-ios-clean-architecture-quality` | `xcodebuild build/test`, SwiftLint/SwiftFormat, cobertura Xcode | XCTest, XCUITest, E2E en simulador |
 | iOS UIKit | idem sin SwiftUI | idem | `devkit-ios-uikit-expert`, `devkit-uikit-patterns` | idem | idem |
 | KMP | `shared/` con `commonMain`, targets Android+iOS | `devkit-kmp-project-orchestrator` | `devkit-kmp-expert`, `devkit-kmp-shared-module-patterns` | Gradle `check`/`allTests` por target, lint, cobertura de `commonMain`; build del target iOS en macOS | Tests de `commonTest`, tests por plataforma, E2E por app host |
@@ -82,6 +82,7 @@ No hay un repositorio de skills oficial equivalente a `android/skills` en lo con
 | WP-10.5 | Perfiles Backend Kotlin/Ktor y Spring/Java (opcional) | Mismo contrato; sin cambios en el núcleo |
 | WP-10.6 | Detección y wrappers `devkit-` de los activos oficiales de Android (ADR-009) | INIT registra cuáles están disponibles; ausencia degrada sin fallar |
 | WP-10.7 | Inventariar activos oficiales equivalentes de iOS | **Hecho** (§2.3 y `01b` §4.2) |
+| WP-10.9 | Skill `devkit-android-gradle-modularization`: Gradle Kotlin DSL, version catalogs, convention plugins y módulos por capas (Android Compose y Legacy) | **Hecho**; skill en `skills/android/compose/`, registrado en DEV de ambos perfiles |
 | WP-10.8 | Reducir `devkit-migrate-xml-to-compose` a un delta de convenciones sobre el skill oficial (ADR-010) | Sin pasos duplicados; el manifiesto carga ambos |
 
 ## 6. Dependencias

@@ -7,7 +7,7 @@
 
 | Stack | Orquestador | Especialistas / skills |
 |---|---|---|
-| Android | `agents/android/devkit-android-project-orchestrator` | compose: `devkit-android-compose-expert`, `devkit-android-expert-pattern`, `devkit-android-clean-architecture-quality`; legacy: `devkit-android-legacy-expert`; skills: `devkit-android-patterns`, `devkit-jetpack-compose-patterns`, `devkit-migrate-xml-to-compose`, `devkit-android-xml-java-patterns`, `devkit-android-clean-architecture-quality` |
+| Android | `agents/android/devkit-android-project-orchestrator` | compose: `devkit-android-compose-expert`, `devkit-android-expert-pattern`, `devkit-android-clean-architecture-quality`; legacy: `devkit-android-legacy-expert`; skills: `devkit-android-patterns`, `devkit-android-gradle-modularization`, `devkit-jetpack-compose-patterns`, `devkit-migrate-xml-to-compose`, `devkit-android-xml-java-patterns`, `devkit-android-clean-architecture-quality` |
 | iOS | `agents/ios/devkit-ios-project-orchestrator` | swiftui: `devkit-ios-swiftui-expert`, `devkit-ios-clean-architecture-quality`; uikit: `devkit-ios-uikit-expert`; skills: `devkit-ios-patterns`, `devkit-ios-swift-concurrency`, `devkit-swiftui-testing-xctest`, `devkit-uikit-patterns` |
 | KMP | `devkit-kmp-project-orchestrator` | `devkit-kmp-expert`, skill `devkit-kmp-shared-module-patterns` |
 | CMP | `devkit-cmp-project-orchestrator` | `devkit-cmp-expert`, skill `devkit-cmp-ui-patterns` |

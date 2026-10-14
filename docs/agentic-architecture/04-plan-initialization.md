@@ -58,7 +58,7 @@ Con el perfil resuelto, INIT genera `capability-manifest.json`: por área (INIT,
 android-compose:
   development:
     agents:  [devkit-android-project-orchestrator, devkit-android-compose-expert, devkit-android-expert-pattern]
-    skills:  [devkit-jetpack-compose-patterns, devkit-android-patterns, devkit-clean-code-guardian, devkit-android-clean-architecture-quality]
+    skills:  [devkit-jetpack-compose-patterns, devkit-android-patterns, devkit-android-gradle-modularization, devkit-clean-code-guardian, devkit-android-clean-architecture-quality]
     tools:   {required: [gradle], optional: [android-cli, r8-analyzer]}
   qa:
     skills:  [devkit-test-strategy-planning, journeys]
@@ -138,7 +138,8 @@ gitlab:
 
 - Origen de skills remotas: lista `skills.allowed_origins` en `.devkit/project.yaml` (se suma a la lista por defecto). `GITHUB_TOKEN` es opcional.
 - Baseline: `baseline.commands` en `.devkit/project.yaml`.
-- **Alcance**: la fuente de US soportada es GitLab Issues. `provider: github` devuelve `BLOCKED` con "pendiente de implementar"; queda para una ola posterior.
+- **Work item manual**: para Taiga, Jira u otro tracker, `devtools workitem resolve --manual-file <md> --evidence` lee un Markdown con front matter (`id`, `title`, `source`, `validated_by`, opcional `url`, `state`, `updated_at`, `labels`) y los «Criterios de aceptación» en el cuerpo. Produce el mismo gate `work_item_resolved` (hash y detección de cambios incluidos); la evidencia declara origen y validador. `backlog_in_progress` se cubre con `backlog confirm`.
+- **Alcance**: la fuente de US automática soportada es GitLab Issues. `provider: github` devuelve `BLOCKED` con "pendiente de implementar"; queda para una ola posterior.
 
 ## 7. Criterios de aceptación del área
 

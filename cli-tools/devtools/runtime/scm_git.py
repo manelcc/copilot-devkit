@@ -7,7 +7,7 @@ from typing import Any
 
 from devtools.runtime.errors import PolicyViolation
 from devtools.runtime.redact import scan_paths
-from devtools.runtime.scope import QUALITY_CONFIG_GLOBS, _matches
+from devtools.runtime.scope import CI_CONFIG_GLOBS, QUALITY_CONFIG_GLOBS, _exists_in_base, _matches
 from devtools.runtime.workspace import _git, diff_hash, run_git
 
 PROTECTED_BRANCHES = ("main", "master", "develop")
@@ -38,10 +38,20 @@ def plan_commits(cwd: Path, units: list[dict[str, Any]]) -> dict[str, Any]:
     return {"groups": groups, "unexpected": [f for f in pending if f not in claimed]}
 
 
+def _is_additive_ci_change(cwd: Path, name: str) -> bool:
+    """Un fichero de CI existente al que solo se añaden líneas no relaja ningún gate."""
+    if not _matches(name, CI_CONFIG_GLOBS):
+        return False
+    stat = run_git(cwd, "diff", "--numstat", "HEAD", "--", name).split()
+    return len(stat) >= 2 and stat[1] == "0"
+
+
 def precheck_files(cwd: Path, files: list[str]) -> list[dict[str, str]]:
     """Secretos, binarios y configuración de CI/calidad: bloquean el commit."""
     problems = [{"file": f, "rule": "binary"} for f in files if f.lower().endswith(_BINARY_EXT)]
-    problems += [{"file": f, "rule": "quality_or_ci_config"} for f in files if _matches(f, QUALITY_CONFIG_GLOBS)]
+    problems += [{"file": f, "rule": "quality_or_ci_config"} for f in files
+                 if _matches(f, QUALITY_CONFIG_GLOBS) and _exists_in_base(cwd, "HEAD", f)
+                 and not _is_additive_ci_change(cwd, f)]
     report = scan_paths(cwd, files)
     problems += [{"file": f, "rule": f"secret:{finding.kind}"} for f, finding in report.findings]
     return problems

@@ -165,3 +165,15 @@ def test_cli_capabilities_profile_unknown(tmp_path: Path) -> None:
     result = invoke("capabilities", "resolve", "--project-dir", str(tmp_path), "--profile", "cobol")
     assert result.exit_code != 0
     assert "perfil desconocido" in result.output
+
+
+def test_skill_found_through_nested_symlinked_directory(tmp_path: Path) -> None:
+    from devtools.runtime.capabilities import _find_skill
+    real = tmp_path / "devkit" / "skills" / "android" / "compose" / "devkit-x"
+    real.mkdir(parents=True)
+    (real / "SKILL.md").write_text("---\nname: devkit-x\n---\n")
+    root = tmp_path / "project" / ".github" / "skills"
+    (root / "android" / "compose").mkdir(parents=True)
+    (root / "android" / "compose" / "devkit-x").symlink_to(real, target_is_directory=True)
+    assert _find_skill("devkit-x", (root,)) == str(root / "android" / "compose" / "devkit-x")
+    assert _find_skill("devkit-y", (root,)) is None
