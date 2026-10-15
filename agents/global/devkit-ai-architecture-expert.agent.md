@@ -20,9 +20,6 @@ handoffs:
     prompt: "The approved decision requires a Python AI, data, or backend implementation. Use the decision record, model and serving requirements, APIs, evaluation plan, and operational constraints."
 skills:
   - devkit-building-agentic-ai-systems
-  - devkit-generative-ai-langchain
-  - devkit-generative-ai-with-python-and-pytorch
-  - devkit-llm-engineers-handbook
 ---
 
 # Devkit AI Architecture Expert

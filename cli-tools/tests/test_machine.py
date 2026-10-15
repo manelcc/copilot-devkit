@@ -10,9 +10,20 @@ def test_linear_order_inside_area():
 
 def test_area_boundaries_chain_the_workflow():
     assert machine.allowed_next("INIT.READY", "passed") == ("DEV.PREPARE",)
-    assert machine.allowed_next("DEV.READY", "passed") == ("INT.COMMIT",)
-    assert machine.allowed_next("INT.READY", "passed") == ("QA.PLAN",)
-    assert machine.allowed_next("QA.READY", "passed") == (machine.COMPLETED,)
+    assert machine.allowed_next("DEV.READY", "passed") == ("QA.PLAN", "INT.COMMIT")
+    assert machine.allowed_next("QA.READY", "passed") == ("INT.COMMIT",)
+    assert machine.allowed_next("INT.READY", "passed") == (machine.COMPLETED,)
+
+
+def test_qa_skip_hash_differs_from_the_normal_dev_to_qa_jump():
+    normal = machine.area_transition_hash("r", "DEV.READY")
+    skip = machine.area_transition_hash("r", "DEV.READY", machine.QA_SKIP_TARGET)
+    assert normal != skip
+    assert machine.is_qa_skip("DEV.READY", "INT.COMMIT") and not machine.is_qa_skip("DEV.READY", "QA.PLAN")
+
+
+def test_adopting_int_skips_the_qa_steps():
+    assert not any(step.startswith("QA.") for step in machine.states_before("INT.COMMIT"))
 
 
 def test_ci_loop_overrides():

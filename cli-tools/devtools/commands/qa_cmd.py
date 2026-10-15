@@ -8,13 +8,14 @@ from typing import Any
 import click
 import yaml
 
-from devtools.commands.dev_cmd import _emit, _run_dir
+from devtools.commands.dev_cmd import _emit, _run_dir, _workdir
 from devtools.commands.init_cmd import _evidence_option, _project_option
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime import gates, journey as journeys, qa
+from devtools.runtime import cardexec, gates, journey as journeys, qa, testcards
 from devtools.runtime.devicerunner import runner_for
 from devtools.runtime.errors import DevkitRuntimeError
 from devtools.runtime.store import FileStateStore
+from devtools.runtime.workspace import diff_hash
 from devtools.runtime.units import UnitStore
 
 SUITE_RELATIVE = Path("qa") / "regression" / "index.json"
@@ -44,6 +45,18 @@ def _acceptance(path: Path) -> list[dict[str, str]]:
     return data
 
 
+def _cards(path: Path, acceptance_ids: set[str] | None = None) -> list[dict[str, Any]]:
+    """Fichas del plan de INIT validadas; falla si no hay o son inválidas."""
+    plan = qa.read_json(path, "plan con fichas")
+    cards = plan.get("test_cards") if isinstance(plan, dict) else None
+    ids = acceptance_ids if acceptance_ids is not None else {
+        ref for c in cards or [] if isinstance(c, dict) for ref in c.get("ac_refs", []) if isinstance(ref, str)}
+    problems = testcards.validate_cards(cards, ids)
+    if problems or not cards:
+        raise click.ClickException("fichas inválidas o ausentes:\n" + "\n".join(f"- {p}" for p in problems or ["sin test_cards"]))
+    return cards
+
+
 _framework_option = click.option("--framework", "frameworks", multiple=True, help="capa=framework aprobado.")
 
 
@@ -57,11 +70,13 @@ def qa_group() -> None:
 @click.option("--acceptance", "acceptance_file", type=click.Path(dir_okay=False, path_type=Path), required=True)
 @click.option("--build-sha", required=True)
 @click.option("--ui", is_flag=True, help="El cambio toca UI.")
+@click.option("--cards", "cards_file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Plan de INIT (JSON) con `test_cards`: sus fichas pasan a ser los casos de QA.")
 @_framework_option
 @_project_option
 @_evidence_option
-def plan_cmd(run_id: str, acceptance_file: Path, build_sha: str, ui: bool, frameworks: tuple[str, ...],
-             project_dir: Path, evidence: bool) -> None:
+def plan_cmd(run_id: str, acceptance_file: Path, build_sha: str, ui: bool, cards_file: Path | None,
+             frameworks: tuple[str, ...], project_dir: Path, evidence: bool) -> None:
     """Genera `qa/test-plan.json` y `qa/traceability-matrix.json`; gate qa_plan."""
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
@@ -70,7 +85,8 @@ def plan_cmd(run_id: str, acceptance_file: Path, build_sha: str, ui: bool, frame
         acs = _acceptance(acceptance_file)
         units = UnitStore(run_dir).load() if UnitStore(run_dir).exists() else []
         approved = _approved(root, frameworks)
-        plan = qa.build_plan(acs, units, approved, ui, build_sha)
+        cards = _cards(cards_file, {str(a["id"]) for a in acs}) if cards_file else None
+        plan = qa.build_plan(acs, units, approved, ui, build_sha, cards)
         problems = qa.validate_matrix(plan, [str(a["id"]) for a in acs], approved)
         qa.write_json(qa.qa_dir(run_dir) / "test-plan.json", plan)
         qa.write_json(qa.qa_dir(run_dir) / "traceability-matrix.json", plan)
@@ -115,6 +131,62 @@ def pending_cmd(run_id: str, build_sha: str, project_dir: Path) -> None:
     click.echo(json.dumps(qa.pending_cases(matrix, previous, build_sha)))
 
 
+@qa_group.command("tree-hash")
+@click.argument("run_id")
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+@_project_option
+def tree_hash_cmd(run_id: str, cwd: Path | None, project_dir: Path) -> None:
+    """Hash del código bajo prueba (diff frente a HEAD): úsalo como `--build-sha` para ligar la QA a este código."""
+    click.echo(diff_hash(_workdir(project_dir.resolve(), run_id, cwd), "HEAD"))
+
+
+@qa_group.command("run-cards")
+@click.argument("run_id")
+@click.option("--cards", "cards_file", type=click.Path(dir_okay=False, path_type=Path), required=True,
+              help="Plan de INIT (JSON) con `test_cards`.")
+@click.option("--device", required=True, help="Id del dispositivo adb (emulador o físico).")
+@click.option("--app-id", required=True, help="applicationId bajo prueba.")
+@click.option("--build-sha", required=True, help="Hash del árbol probado (el de `git write-tree` o HEAD^{tree}).")
+@click.option("--os", "os_name", required=True)
+@click.option("--seed", default="0", show_default=True)
+@click.option("--only", "only", multiple=True, help="Ejecuta solo estas fichas (repetible).")
+@click.option("--assisted", is_flag=True, help="Ejecuta también las fichas con acción de usuario (debe estar presente).")
+@click.option("--merge", "merge_file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Informe crudo con los casos ejecutados fuera (unit/integración): se añaden.")
+@click.option("--trace-seconds", default=cardexec.DEFAULT_TRACE_S, show_default=True, type=click.IntRange(1, 60))
+@_project_option
+def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build_sha: str, os_name: str, seed: str,
+                  only: tuple[str, ...], assisted: bool, merge_file: Path | None, trace_seconds: int,
+                  project_dir: Path) -> None:
+    """Ejecuta las fichas en el dispositivo, captura evidencias y escribe `qa/raw-report.json` y `qa/report.md`."""
+    run_dir = _run_dir(project_dir.resolve(), run_id)
+    runnable, skipped = cardexec.select_cards(_cards(cards_file), only, assisted)
+    qdir = qa.qa_dir(run_dir)
+
+    def notify(instruction: str, timeout: int) -> None:
+        click.echo(f"ACCIÓN DE USUARIO (máx. {timeout} s): {instruction}", err=True)
+
+    try:
+        executor = cardexec.CardExecutor(runner_for("android", None, qdir), device, app_id, qdir / "evidence",
+                                         notify, trace_seconds=trace_seconds)
+        cases = [executor.run(card) for card in runnable] + skipped
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if merge_file:
+        known = {c["case_id"] for c in cases}
+        cases += [c for c in qa.read_json(merge_file, "informe a fusionar").get("cases", [])
+                  if c.get("case_id") not in known]
+    report = qa.triage_report(cardexec.build_report(
+        {"build_sha": build_sha, "os": os_name, "device": device, "seed": seed}, cases))
+    qa.write_json(qdir / "raw-report.json", report)
+    (qdir / "report.md").write_text(cardexec.render_markdown(report, run_id), encoding="utf-8")
+    blocking = qa.blocking_failures(report)
+    click.echo(json.dumps({"cases": len(cases), "blocking": blocking, "report": "qa/report.md",
+                           "raw_report": "qa/raw-report.json"}))
+    if blocking:
+        raise SystemExit(1)
+
+
 @qa_group.command("execute")
 @click.argument("run_id")
 @click.option("--report", "report_file", type=click.Path(dir_okay=False, path_type=Path), required=True,
@@ -134,6 +206,7 @@ def execute_cmd(run_id: str, report_file: Path, project_dir: Path, evidence: boo
     blocking = [] if problems else qa.blocking_failures(report)
     if not problems:
         qa.write_json(run_dir / "qa" / "execution-report.json", report)
+        (run_dir / "qa" / "report.md").write_text(cardexec.render_markdown(report, run_id), encoding="utf-8")
         for case in report["cases"]:
             if case.get("status") == "failed":
                 (qa.qa_dir(run_dir) / "defects").mkdir(exist_ok=True)

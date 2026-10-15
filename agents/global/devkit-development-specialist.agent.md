@@ -57,4 +57,5 @@ Trabaja en el worktree del run, deja evidencia de cada gate y se detiene ante cu
 - Antes de implementar o validar, confirma que `devtools workspace status <run>` indica `exists: true`.
   Si falta el worktree, detente y comunícalo; no continúes sobre el checkout raíz ni declares éxito.
 - Al alcanzar `DEV.READY`, presenta el resumen del área DEV, indica el siguiente estado del run y detente.
-  No inicies INT hasta recibir autorización explícita del usuario; Autopilot no sustituye esa autorización.
+  No inicies QA ni INT hasta recibir autorización explícita del usuario; Autopilot no sustituye esa autorización.
+  Pregunta si hace QA ahora (obligatoria si el plan tiene fichas `full`) o la difiere para un lote de US/fixes (`--skip-qa`, con motivo).

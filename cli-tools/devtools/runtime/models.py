@@ -202,6 +202,7 @@ class RunState:
     backlog_transition: dict[str, Any] | None = None
     merge_result: dict[str, Any] | None = None
     backlog_testing: dict[str, Any] | None = None
+    qa_policy: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -522,7 +522,10 @@ class RunService:
     def _consume_approvals(self, state: RunState, result: StepResult, now: str) -> list[str]:
         used: list[str] = []
         moment = self._clock()
-        for action in machine.approvals_required(state.current_state, state.approval_requirements):
+        actions = list(machine.approvals_required(state.current_state, state.approval_requirements))
+        if machine.is_qa_skip(state.current_state, result.next_state) and (state.qa_policy or {}).get("required"):
+            actions.append(machine.QA_WAIVER_ACTION)
+        for action in actions:
             wanted = (result.approval_params or {}).get(action, "")
             approval = gates.find_approval(state, action, wanted, moment)
             if approval is not None:
@@ -530,6 +533,12 @@ class RunService:
                 approval["consumed_at"] = now
                 used.append(approval["id"])
         return used
+
+    def set_qa_policy(self, run_id: str, policy: dict[str, Any]) -> RunState:
+        """Registra si el plan de pruebas aprobado hace obligatoria la QA (fichas automatizables)."""
+        def change(state: RunState) -> None:
+            state.qa_policy = dict(policy)
+        return self._mutate(run_id, "qa_policy_set", change, **policy)
 
     def abort(self, run_id: str, reason: str) -> RunState:
         def change(state: RunState) -> None:

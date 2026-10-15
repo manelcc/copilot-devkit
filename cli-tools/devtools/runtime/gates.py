@@ -121,11 +121,17 @@ def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[st
 def _check_approvals(state: RunState, result: StepResult, now: datetime) -> list[str]:
     problems: list[str] = []
     supplied = result.approval_params or {}
-    for action in machine.approvals_required(state.current_state, state.approval_requirements):
+    actions = list(machine.approvals_required(state.current_state, state.approval_requirements))
+    skipping_qa = machine.is_qa_skip(state.current_state, result.next_state)
+    if skipping_qa and (state.qa_policy or {}).get("required"):
+        actions.append(machine.QA_WAIVER_ACTION)
+    for action in actions:
         wanted = supplied.get(action)
-        if action == "area_transition" and wanted is not None and wanted != machine.area_transition_hash(
-                state.run_id, state.current_state):
+        expected = machine.area_transition_hash(state.run_id, state.current_state, result.next_state)
+        if action == "area_transition" and wanted is not None and wanted != expected:
             problems.append("la aprobación area_transition no corresponde a este run y salto de área")
+        elif action == machine.QA_WAIVER_ACTION and wanted is not None and wanted != expected:
+            problems.append("la aprobación qa_waiver no corresponde a este run y salto DEV -> INT")
         elif wanted is None:
             problems.append(f"falta approval_params para la acción '{action}'")
         elif find_approval(state, action, wanted, now) is None:

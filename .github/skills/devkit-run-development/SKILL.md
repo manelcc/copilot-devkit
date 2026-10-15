@@ -58,7 +58,10 @@ que `devtools run checkpoint` valida. No hace push, MR ni merge.
 - Evidencias y artefactos en `.devkit/runs/<run>/artifacts/gates/`, `units.json`, `decisions.json`, `correction-journal.json`.
 - Documentación del proyecto actualizada cuando la US cambia contratos, configuración, API o instrucciones de uso; las fuentes externas/wiki solo se modifican con aprobación.
 - Run en `DEV.READY` o bloqueado con causa.
-- En `DEV.READY`, entrega un resumen del área y espera aprobación explícita antes de iniciar INT. No elimines el worktree mientras el run no sea terminal; si falta, detente y no uses el checkout raíz como sustituto.
+- En `DEV.READY`, entrega un resumen del área y espera aprobación explícita antes de continuar. El siguiente área depende del plan de pruebas (`devtools run status` muestra `qa_policy`):
+  - Plan con fichas `automation: full` → QA obligatoria: `devtools run request-area-approval <run>` y checkpoint con `next_state: QA.PLAN`.
+  - Sin fichas automatizables → pregunta si se hace QA ahora o se difiere (p. ej. hasta acumular 2-3 US o fixes). Para diferirla: `devtools run request-area-approval <run> --skip-qa --reason "<motivo>"` y checkpoint con `next_state: INT.COMMIT`. Si el plan sí tenía fichas automatizables, saltar QA exige además la aprobación `qa_waiver` (el comando la solicita y la muestra en `approval_params`); no la des por supuesta.
+  - Nunca decidas tú saltarte QA: es siempre decisión de la persona, en el chat. No elimines el worktree mientras el run no sea terminal; si falta, detente y no uses el checkout raíz como sustituto.
 
 ## Validation
 

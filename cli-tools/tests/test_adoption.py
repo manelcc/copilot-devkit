@@ -139,11 +139,13 @@ def test_adopting_integration_reruns_local_gates_before_committing(service, sett
     assert {s["id"] for s in state.completed_steps} >= {"DEV.GATES", "DEV.READY"}
 
 
-def test_adopting_qa_records_the_mr_and_needs_ci_evidence(service, settings):
+def test_adopting_qa_precedes_integration_and_needs_local_evidence(service, settings):
     state = _adopt(service, settings, "QA", mr="!77")
     assert state.current_state == "QA.PLAN" and state.adoption["mr"] == "!77"
-    assert {"mr_recorded", "ci_green", "qa_plan"} <= set(state.requirements["QA.PLAN"])
-    assert "INT.CI_MONITOR" in {s["id"] for s in state.completed_steps}
+    assert {"build", "unit_tests", "qa_plan"} <= set(state.requirements["QA.PLAN"])
+    assert not {"mr_recorded", "ci_green"} & set(state.requirements["QA.PLAN"])
+    assert "DEV.READY" in {s["id"] for s in state.completed_steps}
+    assert not any(s["id"].startswith("INT.") for s in state.completed_steps)
 
 
 def test_status_and_events_expose_the_adoption(service, settings, store):

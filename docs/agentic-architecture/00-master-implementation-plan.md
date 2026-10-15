@@ -63,8 +63,8 @@ Por qué así en este repositorio:
 CREATED
  -> INIT.DISCOVER -> INIT.STACK_DETECT -> INIT.CONFIG -> INIT.CAPABILITIES -> INIT.WORK_ITEM -> INIT.BASELINE -> INIT.CONTEXT -> INIT.PLAN -> INIT.READY
  -> DEV.PREPARE -> DEV.IMPLEMENT -> DEV.GATES -> DEV.READY
+ -> QA.PLAN -> QA.GENERATE -> QA.EXECUTE -> QA.REGRESSION -> QA.READY   (omitible desde DEV.READY con aprobación)
  -> INT.COMMIT -> INT.PUSH -> INT.MR -> INT.CI_MONITOR <-> INT.CI_REPAIR -> INT.READY
- -> QA.PLAN -> QA.GENERATE -> QA.EXECUTE -> QA.REGRESSION -> QA.READY
  -> COMPLETED
 Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED_TERMINAL
 ```
@@ -150,7 +150,7 @@ Dependencias: 02 → todo · 03 → 05, 06 · 04 → 05 · 05 → 06 · 06 → 0
 |---|---|---|---|
 | 001 | Runtime: propio Python vs LangGraph vs OpenAI Agents SDK | **Aprobado**: propio mínimo (state machine + store) tras interfaz `WorkflowRuntime`; evolucionará | Licencias de LangGraph/SDK sin verificar (no bloquea) |
 | 007 | Alcance de proveedores | **Aprobado**: desarrollo solo GitLab; GitHub y Azure DevOps quedan preparados tras los puertos, sin desarrollar | — |
-| 008 | D-QA-1: E2E y smoke | **Aprobado**: pasan al área QA tras integración (se conserva un smoke local mínimo en DEV) | — |
+| 008 | D-QA-1 → D-QA-2: E2E y smoke | **Revisado**: QA va entre DEV e INT (INIT→DEV→QA→INT), omitible con aprobación si no hay fichas automatizables; se conserva un smoke local mínimo en DEV. Ver `07` §2 | — |
 | 009 | Activos oficiales de Android (CLI `android` y skills) | **Aprobado**: se referencian, no se copian, como dependencias opcionales detectadas en INIT con wrapper `devkit-`; se usan en **DEV y QA** | Ver `10-stack-profiles.md` §2.1 |
 | 010 | Skills oficiales frente a skills DevKit con solape | **Aprobado**: composición en runtime, sin fusionar ficheros; el manifiesto carga el oficial (procedimiento) y el DevKit (convenciones del equipo) | `10-stack-profiles.md` §2.2 |
 | 011 | Origen de los skills oficiales | **Aprobado**: siempre desde la web (última versión oficial al crear el run), fijada con tag, SHA y hash en el manifiesto; la copia instalada solo es fallback sin versión conocida | Lista blanca de orígenes; no amplían permisos; scripts con aprobación |

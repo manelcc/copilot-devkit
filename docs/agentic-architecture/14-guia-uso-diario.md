@@ -31,7 +31,7 @@ Tú trabajas en el chat con un agente; **el agente ejecuta `devtools` por ti**. 
    - `runtime`: delega por áreas en los especialistas.
 4. Responde a lo que te pida (aprobar el plan, decidir hallazgos, confirmar commit/push/MR). Para ver el estado: pregúntale «¿cómo va el run?» o ejecuta `devtools run status` en terminal.
 
-En `runtime` el trabajo pasa por cuatro áreas: **INIT → DEV → INT → QA**, cada una con su especialista (puedes invocarlo directamente para retomar un área):
+En `runtime` el trabajo pasa por cuatro áreas: **INIT → DEV → QA → INT** (QA se puede diferir con aprobación si el plan no tiene fichas automatizables), cada una con su especialista (puedes invocarlo directamente para retomar un área):
 
 | Área | Qué hace | Agente | Skill |
 |---|---|---|---|

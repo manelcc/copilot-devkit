@@ -15,7 +15,7 @@ non_triggers:
 
 ## Purpose
 
-Ejecuta el área INT del runtime sobre un run con `DEV.READY`. Cada gate produce evidencia con `--evidence`
+Ejecuta el área INT del runtime sobre un run con `QA.READY` (QA superada con informe) o con `DEV.READY` y QA diferida con aprobación. Cada gate produce evidencia con `--evidence`
 que `devtools run checkpoint` valida. Fusiona la MR/PR únicamente tras aprobación explícita por chat y no modifica la CI.
 
 ## When to use
@@ -61,11 +61,12 @@ que `devtools run checkpoint` valida. Fusiona la MR/PR únicamente tras aprobaci
 
 - Commits, push y MR registrados en `external-actions.jsonl`; `repair-journal.json` si hubo reparación.
 - Run en `INT.READY` solo tras CI verde para el SHA fusionado y confirmación remota de MR/PR integrada; o bloqueado/esperando en `INT.MERGE` con causa.
-- Al llegar a `INT.READY`, resume commits, push, MR/PR, CI del SHA y resultado de merge y detente antes de iniciar QA hasta recibir autorización explícita. Autopilot no sustituye esa autorización.
+- Al llegar a `INT.READY`, resume commits, push, MR/PR, CI del SHA y resultado de merge y el run queda completado. Si la QA se difirió, recuerda a la persona que queda deuda de QA pendiente para el lote. Autopilot no sustituye ninguna autorización.
 
 ## Validation
 
 - [ ] Ningún commit, push ni MR duplicado al reanudar.
+- [ ] Si hubo QA, el código integrado es el probado: `devtools integration commit run` falla con informe obsoleto si el código cambió tras la QA.
 - [ ] Cada reparación de producto produce commit y push, y vuelve a monitorizar CI para el SHA actualizado.
 - [ ] La MR/PR solo se fusiona tras el sí explícito del usuario y CI verde para el SHA aprobado.
 - [ ] INT solo se da por listo tras comprobar por API que la MR/PR figura como fusionada.

@@ -59,7 +59,7 @@ Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrolla
 - Android, con el CLI `android` disponible (detectado en INIT; si falta, se degrada y se registra):
   - Los expertos consultan `android docs search/fetch` y los skills oficiales aplicables (ver `10-stack-profiles.md` §2.1).
   - **Verificación en emulador por unidad de UI**: `android describe` localiza el APK, `android run` lo despliega, `android layout --diff` comprueba el cambio y `android screen capture` adjunta la evidencia al gate. Es R1 con las reglas de `03` §2.9.
-  - **Gate `device_smoke`** (obligatorio si el cambio toca UI): ejecuta el smoke local mínimo de D-QA-1 con un journey corto; evidencia = resultado por acción, comandos y capturas. Los niveles T2/T3 completos siguen en QA (07 §5.2).
+  - **Gate `device_smoke`** (obligatorio si el cambio toca UI): ejecuta el smoke local mínimo de D-QA-2 con un journey corto; evidencia = resultado por acción, comandos y capturas. Los niveles T2/T3 completos siguen en QA (07 §5.2).
   - En el bucle de corrección, `layout` es la vía rápida de diagnóstico antes de volver a ejecutar gates completos.
   - Migraciones (`agp-9-upgrade`, `navigation-3`, `edge-to-edge`, `migrate-xml-views-to-jetpack-compose`, `play-billing-library-version-upgrade`): solo con plan aprobado; versión mayor de dependencia = R3.
   - `r8-analyzer` puede ser un gate opcional sobre reglas keep.

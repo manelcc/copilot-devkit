@@ -62,7 +62,7 @@
 ## 5. Riesgos de la migración detectados
 
 - El skill actual es muy largo (>500 líneas) y mezcla orquestación, políticas y plantillas; al dividirlo por áreas hay que preservar comportamientos de hard stop.
-- Orden actual: E2E/smoke antes de commits; el diseño objetivo los mueve a QA tras CI. Ver decisión D-QA-1 en `07`.
+- Orden actual: E2E/smoke antes de commits; el diseño objetivo los mueve al área QA entre DEV e INT. Ver decisión D-QA-2 en `07`.
 
 ## 6. Work packages de esta fase
 

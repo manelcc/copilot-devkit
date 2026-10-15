@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 
-AREA_ORDER = ("INIT", "DEV", "INT", "QA")
+AREA_ORDER = ("INIT", "DEV", "QA", "INT")
 
 AREA_STEPS: dict[str, tuple[str, ...]] = {
     "INIT": (
@@ -22,7 +22,10 @@ ALL_STATES = frozenset(
 ) | {COMPLETED}
 
 # Transiciones que no siguen el orden lineal de la tabla anterior.
+# DEV.READY admite saltarse QA (diferida o con renuncia): exige next_state explícito y aprobación específica.
+QA_SKIP_TARGET = "INT.COMMIT"
 _OVERRIDES: dict[str, dict[str, tuple[str, ...]]] = {
+    "DEV.READY": {"passed": ("QA.PLAN", QA_SKIP_TARGET)},
     "INT.CI_MONITOR": {"passed": ("INT.MERGE",), "failed": ("INT.CI_REPAIR",)},
     "INT.CI_REPAIR": {"passed": ("INT.CI_MONITOR",)},
 }
@@ -109,14 +112,25 @@ APPROVAL_REQUIRED: dict[str, tuple[str, ...]] = {
     "INIT.PLAN": ("plan_approval",),
     "INIT.READY": ("area_transition",),
     "DEV.READY": ("area_transition",),
+    "QA.READY": ("area_transition",),
     "INT.READY": ("area_transition",),
 }
 
+# Aprobación extra al saltarse QA cuando el plan de pruebas contiene fichas automatizables.
+QA_WAIVER_ACTION = "qa_waiver"
 
-def area_transition_hash(run_id: str, state: str) -> str:
-    """Hash que liga la aprobación al run y al salto de área exacto (p. ej. INIT.READY -> DEV)."""
+
+def is_qa_skip(state: str, next_state: str | None) -> bool:
+    return state == "DEV.READY" and next_state == QA_SKIP_TARGET
+
+
+def area_transition_hash(run_id: str, state: str, next_state: str | None = None) -> str:
+    """Hash que liga la aprobación al run y al salto de área exacto (p. ej. INIT.READY -> DEV).
+
+    `next_state` distingue el salto DEV -> INT (QA omitida) del salto normal DEV -> QA.
+    """
     area = area_of(state)
-    following = _linear_next(state)
+    following = next_state or _linear_next(state)
     target = area_of(following) if following else None
     digest = hashlib.sha256(f"{run_id}:{area}->{target}".encode()).hexdigest()
     return f"sha256:{digest}"
@@ -141,7 +155,7 @@ ADOPTION_REQUIREMENTS: dict[str, tuple[str, ...]] = {
         "clean_code", "architecture",
     ),
     "QA": (
-        *_ADOPTION_BASE, "mr_recorded", "ci_green", "clean_code", "architecture",
+        *_ADOPTION_BASE, "build", "unit_tests", "clean_code", "architecture",
     ),
 }
 
@@ -166,5 +180,5 @@ def states_before(target: str) -> list[str]:
         options = allowed_next(current, "passed")
         if not options:
             raise ValueError(f"estado inalcanzable: {target}")
-        current = options[0]
+        current = target if target in options else options[0]
     return chain

@@ -15,7 +15,7 @@ Convertir `DEV.READY` en commits atómicos, push seguro, MR/PR draft y CI verde,
 | MR | Phase I | Crear/actualizar **una** MR/PR draft con `devkit-mr-description-generator` | R2 | Reconciliada por rama + work item; ID/URL registrados |
 | CI_MONITOR | (nuevo) | Observa pipeline correlacionado con MR+SHA | R0 | Estado y evidencias del pipeline guardados |
 | CI_REPAIR | (nuevo) | Clasifica y repara fallos de código | R1/R2 | Ver §4 |
-| READY | — | `INT.READY` | — | CI requerida verde, MR actualizada, sin pendientes |
+| READY | — | `INT.READY` | — | CI requerida verde, MR actualizada, sin pendientes. Tras QA, `INT.COMMIT` exige que el código coincida con el informe de QA |
 | (opcional) WORK_ITEM_TRANSITION | (nuevo) | Cambiar estado de la US | R3 | Aprobación exacta |
 
 ## 3. Puertos y adaptadores

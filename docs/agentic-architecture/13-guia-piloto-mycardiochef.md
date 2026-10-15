@@ -25,7 +25,7 @@ Crea `.devkit/environments/dev.yaml` con `provider: gitlab|github`, el proyecto/
 - Anota: fases donde el runtime discrepó del ciclo legado y falsos bloqueos.
 
 ## 3. Fase runtime (2.ª US)
-`devtools config set-mode runtime`. Flujo: INIT → DEV → INT → QA con las skills `devkit-run-*`. Las decisiones humanas (aprobación del plan, LOW/smells, MR) siguen siendo manuales.
+`devtools config set-mode runtime`. Flujo: INIT → DEV → QA → INT con las skills `devkit-run-*`. Las decisiones humanas (aprobación del plan, LOW/smells, MR) siguen siendo manuales.
 
 ## 4. Qué medir
 Tiempo por fase, ciclos de corrección, gates fallidos y su causa, bloqueos por política, reintentos de CI, % de escenarios de `devtools eval run` (debe ser 100 %).

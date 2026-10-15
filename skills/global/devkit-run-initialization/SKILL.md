@@ -60,8 +60,10 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 6. **BASELINE:** `devtools baseline run --evidence`; separa fallos preexistentes de regresiones.
 7. **CONTEXT:** `devtools context build --evidence`; respeta reglas de acceso y redacta secretos. Además, lee el índice y las referencias documentales configuradas, y adjunta evidencia independiente `documentation_context`. Ambos gates (`project_context` y `documentation_context`) son obligatorios.
 7b. **BRANCH (tras CONTEXT, antes de redactar el plan):** toma el identificador textual de la US (por ejemplo `US-05`) del título/contenido de la historia resuelta, no del IID del tracker (por ejemplo `22`). Si no está explícito o hay ambigüedad, pregunta al usuario y no crees la rama hasta confirmarlo. Propón `feature/<US-textual>-<slug-del-título>` y, con aprobación explícita, ejecuta `devtools run branch <run_id> --us-key <US-textual> --slug <título> [--base <rama>]`. El CLI rechaza IID numéricos como `--us-key`. Crea la rama desde la base local (sin push, árbol limpio), la asocia al run y la deshace si falla. `INIT.PLAN` no se cierra en una rama protegida.
-8. **PLAN:** redactar el plan JSON v2 y ejecutar `devtools plan validate --evidence`; luego
+8. **PLAN:** redactar el plan JSON v2 **incluyendo el plan de pruebas** (`test_cards`: una ficha por caso, trazable a AC) y ejecutar `devtools plan validate --evidence`; luego
    `devtools plan request-approval <run_id>`. La aprobación la da la persona en el chat: preséntale el plan, espera su sí y registra con `devtools run grant <run> <ap-id> --user-message "<su mensaje literal>"`. Si el proyecto declara `agent.approval_channel: terminal`, debe ejecutar ella `devtools run approve`.
+   - **Ficha de prueba** (`test_cards[]`): `id`, `title`, `ac_refs`, `layer` (unit|integration|ui_component|screenshot|e2e), `automation` (`full` sin intervención, `assisted` con acción de usuario, `manual`), `device` (none|emulator|physical), `steps[]` (`action`: launch/tap/swipe/text/keyevent/layout/wait/capture; `assert`: layout_contains/layout_absent/logcat_contains/logcat_absent con `expect`; `user_action`: `instruction`, `timeout_s`, `signal{source: logcat|layout, pattern}`), `evidence[]` (logcat, screenshot, layout, trace), `requires[]` (p. ej. `nfc` exige `device: physical`) y `regression_candidate`. Las fichas son el contrato de QA y la base de la regresión futura.
+   - Si el plan tiene alguna ficha `full`, QA será obligatoria; `devtools plan request-approval` lo registra en el run. Las fichas `assisted` (acercar una tarjeta NFC, etc.) llevan en el propio paso la instrucción para la persona y la señal que confirma que la hizo.
 9. **Skills remotas (opcional):** `devtools skills resolve <run_id> --origin <origen>`; exit 2 = scripts nuevos a revisar.
 
 Tras cada step: `devtools run checkpoint <run_id> --result result.json` y devuelve al orquestador el
@@ -73,7 +75,7 @@ largas que requieran aviso previo al usuario.
 ## Expected outputs
 
 - Evidencias por gate y artefactos en `.devkit/runs/<run_id>/artifacts/`.
-- Plan validado con su hash y solicitud de aprobación registrada.
+- Plan validado (con plan de pruebas y fichas) con su hash y solicitud de aprobación registrada.
 - Éxito: el run llega a `INIT.READY` tras la aprobación; fallo: step `BLOCKED` con causa.
 - Al llegar a `INIT.READY`, resume la US y el plan y espera aprobación explícita antes de iniciar DEV.
   Autopilot no sustituye esa aprobación.

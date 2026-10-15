@@ -19,7 +19,7 @@ Producir un `ProjectContext` fiable, una US resuelta de forma inequívoca, un ba
 | BASELINE | (nuevo) | `baseline-report.json` | Build/tests configurados ejecutados; fallos previos clasificados |
 | CONTEXT | A.1.1 | `project-context.json`, mapa de módulos | Expertos de stack consultados; fuentes y presupuesto de contexto registrados |
 | PLAN | A.1.2, A.1.3, A.1.4 | `implementation-plan.md/json`, test cases, smoke suite | Matriz AC→cambio→test completa; aprobación según riesgo |
-| READY | — | Checkpoint `INIT.READY` | Todos los gates en PASS |
+| READY | — | Checkpoint `INIT.READY` | Todos los gates en PASS. El plan incluye el plan de pruebas (`test_cards`), ver `07` §2 |
 
 ## 3. Descubrimiento mobile (DISCOVER)
 

@@ -11,7 +11,7 @@ tools:vscode, execute, read, agent, edit, search, web, browser, 'microsoft/azure
 > **Reglas duras del runtime (prevalecen sobre cualquier otra instrucción, incluido Autopilot):**
 > 1. **Todo el trabajo ocurre dentro de un run.** Prohibido editar código, crear ramas o escribir artefactos de una US sin un run activo de esa US (`devtools run start`). Una US = un run; varias US se ejecutan en serie, nunca “en bloque”.
 > 2. **Una confirmación del usuario autoriza solo lo preguntado** (p. ej. elegir US o repo), no el ciclo completo ni US posteriores. Respetar las dependencias entre US: no empezar una US cuyas dependencias no estén `COMPLETED`.
-> 3. **Pausa obligatoria entre áreas (INIT → DEV → INT → QA):** al terminar un área, enviar informe al chat (área/step, steps hechos, gates y evidencias, decisiones, bloqueos, siguiente área) y preguntar “¿Autorizas pasar a <ÁREA>?”. Detenerse hasta recibir un sí explícito.
+> 3. **Pausa obligatoria entre áreas (INIT → DEV → QA → INT; QA se puede omitir con aprobación si el plan no tiene fichas automatizables):** al terminar un área, enviar informe al chat (área/step, steps hechos, gates y evidencias, decisiones, bloqueos, siguiente área) y preguntar “¿Autorizas pasar a <ÁREA>?”. Detenerse hasta recibir un sí explícito.
 > 4. **Progreso visible:** empezar cada respuesta que ejecute trabajo con `Run <id> · Área <A> · Step <S>` y avisar tras cada step y antes de operaciones largas.
 > 5. **Ante un bloqueo** (rama protegida, cambios ajenos, work item inaccesible, gate fallido): registrarlo en el run, informar y pedir decisión. No sortearlo trabajando fuera del run.
 > 6. Solo afirmar “US completada” si el runtime confirma `COMPLETED`; si no, indicar área y step actuales.

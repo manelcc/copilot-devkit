@@ -6,9 +6,18 @@
 
 Verificar el comportamiento de la US con una estrategia basada en riesgo y trazable a los AC, ejecutarla en los entornos configurados, clasificar fallos y proponer la regresión permanente.
 
-## 2. Decisión de diseño D-QA-1
+## 2. Decisión de diseño D-QA-2 (sustituye a D-QA-1)
 
-Hoy E2E/smoke (F, G) se ejecutan antes de los commits y dependen de confirmación humana. En el diseño objetivo QA va tras INTEGRATION para ejecutar sobre build/SHA concretos. **Se conserva un smoke local mínimo en DEV.GATES** (1–2 casos críticos) y se mueve E2E/regresión a QA. **Aprobada** (ADR-008).
+Orden de áreas: **INIT → DEV → QA → INT**. QA verifica el código ya implementado y su informe es lo que habilita INT. Se conserva un smoke local mínimo en DEV.GATES.
+
+- **Plan de pruebas en INIT**: el plan incluye `test_cards` (fichas trazables a AC; esquema en `cli-tools/devtools/runtime/testcards.py`). Capas `unit|integration|ui_component|screenshot|e2e`; automatización `full|assisted|manual`; dispositivo `none|emulator|physical`; pasos `action|assert|user_action`; evidencias `logcat|screenshot|layout|trace`. Las fichas son la base de la regresión futura (`regression_candidate`).
+- **Acción de usuario** (p. ej. acercar una tarjeta NFC): paso `user_action` con instrucción, `timeout_s` y `signal` (logcat/layout) que confirma que se hizo. `requires: [nfc]` obliga a `device: physical` (supuesto: el emulador no soporta NFC; sin verificar con documentación oficial).
+- **QA obligatoria u omitible**: al pedir la aprobación del plan se calcula `qa_policy.required` (hay alguna ficha `full`). Desde `DEV.READY` la persona decide: `QA.PLAN` o `INT.COMMIT`. Diferir QA (lote de varias US/fixes) usa `devtools run request-area-approval --skip-qa --reason ...` (hash DEV→INT distinto de DEV→QA); si `required`, exige además aprobación `qa_waiver`.
+- **Vínculo código-informe**: `devtools qa tree-hash` (hash del contenido frente a HEAD) se registra como `build_sha` del informe; `INT.COMMIT` rechaza el commit si el código cambió tras la QA.
+- **Ejecución**: `devtools qa run-cards` (Android: CLI `android`/adb; logcat con redacción, capturas, layout, traza Perfetto acotada) → `qa/raw-report.json` + `qa/report.md`. Las fichas `assisted` solo se ejecutan con `--assisted`, tras avisar a la persona en el chat.
+- **Trazas Perfetto y flags del CLI `android`: informativos, no bloqueantes.** Si la captura falla o el CLI no admite el parámetro, se anota en el informe como «Evidencia no capturada» y la ficha no falla por ello; solo logcat/layout/pasos y aserciones deciden el resultado.
+- **Adopción**: `--area qa --adopt` exige build, unit tests, clean code y arquitectura (ya no MR/CI verde).
+- Pendiente: QA por lote como run propio (hoy se difiere la QA de cada run con waiver; no hay comando de lote).
 
 ## 3. Steps
 

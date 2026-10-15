@@ -12,7 +12,7 @@ import click
 from devtools.commands.dev_cmd import _emit, _hash_of, _run_dir, _workdir
 from devtools.commands.init_cmd import _evidence_option, _project_option
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime import scm_git
+from devtools.runtime import qa, scm_git
 from devtools.runtime.cifailure import DEFAULT_MAX_REPAIR_CYCLES, RepairJournal, classify
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.git import GitPort
@@ -24,6 +24,7 @@ from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.units import UnitStore
 from devtools.runtime.workitem import load_gitlab_config, load_provider_environment
+from devtools.runtime.workspace import diff_hash
 
 DEFAULT_WAIT_SECONDS = 900
 POLL_SECONDS = 15
@@ -93,6 +94,8 @@ def commit_run(run_id: str, project_dir: Path, cwd: Path | None, evidence: bool)
             if existing:
                 commits.append({"unit": group["unit"], "sha": existing["ref"], "duplicate": True})
                 continue
+            if not commits or all(c.get("duplicate") for c in commits):
+                qa.assert_report_current(_run_dir(root, run_id), diff_hash(work, "HEAD"))
             message = f"feat({group['unit']}): {group['title'] or group['unit']}\n\nAC: {', '.join(group['ac_refs'])}"
             result = scm_git.commit_group(work, group, message)
             service.record_action(run_id, "commit", key, result["sha"], f"AC {group['ac_refs']}")

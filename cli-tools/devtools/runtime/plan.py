@@ -4,6 +4,8 @@ import hashlib
 import json
 from typing import Any
 
+from devtools.runtime import testcards
+
 SCHEMA_VERSION = 2
 RISK_LEVELS = ("low", "medium", "high")
 TEST_TYPES = ("unit", "integration", "e2e", "smoke", "manual")
@@ -94,6 +96,7 @@ def validate_plan(plan: Any, acceptance_criteria: list[str]) -> list[str]:
             problems.append(f"{ac}: ningún cambio lo implementa")
         if not covered_by_test[ac]:
             problems.append(f"{ac}: ningún test lo cubre")
+    problems.extend(testcards.validate_cards(plan.get("test_cards"), ac_ids))
     smoke = plan.get("smoke")
     if not isinstance(smoke, list) or not smoke:
         problems.append("smoke: al menos un test crítico")
@@ -127,4 +130,5 @@ def render_markdown(plan: dict[str, Any], work_item: dict[str, Any]) -> str:
     lines += ["", f"Smoke: {', '.join(map(str, plan['smoke']))}", "", "## 5. Risks", ""]
     lines += [f"- `{r['id']}` [{r['level']}] {r['description']} — mitigación: {r['mitigation']}" for r in plan["risks"]]
     lines += ["", "## 6. Rollback Plan", "", plan["rollback"], ""]
-    return "\n".join(lines)
+    cards_section = testcards.render_markdown(plan)
+    return "\n".join(lines) + (("\n" + cards_section) if cards_section else "")

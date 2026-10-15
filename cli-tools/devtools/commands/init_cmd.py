@@ -20,6 +20,7 @@ from devtools.runtime.inventory import build_inventory
 from devtools.runtime.migrate import init_config, migrate, set_mode
 from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
 from devtools.runtime.plan import plan_hash, render_markdown, validate_plan
+from devtools.runtime.testcards import qa_policy
 from devtools.runtime.redact import find_secrets, redact
 from devtools.runtime.service import RunService
 from devtools.runtime.skillsource import (
@@ -280,6 +281,7 @@ def plan_request_approval(project_dir: Path, run_id: str, plan_file: Path, work_
     try:
         approval = service.request_approval(run_id, "plan_approval", plan_hash(plan_data),
                                             f"Plan de la US {item.get('id')}: {item.get('title', '')}", ttl_hours)
+        service.set_qa_policy(run_id, {**qa_policy(plan_data), "plan_hash": plan_hash(plan_data)})
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     click.echo(f"Aprobación {approval['id']} {approval['status']}; caduca {approval['expires_at']}\n"

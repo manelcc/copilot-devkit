@@ -20,7 +20,7 @@ y sin repetir efectos externos al reanudar. `INT.READY` exige CI verde y merge v
 
 ## Trigger conditions
 
-- Hay un run en `INT` (tras `DEV.READY`) o se adopta una rama/MR existente.
+- Hay un run en `INT` (tras `QA.READY`, o tras `DEV.READY` con QA diferida y aprobada) o se adopta una rama/MR existente.
 - Un pipeline de CI falló y el run está en `INT.CI_REPAIR`.
 
 ## Non-trigger conditions

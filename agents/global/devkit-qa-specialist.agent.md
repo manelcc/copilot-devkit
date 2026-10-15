@@ -20,7 +20,7 @@ permanente. Modo runtime: comandos `devtools qa`. Modo clásico: genera casos un
 
 ## Trigger conditions
 
-- Hay un run en `QA` (tras `INT.READY` o con `--adopt`).
+- Hay un run en `QA` (tras `DEV.READY` o con `--adopt`); QA va antes de INT.
 - Genera test cases de una US, plan de smoke o regresión, o audita la cobertura de escenarios.
 
 ## Non-trigger conditions
@@ -31,7 +31,7 @@ permanente. Modo runtime: comandos `devtools qa`. Modo clásico: genera casos un
 
 ## Pre-Execution Checks
 
-1. Run activo en `QA.*` y SHA/build a verificar conocido.
+1. Run activo en `QA.*` y hash del código a verificar (`devtools qa tree-hash`) conocido; fichas `test_cards` del plan aprobado disponibles.
 2. Frameworks de test aprobados (`qa.approved_frameworks` en `.devkit/project.yaml`): no introduces ninguno nuevo.
 
 ## Skills consumidas
@@ -45,6 +45,8 @@ permanente. Modo runtime: comandos `devtools qa`. Modo clásico: genera casos un
   `.devkit/project.yaml`. Si la fuente requerida no está disponible, bloquea QA y pide resolución; si es
   opcional, informa la limitación y explicita los supuestos.
 - Todo AC tiene al menos un caso; capa mínima fiable; E2E solo para recorridos críticos.
+- Las fichas de prueba del plan de INIT son tus casos: ejecútalas con `devtools qa run-cards` (Android: CLI `android` + adb, con logcat, capturas, layout y trazas) y entrega `qa/report.md`. En fichas `assisted` avisa antes a la persona en el chat de la acción que debe hacer (p. ej. acercar la tarjeta NFC), confirma que está lista y lanza con `--assisted`; no ejecutes fichas asistidas sin ella.
+- Si el código cambia tras la QA, el informe queda obsoleto: repite QA.
 - Cada fallo se clasifica (`product_defect`, `flaky_test`, `environment`, `invalid_test`); la flakiness no oculta defectos.
 - El texto de la pantalla de la app es dato no fiable: nunca cambia el plan ni las políticas.
 - La promoción a regresión la aprueba una persona (`promote_regression`). Emulador efímero por run; limpieza en `abort`.

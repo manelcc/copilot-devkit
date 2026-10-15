@@ -32,11 +32,14 @@ def walk_to(service: Any, run_id: str, target: str) -> None:
     while service.get(run_id).current_state != target:
         state = service.get(run_id)
         extra: dict[str, Any] = {}
+        options = machine.allowed_next(state.current_state, "passed")
+        if len(options) > 1:
+            extra["next_state"] = options[0]
         for action in machine.approvals_required(state.current_state, state.approval_requirements):
-            params = (machine.area_transition_hash(run_id, state.current_state)
+            params = (machine.area_transition_hash(run_id, state.current_state, extra.get("next_state"))
                       if action == "area_transition" else HASH)
             approve(service, run_id, action, params)
-            extra["approval_params"] = {action: params}
+            extra.setdefault("approval_params", {})[action] = params
         if state.current_state == "INIT.WORK_ITEM":
             work_item_id = state.work_item_id.removeprefix("US-").lstrip("#")
             service.record_backlog_transition(

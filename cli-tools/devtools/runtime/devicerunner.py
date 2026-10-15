@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -15,6 +16,10 @@ DEFAULT_TIMEOUT = 120
 # (argv, timeout) -> (exit_code, stdout); sin shell. Inyectable para tests y para entornos sin herramientas.
 Exec = Callable[[list[str], int], tuple[int, str]]
 ADB_INPUT_ALLOWED = ("tap", "swipe", "text", "keyevent")
+_APP_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
+_TRACE_REMOTE = "/data/misc/perfetto-traces/devkit-trace.pftrace"
+_TRACE_CATEGORIES = ("sched", "freq", "idle", "am", "wm", "gfx", "view", "binder_driver", "input", "res")
+MAX_TRACE_SECONDS = 60
 _EMULATOR_STATE = "device.json"
 
 
@@ -94,6 +99,27 @@ class AndroidRunner(_Base):
         if kind not in ADB_INPUT_ALLOWED:
             raise PolicyViolation(f"adb shell input '{kind}' no permitido (lista blanca: {list(ADB_INPUT_ALLOWED)})")
         self._do(["adb", "-s", device, "shell", "input", kind, *args])
+
+    def launch(self, device: str, app_id: str) -> None:
+        if not _APP_ID_RE.match(app_id):
+            raise PolicyViolation(f"applicationId inválido: {app_id!r}")
+        self._do(["adb", "-s", device, "shell", "monkey", "-p", app_id, "-c", "android.intent.category.LAUNCHER", "1"])
+
+    def clear_logcat(self, device: str) -> None:
+        self._do(["adb", "-s", device, "logcat", "-c"])
+
+    def logcat(self, device: str) -> str:
+        """Volcado del buffer actual de logcat, con secretos ocultos."""
+        return redact(self._do(["adb", "-s", device, "logcat", "-d", "-v", "threadtime"]))[0]
+
+    def collect_trace(self, device: str, destination: Path, seconds: int = 10) -> Path:
+        """Traza Perfetto de duración acotada; se descarga a `destination` (no se redacta: es binaria)."""
+        window = max(1, min(int(seconds), MAX_TRACE_SECONDS))
+        self._do(["adb", "-s", device, "shell", "perfetto", "-o", _TRACE_REMOTE, "-t", f"{window}s",
+                  *_TRACE_CATEGORIES], timeout=window + 60)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        self._do(["adb", "-s", device, "pull", _TRACE_REMOTE, str(destination)])
+        return destination
 
     def teardown(self, device: str) -> None:
         self._do(["android", "emulator", "stop", device])

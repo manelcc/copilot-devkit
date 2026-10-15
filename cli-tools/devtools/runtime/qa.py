@@ -53,19 +53,41 @@ def select_layer(text: str, ui_touched: bool, critical: bool, approved: dict[str
     raise PolicyViolation("ningún framework de test aprobado para este caso: configura qa.approved_frameworks")
 
 
+def _cases_from_cards(cards: list[dict[str, Any]], approved: dict[str, str],
+                      units_by_ac: dict[str, list[str]]) -> list[dict[str, Any]]:
+    cases = []
+    for card in cards:
+        layer = card["layer"]
+        if layer not in approved:
+            raise PolicyViolation(f"ficha {card['id']}: ningún framework aprobado para la capa {layer}")
+        cases.append({"id": card["id"], "ac_refs": list(card["ac_refs"]), "title": str(card["title"])[:120],
+                      "layer": layer, "framework": approved[layer], "critical": layer == "e2e",
+                      "automation": card["automation"], "device": card["device"], "card": True,
+                      "units": sorted({u for ac in card["ac_refs"] for u in units_by_ac.get(ac, [])})})
+    return cases
+
+
 def build_plan(acceptance: list[dict[str, str]], units: list[dict[str, Any]], approved: dict[str, str],
-               ui_touched: bool, build_sha: str) -> dict[str, Any]:
-    """Un caso por AC como mínimo; el riesgo sube con palabras sensibles y se justifica en el plan."""
+               ui_touched: bool, build_sha: str, cards: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Un caso por AC como mínimo; las fichas del plan de INIT son casos y los AC sin ficha se derivan.
+
+    El riesgo sube con palabras sensibles y se justifica en el plan. `build_sha` es el hash del árbol
+    probado: INT debe comprobar que no ha cambiado.
+    """
     if not acceptance:
         raise ValidationError(["sin criterios de aceptación: no se puede planificar QA"])
     units_by_ac: dict[str, list[str]] = {}
     for unit in units:
         for ref in unit.get("ac_refs", []):
             units_by_ac.setdefault(str(ref), []).append(unit["id"])
-    cases, risks = [], []
+    cases, risks = _cases_from_cards(cards or [], approved, units_by_ac), []
+    carded = {ref for case in cases for ref in case["ac_refs"]}
     for ac in acceptance:
         ac_id, text = str(ac["id"]), str(ac.get("text", ""))
         risky = bool(_RISK_WORDS.search(text))
+        if ac_id in carded:
+            risks.append({"ac": ac_id, "level": "high" if risky else "normal", "why": "cubierto por fichas del plan"})
+            continue
         layer, framework = select_layer(text, ui_touched, False, approved)
         cases.append({"id": f"TC-{ac_id}", "ac_refs": [ac_id], "title": text[:120], "layer": layer,
                       "framework": framework, "critical": risky, "units": units_by_ac.get(ac_id, [])})
@@ -176,6 +198,20 @@ def blocking_failures(report: dict[str, Any]) -> list[str]:
 
 
 # -- WP-07.8: defectos y propuesta de regresión ----------------------------------------------------
+
+def assert_report_current(run_dir: Path, current_hash: str) -> None:
+    """INT no debe integrar código distinto del que se probó: el informe se liga al hash del diff.
+
+    Solo se exige cuando el informe usa un hash de contenido (`sha256:...`, de `qa tree-hash`).
+    """
+    path = Path(run_dir) / "qa" / "execution-report.json"
+    if not path.is_file():
+        return
+    tested = str(read_json(path, "informe de QA").get("build_sha", ""))
+    if tested.startswith("sha256:") and tested != current_hash:
+        raise PolicyViolation(
+            "el código cambió después de la QA (informe obsoleto): repite QA o aprueba saltarla desde DEV.READY")
+
 
 def defect_markdown(case: dict[str, Any], report: dict[str, Any], run_id: str) -> str:
     steps = [f"{i}. `{cmd}`" for i, cmd in enumerate(case.get("commands", []), start=1)] or ["1. (sin comandos registrados)"]

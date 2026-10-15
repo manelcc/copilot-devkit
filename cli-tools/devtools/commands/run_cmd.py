@@ -364,20 +364,32 @@ def request_approval_cmd(
 @run.command("request-area-approval")
 @click.argument("run_id")
 @click.option("--reason", default="", help="Resumen del informe de área mostrado al usuario.")
+@click.option("--skip-qa", is_flag=True, help="Solo en DEV.READY: salta a INT sin QA (diferida o renunciada).")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
-def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, as_json: bool) -> None:
-    """Solicita la aprobación humana para pasar al área siguiente (se usa en INIT/DEV/INT.READY)."""
+def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, skip_qa: bool, as_json: bool) -> None:
+    """Solicita la aprobación humana para pasar al área siguiente (se usa en INIT/DEV/QA/INT.READY)."""
     service = _service(ctx)
     try:
         state = service.get(run_id)
         if "area_transition" not in machine.approvals_required(state.current_state, state.approval_requirements):
             raise click.ClickException(f"el step {state.current_state} no exige aprobación de cambio de área")
-        params = machine.area_transition_hash(run_id, state.current_state)
+        target = machine.QA_SKIP_TARGET if skip_qa else None
+        if skip_qa and state.current_state != "DEV.READY":
+            raise click.ClickException("--skip-qa solo aplica en DEV.READY")
+        if skip_qa and not reason.strip():
+            raise click.ClickException("saltar QA requiere --reason (motivo del diferimiento o la renuncia)")
+        params = machine.area_transition_hash(run_id, state.current_state, target)
         approval = service.request_approval(run_id, "area_transition", params, reason)
+        if skip_qa and (state.qa_policy or {}).get("required"):
+            waiver = service.request_approval(run_id, machine.QA_WAIVER_ACTION, params, reason)
+            click.echo(f"El plan tiene fichas automatizables: renuncia {waiver['id']} ({machine.QA_WAIVER_ACTION}) "
+                       f"{waiver['status']}; también requiere `run grant`.")
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
-    approval = {**approval, "approval_params": {"area_transition": params}}
+    approval = {**approval, "approval_params": {"area_transition": params,
+                                                **({machine.QA_WAIVER_ACTION: params}
+                                                   if skip_qa and (state.qa_policy or {}).get("required") else {})}}
     _emit(approval, as_json,
           f"Aprobación {approval['id']} (area_transition) {approval['status']}; caduca {approval['expires_at']}\n"
           f"approval_params del checkpoint: {json.dumps(approval['approval_params'])}\n"
