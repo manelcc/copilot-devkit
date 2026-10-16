@@ -9,7 +9,7 @@ from .errors import ValidationError
 from .git import GitPort
 
 MAX_SLUG = 40
-_USER_STORY_KEY_RE = re.compile(r"^US-\d+(?:-[A-Za-z0-9]+)*$", re.IGNORECASE)
+_USER_STORY_KEY_RE = re.compile(r"^US-\d+[A-Za-z]?(?:-[A-Za-z0-9]+)*$", re.IGNORECASE)
 
 
 def _slug(text: str) -> str:

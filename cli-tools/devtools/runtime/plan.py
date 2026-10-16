@@ -53,7 +53,7 @@ def _refs(item: dict[str, Any], field: str, where: str, valid: set[str], problem
     return [r for r in refs if r in valid]
 
 
-def validate_plan(plan: Any, acceptance_criteria: list[str]) -> list[str]:
+def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, Any] | None = None) -> list[str]:
     """Matriz AC → cambio → test → riesgo completa. Devuelve los problemas (vacío = plan trazable)."""
     problems: list[str] = []
     if not isinstance(plan, dict):
@@ -96,7 +96,7 @@ def validate_plan(plan: Any, acceptance_criteria: list[str]) -> list[str]:
             problems.append(f"{ac}: ningún cambio lo implementa")
         if not covered_by_test[ac]:
             problems.append(f"{ac}: ningún test lo cubre")
-    problems.extend(testcards.validate_cards(plan.get("test_cards"), ac_ids))
+    problems.extend(testcards.validate_cards(plan.get("test_cards"), ac_ids, flows))
     smoke = plan.get("smoke")
     if not isinstance(smoke, list) or not smoke:
         problems.append("smoke: al menos un test crítico")

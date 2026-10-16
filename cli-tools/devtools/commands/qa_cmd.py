@@ -11,7 +11,7 @@ import yaml
 from devtools.commands.dev_cmd import _emit, _run_dir, _workdir
 from devtools.commands.init_cmd import _evidence_option, _project_option
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime import cardexec, gates, journey as journeys, qa, testcards
+from devtools.runtime import cardexec, catalog, gates, journey as journeys, qa, testcards
 from devtools.runtime.devicerunner import runner_for
 from devtools.runtime.errors import DevkitRuntimeError
 from devtools.runtime.store import FileStateStore
@@ -45,16 +45,34 @@ def _acceptance(path: Path) -> list[dict[str, str]]:
     return data
 
 
-def _cards(path: Path, acceptance_ids: set[str] | None = None) -> list[dict[str, Any]]:
-    """Fichas del plan de INIT validadas; falla si no hay o son inválidas."""
+def _cards(path: Path, project_dir: Path, acceptance_ids: set[str] | None = None) -> list[dict[str, Any]]:
+    """Fichas del plan de INIT validadas y con los flujos del catálogo expandidos; falla si no hay o son inválidas."""
     plan = qa.read_json(path, "plan con fichas")
     cards = plan.get("test_cards") if isinstance(plan, dict) else None
     ids = acceptance_ids if acceptance_ids is not None else {
         ref for c in cards or [] if isinstance(c, dict) for ref in c.get("ac_refs", []) if isinstance(ref, str)}
-    problems = testcards.validate_cards(cards, ids)
+    try:
+        flows = catalog.load_flows(project_dir)
+    except catalog.CatalogError as exc:
+        raise click.ClickException(str(exc)) from exc
+    problems = testcards.validate_cards(cards, ids, flows)
     if problems or not cards:
         raise click.ClickException("fichas inválidas o ausentes:\n" + "\n".join(f"- {p}" for p in problems or ["sin test_cards"]))
-    return cards
+    return testcards.expand_cards(cards, flows)
+
+
+def _regression_cards(project_dir: Path, taken: set[str]) -> list[dict[str, Any]]:
+    """Fichas de regresión del catálogo con flujos expandidos; las que repiten un id del plan se omiten."""
+    try:
+        flows, cards = catalog.load_flows(project_dir), catalog.load_cards(project_dir)
+    except catalog.CatalogError as exc:
+        raise click.ClickException(str(exc)) from exc
+    chosen = [c for cid, c in cards.items() if cid not in taken]
+    for card in chosen:
+        problems = testcards.validate_cards([card], set(card["ac_refs"]), flows)
+        if problems:
+            raise click.ClickException(f"ficha de catálogo {card['id']} inválida:\n" + "\n".join(f"- {p}" for p in problems))
+    return testcards.expand_cards(chosen, flows)
 
 
 _framework_option = click.option("--framework", "frameworks", multiple=True, help="capa=framework aprobado.")
@@ -85,7 +103,7 @@ def plan_cmd(run_id: str, acceptance_file: Path, build_sha: str, ui: bool, cards
         acs = _acceptance(acceptance_file)
         units = UnitStore(run_dir).load() if UnitStore(run_dir).exists() else []
         approved = _approved(root, frameworks)
-        cards = _cards(cards_file, {str(a["id"]) for a in acs}) if cards_file else None
+        cards = _cards(cards_file, root, {str(a["id"]) for a in acs}) if cards_file else None
         plan = qa.build_plan(acs, units, approved, ui, build_sha, cards)
         problems = qa.validate_matrix(plan, [str(a["id"]) for a in acs], approved)
         qa.write_json(qa.qa_dir(run_dir) / "test-plan.json", plan)
@@ -154,13 +172,17 @@ def tree_hash_cmd(run_id: str, cwd: Path | None, project_dir: Path) -> None:
 @click.option("--merge", "merge_file", type=click.Path(dir_okay=False, path_type=Path), default=None,
               help="Informe crudo con los casos ejecutados fuera (unit/integración): se añaden.")
 @click.option("--trace-seconds", default=cardexec.DEFAULT_TRACE_S, show_default=True, type=click.IntRange(1, 60))
+@click.option("--regression", is_flag=True, help="Añade las fichas de regresión del catálogo del proyecto.")
 @_project_option
 def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build_sha: str, os_name: str, seed: str,
                   only: tuple[str, ...], assisted: bool, merge_file: Path | None, trace_seconds: int,
-                  project_dir: Path) -> None:
+                  regression: bool, project_dir: Path) -> None:
     """Ejecuta las fichas en el dispositivo, captura evidencias y escribe `qa/raw-report.json` y `qa/report.md`."""
     run_dir = _run_dir(project_dir.resolve(), run_id)
-    runnable, skipped = cardexec.select_cards(_cards(cards_file), only, assisted)
+    cards = _cards(cards_file, project_dir.resolve())
+    if regression:
+        cards += _regression_cards(project_dir.resolve(), {c["id"] for c in cards})
+    runnable, skipped = cardexec.select_cards(cards, only, assisted)
     qdir = qa.qa_dir(run_dir)
 
     def notify(instruction: str, timeout: int) -> None:
@@ -343,3 +365,54 @@ def device_teardown(run_id: str, project_dir: Path) -> None:
     from devtools.runtime.devicerunner import cleanup_pending
     result = cleanup_pending(_run_dir(project_dir.resolve(), run_id))
     click.echo(json.dumps(result) if result else "sin dispositivo pendiente")
+
+
+@qa_group.group("catalog")
+def catalog_group() -> None:
+    """Catálogo de pruebas del proyecto (`.devkit/testcards/`): flujos reutilizables y fichas de regresión."""
+
+
+@catalog_group.command("list")
+@_project_option
+def catalog_list(project_dir: Path) -> None:
+    """Lista flujos (con sus params) y fichas de regresión del catálogo."""
+    try:
+        flows, cards = catalog.load_flows(project_dir.resolve()), catalog.load_cards(project_dir.resolve())
+    except catalog.CatalogError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps({
+        "flows": [{"id": i, "title": f.get("title"), "params": f.get("params", [])} for i, f in flows.items()],
+        "cards": [{"id": i, "title": c.get("title"), "automation": c.get("automation"), "ac_refs": c.get("ac_refs")}
+                  for i, c in cards.items()]}, indent=2, ensure_ascii=False))
+
+
+@catalog_group.command("add-flow")
+@click.argument("flow_file", type=click.Path(dir_okay=False, exists=True, path_type=Path))
+@click.option("--overwrite", is_flag=True)
+@_project_option
+def catalog_add_flow(flow_file: Path, overwrite: bool, project_dir: Path) -> None:
+    """Registra un flujo reutilizable (login, crear reserva…) desde un JSON."""
+    try:
+        target = catalog.add_flow(project_dir.resolve(), qa.read_json(flow_file, "flujo"), overwrite)
+    except (catalog.CatalogError, DevkitRuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Flujo registrado en {target}")
+
+
+@catalog_group.command("promote")
+@click.option("--plan", "plan_file", type=click.Path(dir_okay=False, exists=True, path_type=Path), required=True)
+@click.option("--card", "card_id", required=True, help="Id de la ficha del plan a promover.")
+@click.option("--as", "new_id", default=None, help="Id en el catálogo (por defecto, el mismo).")
+@click.option("--overwrite", is_flag=True)
+@_project_option
+def catalog_promote(plan_file: Path, card_id: str, new_id: str | None, overwrite: bool, project_dir: Path) -> None:
+    """Promueve una ficha del plan a regresión del proyecto. Pide antes el sí de la persona en el chat."""
+    plan = qa.read_json(plan_file, "plan")
+    card = next((c for c in plan.get("test_cards") or [] if isinstance(c, dict) and c.get("id") == card_id), None)
+    if card is None:
+        raise click.ClickException(f"el plan no tiene la ficha {card_id!r}")
+    try:
+        target = catalog.promote_card(project_dir.resolve(), card, new_id, overwrite)
+    except catalog.CatalogError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Ficha promovida a regresión en {target}")

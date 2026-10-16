@@ -5,6 +5,7 @@ Cada ficha produce un caso compatible con `qa.validate_report`, con la evidencia
 """
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -59,6 +60,8 @@ class CardExecutor:
     def _step(self, step: dict[str, Any], index: int, case: dict[str, Any], case_dir: Path) -> None:
         kind = step["kind"]
         record = {"index": index, "kind": kind, "status": "passed"}
+        if step.get("flow"):
+            record["flow"] = step["flow"]
         case["steps"].append(record)
         try:
             if kind == "action":
@@ -74,6 +77,8 @@ class CardExecutor:
     def _action(self, step: dict[str, Any], index: int, case: dict[str, Any], case_dir: Path) -> None:
         do, args = step["do"], [str(a) for a in step.get("args", [])]
         case["commands"].append(" ".join([do, *args]))
+        if do == "text":
+            args = [self._resolve_env(a) for a in args]
         if do == "launch":
             self._runner.launch(self._device, self._app_id)
         elif do in ("tap", "swipe", "text", "keyevent"):
@@ -85,6 +90,16 @@ class CardExecutor:
         elif do == "capture":
             destination = self._runner.capture(self._device, case_dir / f"step{index}.png")
             case["artifacts"].append(str(destination))
+
+    @staticmethod
+    def _resolve_env(value: str) -> str:
+        """`env:NOMBRE` se resuelve al ejecutar (credenciales de prueba); en el informe queda sin resolver."""
+        if not value.startswith("env:"):
+            return value
+        resolved = os.environ.get(value[4:])
+        if resolved is None:
+            raise _StepFailure(f"falta la variable de entorno {value[4:]} para el paso de texto", "environment")
+        return resolved
 
     def _assert(self, step: dict[str, Any], case: dict[str, Any]) -> None:
         check, expect = step["check"], step["expect"]

@@ -27,7 +27,7 @@ flowchart TD
 
 ## Template oficial (obligatorio)
 
-- `/Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-architecture-report.md`
+- `assets/report-template-clean-architecture.md`
 - Sin template accesible no se emite informe.
 
 ## Rule files

@@ -78,7 +78,7 @@ def test_trace_evidence_is_collected(tmp_path):
 
 
 def test_select_cards_skips_non_device_manual_and_unattended_assisted():
-    cards = [card(id="A"), card(id="B", device="none", layer="unit"),
+    cards = [card(id="A"), card(id="B", device="none", layer="integration"),
              card(id="C", automation="assisted", device="physical", steps=card()["steps"] + [NFC_STEP]),
              card(id="D", automation="manual", device="physical")]
     runnable, skipped = cardexec.select_cards(cards, (), allow_assisted=False)

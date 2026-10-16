@@ -7,16 +7,18 @@ from __future__ import annotations
 
 from typing import Any
 
-LAYERS = ("unit", "integration", "ui_component", "screenshot", "e2e")
+# `unit` no es una capa de ficha: los tests unitarios son el gate de calidad de DEV.
+LAYERS = ("integration", "ui_component", "screenshot", "e2e")
 AUTOMATION = ("full", "assisted", "manual")
-DEVICES = ("none", "emulator", "physical")
-STEP_KINDS = ("action", "assert", "user_action")
+# `any`: emulador o dispositivo físico, se elige al ejecutar.
+DEVICES = ("none", "any", "emulator", "physical")
+STEP_KINDS = ("action", "assert", "user_action", "use")
+MAX_FLOW_DEPTH = 3
+INPUT_ACTIONS = ("tap", "swipe", "text", "keyevent")
 ACTIONS = ("launch", "tap", "swipe", "text", "keyevent", "layout", "wait", "capture")
 ASSERTS = ("layout_contains", "layout_absent", "logcat_contains", "logcat_absent", "screen_matches")
 EVIDENCE = ("logcat", "screenshot", "layout", "trace")
 SIGNAL_SOURCES = ("logcat", "layout")
-# Capacidades de hardware que el emulador no cubre: exigen dispositivo físico.
-PHYSICAL_ONLY = ("nfc",)
 MAX_USER_ACTION_TIMEOUT_S = 600
 
 
@@ -25,15 +27,26 @@ def _text(item: dict[str, Any], key: str, where: str, problems: list[str]) -> No
         problems.append(f"{where}.{key}: obligatorio")
 
 
-def _check_step(step: Any, where: str, problems: list[str]) -> str | None:
+def _check_step(step: Any, where: str, problems: list[str], flows: dict[str, Any] | None = None) -> str | None:
     if not isinstance(step, dict):
         problems.append(f"{where}: debe ser un objeto")
         return None
     kind = step.get("kind")
+    if "description" in step and not isinstance(step["description"], str):
+        problems.append(f"{where}.description: debe ser texto")
     if kind not in STEP_KINDS:
         problems.append(f"{where}.kind: debe ser uno de {list(STEP_KINDS)}")
     elif kind == "action" and step.get("do") not in ACTIONS:
         problems.append(f"{where}.do: debe ser uno de {list(ACTIONS)}")
+    elif kind == "action" and step["do"] in INPUT_ACTIONS and not step.get("args"):
+        problems.append(f"{where}.args: '{step['do']}' necesita argumentos (coordenadas, texto o tecla)")
+    elif kind == "action" and step["do"] in INPUT_ACTIONS and not str(step.get("description", "")).strip():
+        problems.append(f"{where}.description: di qué se toca o escribe (p. ej. 'Pulsar Reservar')")
+    elif kind == "use":
+        if not isinstance(step.get("flow"), str) or not step["flow"].strip():
+            problems.append(f"{where}.flow: id del flujo reutilizable")
+        if not isinstance(step.get("params", {}), dict):
+            problems.append(f"{where}.params: objeto nombre → valor")
     elif kind == "assert":
         if step.get("check") not in ASSERTS:
             problems.append(f"{where}.check: debe ser uno de {list(ASSERTS)}")
@@ -47,12 +60,23 @@ def _check_step(step: Any, where: str, problems: list[str]) -> str | None:
         if not isinstance(signal, dict) or signal.get("source") not in SIGNAL_SOURCES \
                 or not isinstance(signal.get("pattern"), str) or not signal["pattern"].strip():
             problems.append(f"{where}.signal: requiere source ({list(SIGNAL_SOURCES)}) y pattern")
+    if kind == "use" and flows is not None and isinstance(step.get("flow"), str):
+        flow = flows.get(step["flow"])
+        if flow is None:
+            problems.append(f"{where}.flow: el flujo {step['flow']!r} no existe en el catálogo (.devkit/testcards/flows)")
+        else:
+            missing = sorted(set(flow.get("params", [])) - set(step.get("params") or {}))
+            if missing:
+                problems.append(f"{where}.params: faltan {missing} para el flujo {step['flow']!r}")
     return kind if isinstance(kind, str) else None
 
 
-def _check_card(card: dict[str, Any], index: int, ac_ids: set[str], problems: list[str]) -> None:
+def _check_card(card: dict[str, Any], index: int, ac_ids: set[str], problems: list[str],
+                flows: dict[str, Any] | None = None) -> None:
     where = f"test_cards[{index}]"
     _text(card, "title", where, problems)
+    if card.get("layer") == "unit":
+        problems.append(f"{where}.layer: los tests unitarios no son fichas (los cubre el gate de DEV)")
     for key, options in (("layer", LAYERS), ("automation", AUTOMATION), ("device", DEVICES)):
         if card.get(key) not in options:
             problems.append(f"{where}.{key}: debe ser uno de {list(options)}")
@@ -61,11 +85,19 @@ def _check_card(card: dict[str, Any], index: int, ac_ids: set[str], problems: li
         problems.append(f"{where}.ac_refs: lista no vacía de ids")
     elif set(refs) - ac_ids:
         problems.append(f"{where}.ac_refs: referencias inexistentes {sorted(set(refs) - ac_ids)}")
+    pre = card.get("preconditions", [])
+    if not isinstance(pre, list) or not all(isinstance(r, str) for r in pre):
+        problems.append(f"{where}.preconditions: lista de textos")
     steps = card.get("steps")
     if not isinstance(steps, list) or not steps:
         problems.append(f"{where}.steps: lista obligatoria y no vacía")
         steps = []
-    kinds = [_check_step(step, f"{where}.steps[{n}]", problems) for n, step in enumerate(steps)]
+    kinds = [_check_step(step, f"{where}.steps[{n}]", problems, flows) for n, step in enumerate(steps)]
+    if "use" in kinds and flows is not None:
+        try:
+            kinds = [step.get("kind") for step in _expand_steps(steps, flows, 0, ())]
+        except (ValueError, KeyError, TypeError) as exc:
+            problems.append(f"{where}.steps: {exc}")
     if "assert" not in kinds and steps:
         problems.append(f"{where}.steps: al menos una aserción")
     has_user = "user_action" in kinds
@@ -79,8 +111,6 @@ def _check_card(card: dict[str, Any], index: int, ac_ids: set[str], problems: li
     requires = card.get("requires", [])
     if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
         problems.append(f"{where}.requires: lista de capacidades")
-    elif set(requires) & set(PHYSICAL_ONLY) and card.get("device") != "physical":
-        problems.append(f"{where}.device: {sorted(set(requires) & set(PHYSICAL_ONLY))} exige dispositivo físico")
     evidence = card.get("evidence", [])
     if not isinstance(evidence, list) or not set(evidence) <= set(EVIDENCE):
         problems.append(f"{where}.evidence: valores válidos {list(EVIDENCE)}")
@@ -88,7 +118,7 @@ def _check_card(card: dict[str, Any], index: int, ac_ids: set[str], problems: li
         problems.append(f"{where}.regression_candidate: booleano")
 
 
-def validate_cards(cards: Any, ac_ids: set[str]) -> list[str]:
+def validate_cards(cards: Any, ac_ids: set[str], flows: dict[str, Any] | None = None) -> list[str]:
     """Problemas de las fichas (vacío = válidas). Sin fichas no hay problemas: el bloque es opcional."""
     if cards is None:
         return []
@@ -104,8 +134,67 @@ def validate_cards(cards: Any, ac_ids: set[str]) -> list[str]:
             problems.append(f"test_cards: id duplicado {ident!r}")
         else:
             seen.add(ident)
-        _check_card(card, index, ac_ids, problems)
+        _check_card(card, index, ac_ids, problems, flows)
     return problems
+
+
+def validate_flow(flow: Any, flows: dict[str, Any] | None = None) -> list[str]:
+    """Problemas de un flujo reutilizable (login, crear reserva…): id, params declarados y pasos válidos."""
+    if not isinstance(flow, dict):
+        return ["el flujo debe ser un objeto JSON"]
+    problems: list[str] = []
+    for key in ("id", "title"):
+        if not isinstance(flow.get(key), str) or not flow[key].strip():
+            problems.append(f"flow.{key}: obligatorio")
+    params = flow.get("params", [])
+    if not isinstance(params, list) or not all(isinstance(p, str) and p for p in params):
+        problems.append("flow.params: lista de nombres")
+    steps = flow.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return problems + ["flow.steps: lista obligatoria y no vacía"]
+    for n, step in enumerate(steps):
+        _check_step(step, f"flow.steps[{n}]", problems, flows)
+    return problems
+
+
+def _substitute(value: Any, params: dict[str, Any]) -> Any:
+    if isinstance(value, str):
+        for name, replacement in params.items():
+            value = value.replace("{{" + name + "}}", str(replacement))
+        return value
+    if isinstance(value, list):
+        return [_substitute(v, params) for v in value]
+    if isinstance(value, dict):
+        return {k: _substitute(v, params) for k, v in value.items()}
+    return value
+
+
+def _expand_steps(steps: list[dict[str, Any]], flows: dict[str, Any], depth: int, trail: tuple[str, ...]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for step in steps:
+        if step.get("kind") != "use":
+            out.append(step)
+            continue
+        name = step["flow"]
+        if name in trail or depth >= MAX_FLOW_DEPTH:
+            raise ValueError(f"flujo recursivo o demasiado anidado: {' → '.join(trail + (name,))}")
+        flow = flows.get(name)
+        if flow is None:
+            raise ValueError(f"el flujo {name!r} no existe en el catálogo")
+        params = step.get("params") or {}
+        inner = _expand_steps(_substitute(flow["steps"], params), flows, depth + 1, trail + (name,))
+        out += [{**item, "flow": item.get("flow", name)} for item in inner]
+    return out
+
+
+def expand_cards(cards: list[dict[str, Any]], flows: dict[str, Any]) -> list[dict[str, Any]]:
+    """Sustituye cada paso `use` por los pasos del flujo (con params aplicados); cada paso conserva su `flow`."""
+    expanded = []
+    for card in cards:
+        if any(s.get("kind") == "use" for s in card["steps"]):
+            card = {**card, "steps": _expand_steps(card["steps"], flows, 0, ())}
+        expanded.append(card)
+    return expanded
 
 
 def qa_policy(plan: dict[str, Any]) -> dict[str, Any]:
@@ -116,21 +205,64 @@ def qa_policy(plan: dict[str, Any]) -> dict[str, Any]:
 
 
 def render_markdown(plan: dict[str, Any]) -> str:
-    """Sección 'Plan de pruebas' del plan legible; vacía si el plan no declara fichas."""
+    """Resumen de fichas para el plan de implementación; el detalle vive en `test-plan.md`."""
     cards = [c for c in plan.get("test_cards") or [] if isinstance(c, dict)]
     if not cards:
         return ""
     policy = qa_policy(plan)
-    lines = ["## 7. Plan de pruebas (fichas)", "",
+    lines = ["## 7. Plan de pruebas (resumen)", "",
              f"QA {'obligatoria' if policy['required'] else 'diferible'}: "
-             f"{policy['full']} full, {policy['assisted']} assisted, {policy['manual']} manual.", "",
+             f"{policy['full']} full, {policy['assisted']} assisted, {policy['manual']} manual. "
+             "Flujo paso a paso de cada ficha en `test-plan.md`. Los tests unitarios los cubre el gate de DEV.", "",
              "| Ficha | AC | Capa | Automatización | Dispositivo | Regresión |", "|---|---|---|---|---|---|"]
     for card in cards:
         lines.append(f"| `{card['id']}` {card['title']} | {', '.join(card['ac_refs'])} | {card['layer']} | "
                      f"{card['automation']} | {card['device']} | {'sí' if card.get('regression_candidate') else 'no'} |")
-    for card in cards:
-        for step in card["steps"]:
-            if step.get("kind") == "user_action":
-                lines += ["", f"- `{card['id']}` requiere al usuario: {step['instruction']} "
-                              f"(espera {step['timeout_s']} s; señal {step['signal']['source']}: `{step['signal']['pattern']}`)"]
     return "\n".join(lines) + "\n"
+
+
+def _describe_step(step: dict[str, Any]) -> str:
+    kind = step["kind"]
+    if kind == "use":
+        params = ", ".join(f"{k}={v}" for k, v in (step.get("params") or {}).items())
+        return f"Flujo reutilizable `{step['flow']}`" + (f" ({params})" if params else "")
+    if kind == "action":
+        args = " ".join(str(a) for a in step.get("args", []))
+        command = f"{step['do']} {args}".strip()
+        return f"{step['description']} (`{command}`)" if step.get("description") else f"`{command}`"
+    if kind == "assert":
+        return f"{step.get('description') or 'Verificar'}: `{step['check']}` → `{step['expect']}`"
+    return (f"**Acción de la persona:** {step['instruction']} "
+            f"(espera {step['timeout_s']} s; señal {step['signal']['source']}: `{step['signal']['pattern']}`)")
+
+
+def render_test_plan(plan: dict[str, Any], work_item: dict[str, Any] | None = None,
+                     flows: dict[str, Any] | None = None) -> str:
+    """Documento 'Plan de pruebas': cada ficha con precondiciones y flujo numerado; vacío sin fichas."""
+    cards = [c for c in plan.get("test_cards") or [] if isinstance(c, dict)]
+    if not cards:
+        return ""
+    policy = qa_policy(plan)
+    title = (work_item or {}).get("id") or (work_item or {}).get("title") or ""
+    lines = [f"# Plan de pruebas {title}".rstrip(), "",
+             f"QA {'obligatoria' if policy['required'] else 'diferible'} · {policy['full']} full · "
+             f"{policy['assisted']} assisted · {policy['manual']} manual.",
+             "Los tests unitarios no están aquí: los cubre el gate de calidad de DEV.", ""]
+    for card in cards:
+        lines += [f"## {card['id']} — {card['title']}", "",
+                  f"- AC: {', '.join(card['ac_refs'])} · Capa: {card['layer']} · Automatización: {card['automation']} "
+                  f"· Dispositivo: {card['device']} · Regresión: {'sí' if card.get('regression_candidate') else 'no'}"]
+        if card.get("requires"):
+            lines.append(f"- Requiere: {', '.join(card['requires'])}")
+        if card.get("evidence"):
+            lines.append(f"- Evidencias: {', '.join(card['evidence'])}")
+        if card.get("preconditions"):
+            lines += ["", "**Precondiciones**"] + [f"- {p}" for p in card["preconditions"]]
+        lines += ["", "**Flujo**"]
+        for n, step in enumerate(card["steps"], 1):
+            lines.append(f"{n}. {_describe_step(step)}")
+            if step["kind"] == "use" and flows and step["flow"] in flows:
+                inner = _expand_steps([step], flows, 0, ())
+                lines += [f"   - {_describe_step(item)}" for item in inner]
+        lines.append("")
+    return "\n".join(lines)

@@ -72,6 +72,7 @@ def _status_text(s: dict[str, Any]) -> str:
         f"Último checkpoint seguro: {s['last_safe_checkpoint'] or '-'}",
     ]
     if s["open_blockers"]:
+        lines.append(s["blocker_digest"])
         lines.append("Bloqueos abiertos:")
         lines += [f"  - [{b['code']}] {b['description']} ({b['state']})" for b in s["open_blockers"]]
     if s.get("adoption"):

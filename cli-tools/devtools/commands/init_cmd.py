@@ -19,8 +19,9 @@ from devtools.runtime.git import GitPort
 from devtools.runtime.inventory import build_inventory
 from devtools.runtime.migrate import init_config, migrate, set_mode
 from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
+from devtools.runtime import catalog
 from devtools.runtime.plan import plan_hash, render_markdown, validate_plan
-from devtools.runtime.testcards import qa_policy
+from devtools.runtime.testcards import qa_policy, render_test_plan
 from devtools.runtime.redact import find_secrets, redact
 from devtools.runtime.service import RunService
 from devtools.runtime.skillsource import (
@@ -212,11 +213,19 @@ def plan() -> None:
     """Plan de implementación v2 con trazabilidad AC → cambio → test → riesgo."""
 
 
-def _load_plan_inputs(plan_file: Path, work_item_file: Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+def _flows(project_dir: Path) -> dict[str, Any]:
+    try:
+        return catalog.load_flows(project_dir)
+    except catalog.CatalogError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+def _load_plan_inputs(plan_file: Path, work_item_file: Path,
+                      project_dir: Path = Path(".")) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     plan_data = _read_json(plan_file, "el plan")
     item = _read_json(work_item_file, "el work item")
     criteria = [c["id"] for c in item.get("acceptance_criteria", []) if isinstance(c, dict) and "id" in c]
-    return plan_data, item, validate_plan(plan_data, criteria)
+    return plan_data, item, validate_plan(plan_data, criteria, _flows(project_dir))
 
 
 _plan_option = click.option("--plan", "plan_file", required=True, type=click.Path(dir_okay=False, path_type=Path))
@@ -232,7 +241,7 @@ _item_option = click.option("--work-item", "work_item_file", required=True,
 def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evidence: bool) -> None:
     """Gate `plan_traceability`: todo AC tiene cambio y test; todo cambio, riesgo; hay smoke."""
     started = datetime.now(timezone.utc)
-    plan_data, _item, problems = _load_plan_inputs(plan_file, work_item_file)
+    plan_data, _item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir)
     digest = plan_hash(plan_data) if isinstance(plan_data, dict) else plan_hash({})
     summary = "matriz completa" if not problems else f"{len(problems)} problemas: " + "; ".join(problems[:5])
     if evidence:
@@ -244,17 +253,21 @@ def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evid
 
 
 @plan.command("render")
+@_project_option
 @_plan_option
 @_item_option
 @click.option("--output", type=click.Path(dir_okay=False, path_type=Path), required=True)
-def plan_render(plan_file: Path, work_item_file: Path, output: Path) -> None:
+def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output: Path) -> None:
     """Genera `implementation-plan.md` desde el JSON; se niega si la matriz está incompleta."""
-    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file)
+    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir)
     if problems:
         raise click.ClickException("\n".join(f"- {p}" for p in problems))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(render_markdown(plan_data, item), encoding="utf-8")
-    click.echo(f"Plan escrito en {output}")
+    test_plan = render_test_plan(plan_data, item, _flows(project_dir))
+    if test_plan:
+        (output.parent / "test-plan.md").write_text(test_plan, encoding="utf-8")
+    click.echo(f"Plan escrito en {output}" + (" y test-plan.md" if test_plan else ""))
 
 
 @plan.command("approval-params")
@@ -272,7 +285,7 @@ def plan_params(plan_file: Path) -> None:
 @click.option("--ttl-hours", default=24, show_default=True, type=int)
 def plan_request_approval(project_dir: Path, run_id: str, plan_file: Path, work_item_file: Path, ttl_hours: int) -> None:
     """Solicita la aprobación humana del plan, ligada a su hash (sustituye al A.1.4 de chat)."""
-    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file)
+    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir)
     if problems:
         raise click.ClickException("el plan no es trazable; corrígelo antes de pedir aprobación:\n"
                                    + "\n".join(f"- {p}" for p in problems))

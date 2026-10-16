@@ -226,3 +226,18 @@ def test_list_and_latest_open_run(service, settings):
     service.abort(second, "x")
     with pytest.raises(NotFound):
         service.latest_open_run()
+
+
+def test_repeated_identical_blocker_is_not_duplicated(service, settings):
+    run_id = _start(service, settings)
+    blocked = result(run_id, "INIT.DISCOVER", "blocked", gates=[],
+                     blocker={"code": "faltan_datos", "description": "sitio, idioma, limpieza"})
+    service.checkpoint(run_id, blocked)
+    service.resume(run_id)
+    state = service.checkpoint(run_id, blocked)
+    assert len(state.blockers) == 1 and state.blockers[0]["repeats"] == 1
+    status = service.status(run_id)
+    assert "reintentado 1 veces" in status["blocker_digest"]
+    service.resume(run_id, note="sitio: Casanova planta 2")
+    state = service.checkpoint(run_id, blocked)
+    assert len(state.blockers) == 2

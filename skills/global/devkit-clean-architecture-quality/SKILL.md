@@ -49,12 +49,12 @@ Generar un informe de calidad auditable con evidencia verificable, impacto y rem
 
 ## Template source of truth (obligatorio)
 - Ruta template arquitectura:
-  - `/Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-architecture-report.md`
+  - `assets/report-template-clean-architecture.md`
 - Regla obligatoria:
   - El informe final DEBE usar exactamente este template como estructura base.
   - No se permite inventar secciones ni reordenar bloques fuera del template.
   - Si el template no existe o no es legible, detener y devolver exactamente:
-    - `No existe o no es legible el template de arquitectura en COPILOT: /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-architecture-report.md`
+    - `No existe o no es legible el template de arquitectura: assets/report-template-clean-architecture.md`
 
 ## Steps
 1. Definir scope y focus.
@@ -93,7 +93,7 @@ Generar un informe de calidad auditable con evidencia verificable, impacto y rem
   7. Quality Gate coherente con el contenido del propio informe.
 
 ## Errores contractuales (respuesta exacta)
-- Si falla el template: `No existe o no es legible el template de arquitectura en COPILOT: /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-architecture-report.md`
+- Si falla el template: `No existe o no es legible el template de arquitectura: assets/report-template-clean-architecture.md`
 - Si falla rama base: `No se puede resolver origin/develop. Confirma rama base para continuar el analisis de quality.`
 - Si faltan reglas: `No existen los ficheros obligatorios de reglas en skills/global/devkit-clean-architecture-quality/references/rules. Contacten con el equipo de Bankinter DevTools.`
 

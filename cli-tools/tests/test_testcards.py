@@ -45,11 +45,14 @@ def test_full_card_cannot_need_the_user_and_assisted_must():
     assert any("'assisted'" in p for p in testcards.validate_cards([card(automation="assisted")], AC))
 
 
-def test_nfc_requires_a_physical_device():
+def test_nfc_does_not_force_physical_and_any_device_is_valid():
     steps = card()["steps"] + [NFC_STEP]
-    assisted = card(automation="assisted", steps=steps, requires=["nfc"])
-    assert any("físico" in p for p in testcards.validate_cards([assisted], AC))
-    assert testcards.validate_cards([{**assisted, "device": "physical"}], AC) == []
+    for device in ("any", "emulator", "physical"):
+        assert testcards.validate_cards([card(automation="assisted", steps=steps, requires=["nfc"], device=device)], AC) == []
+
+
+def test_unit_layer_is_not_a_card():
+    assert any("unitarios" in p for p in testcards.validate_cards([card(layer="unit", device="none")], AC))
 
 
 def test_user_action_needs_timeout_and_signal():
@@ -65,8 +68,13 @@ def test_policy_requires_qa_only_with_full_cards():
     assert testcards.qa_policy({})["cards"] == 0
 
 
-def test_markdown_lists_user_actions():
-    assisted = card(id="TC-2", automation="assisted", device="physical", steps=card()["steps"] + [NFC_STEP])
-    text = testcards.render_markdown({"test_cards": [assisted]})
-    assert "Acerca la tarjeta NFC" in text and "NfcTagDiscovered" in text
-    assert testcards.render_markdown({}) == ""
+def test_summary_and_detailed_test_plan():
+    steps = [{"kind": "action", "do": "tap", "args": [10, 20], "description": "Pulsar Entrar"},
+             {"kind": "assert", "check": "layout_contains", "expect": "Home", "description": "Se ve la home"}, NFC_STEP]
+    assisted = card(id="TC-2", automation="assisted", device="any", steps=steps, preconditions=["Sesión cerrada"])
+    summary = testcards.render_markdown({"test_cards": [assisted]})
+    assert "test-plan.md" in summary and "NfcTagDiscovered" not in summary
+    detail = testcards.render_test_plan({"test_cards": [assisted]}, {"id": "US-1"})
+    assert "1. Pulsar Entrar (`tap 10 20`)" in detail and "2. Se ve la home" in detail
+    assert "Acerca la tarjeta NFC" in detail and "NfcTagDiscovered" in detail and "Sesión cerrada" in detail
+    assert testcards.render_markdown({}) == "" and testcards.render_test_plan({}) == ""

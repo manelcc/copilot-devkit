@@ -48,6 +48,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 - Para el nombre de rama usa la clave textual de la US del título/contenido (por ejemplo `US-05`), nunca el IID
   numérico del tracker. Si no puedes identificarla con certeza, pregunta al usuario antes de crear la rama.
 - El plan incluye el plan de pruebas (`test_cards`): fichas trazables a AC, con automatización (`full`/`assisted`/`manual`), dispositivo y, en las asistidas, la acción exacta de la persona y la señal que la confirma. Son la base de QA y de la regresión futura.
+- Antes de escribir fichas consulta el catálogo del proyecto (`devtools qa catalog list`) y reutiliza flujos existentes con pasos `use`; no repitas login ni recorridos ya registrados.
 - No aprobar planes por tu cuenta: solo registras la aprobación (`devtools run grant`) tras un sí explícito de la persona en el chat, citando su mensaje literal. Nunca la deduzcas ni la des por implícita.
 - Si la US vive fuera de GitLab (Taiga, Jira…), resuelve el work item con `devtools workitem resolve --manual-file <md> --evidence` (front matter con `id`, `title`, `source`, `validated_by`); nunca fabricar evidencia a mano ni inventar `validated_by`.
 - Antes de cerrar `INIT.WORK_ITEM`, mueve la US en GitLab con `devtools backlog start` y adjunta evidencia

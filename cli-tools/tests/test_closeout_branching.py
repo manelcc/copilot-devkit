@@ -33,6 +33,7 @@ def start(repo: Path, *extra: str):
     ("US-123", "", "feature/us-123"),
     ("US-05", "Adaptador CardioScore", "feature/us-05-adaptador-cardioscore"),
     ("US-013-PLUS", "x", "feature/us-013-plus-x"),
+    ("US-01F", "", "feature/us-01f"),
 ])
 def test_branch_name(us: str, slug: str, expected: str) -> None:
     assert feature_branch_name(us, slug) == expected

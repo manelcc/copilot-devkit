@@ -431,9 +431,24 @@ class RunService:
         elif result.status == "blocked":
             assert result.blocker is not None
             state.status = RUN_BLOCKED
-            state.blockers.append({**result.blocker, "state": origin, "at": now})
+            self._record_blocker(state, {**result.blocker, "state": origin, "at": now})
         else:
             state.status = RUN_PAUSED
+
+    @staticmethod
+    def _record_blocker(state: RunState, blocker: dict[str, Any]) -> None:
+        """Un bloqueo idéntico al último, abierto o reanudado sin datos nuevos, no se duplica: solo cuenta la repetición."""
+        for previous in reversed(state.blockers):
+            if not all(previous.get(k) == blocker.get(k) for k in ("code", "description", "state")):
+                continue
+            if "resolved_at" in previous and previous.get("resolution"):
+                break
+            previous.pop("resolved_at", None)
+            previous.pop("resolution", None)
+            previous["repeats"] = int(previous.get("repeats", 0)) + 1
+            previous["last_seen_at"] = blocker["at"]
+            return
+        state.blockers.append(blocker)
 
     def _apply_failure(self, state: RunState, result: StepResult, origin: str, now: str) -> None:
         options = machine.allowed_next(origin, "failed")
@@ -682,9 +697,20 @@ class RunService:
     def get(self, run_id: str) -> RunState:
         return self.store.load(run_id)
 
+    @staticmethod
+    def _blocker_digest(open_blockers: list[dict[str, Any]]) -> str | None:
+        """Línea fija para mostrar al usuario en lugar de regenerar el mismo texto con el LLM."""
+        if not open_blockers:
+            return None
+        last = open_blockers[-1]
+        repeats = int(last.get("repeats", 0))
+        suffix = f" (reintentado {repeats} veces sin datos nuevos)" if repeats else ""
+        return f"Bloqueado en {last['state']} [{last['code']}]: {last['description']}{suffix}"
+
     def status(self, run_id: str) -> dict[str, Any]:
         state = self.store.load(run_id)
         area = machine.area_of(state.current_state)
+        open_blockers = [b for b in state.blockers if "resolved_at" not in b]
         return {
             "run_id": state.run_id,
             "work_item": state.work_item_id,
@@ -696,7 +722,8 @@ class RunService:
             "attempt": state.attempt,
             "completed_steps": len(state.completed_steps),
             "pending_items": list(state.pending_items),
-            "open_blockers": [b for b in state.blockers if "resolved_at" not in b],
+            "open_blockers": open_blockers,
+            "blocker_digest": self._blocker_digest(open_blockers),
             "last_checkpoint": state.checkpoints[-1] if state.checkpoints else None,
             "last_safe_checkpoint": state.recovery.get("last_safe_checkpoint"),
             "resume_hint": state.recovery.get("resume_hint"),

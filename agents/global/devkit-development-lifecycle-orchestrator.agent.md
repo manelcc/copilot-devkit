@@ -11,7 +11,7 @@ description: >
   backlog flow, not the legacy phases. Also runs the project config wizard when
   .github/devkit-project.config.md is missing or the user requests lifecycle configuration.
 model: auto
-tools: vscode, execute, read, agent, edit, search, web, browser, todo
+tools: vscode, execute, read, agent, ms-python.python/getPythonEnvironmentInfo, ms-python.python/getPythonExecutableCommand, ms-python.python/installPythonPackage, ms-python.python/configurePythonEnvironment, edit, search, web, browser, todo
 handoffs:
   - devkit-ai-architecture-expert
   - devkit-android-project-orchestrator

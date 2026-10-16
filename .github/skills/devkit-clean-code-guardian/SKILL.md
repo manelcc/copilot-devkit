@@ -53,12 +53,12 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
 
 ## Template source of truth (mandatory)
 - Clean code template path:
-  - `/Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-clean-code-report.md`
+  - `assets/report-template-clean-code.md`
 - Mandatory rule:
   - The final report MUST use this template as the base structure.
   - The agent MUST NOT invent sections or output format when a template exists.
   - If the template does not exist or cannot be read, stop and return exactly:
-    - `Template not found or unreadable: /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-clean-code-report.md`
+    - `Template not found or unreadable: assets/report-template-clean-code.md`
 
 ## Steps
 1. Load base rules from `references/rules.md`.
@@ -100,7 +100,7 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
   6. Quality Gate status is consistent with report metrics.
 
 ## Contractual errors (exact output)
-- Template missing: `Template not found or unreadable: /Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-clean-code-report.md`
+- Template missing: `Template not found or unreadable: assets/report-template-clean-code.md`
 - Base branch missing: `Cannot resolve origin/develop. Confirm base branch before continuing quality analysis.`
 
 ## Machine-readable output (findings.json)
