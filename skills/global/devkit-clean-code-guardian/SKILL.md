@@ -103,14 +103,16 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
 - Template missing: `Template not found or unreadable: assets/report-template-clean-code.md`
 - Base branch missing: `Cannot resolve origin/develop. Confirm base branch before continuing quality analysis.`
 
-## Machine-readable output (findings.json)
-- Además del informe md, escribe `<mismo nombre>.findings.json` junto a él (el md sigue siendo el contrato principal).
-- Esquema v1: `{"schema_version": 1, "source": "clean_code", "findings": [{"id": "F-<10hex>", "severity": "HIGH|MEDIUM|LOW|SMELL", "status": "open|resolved", "file": "ruta", "line": 0, "rule": "regla", "message": "texto"}]}`.
-- Mapea CRITICAL a HIGH. No incluyas fragmentos de código con secretos.
-- El runtime lo consume con `devtools findings check <run> <fichero> --source clean_code --evidence`; si solo existe el md, `devtools findings convert` lo traduce como compatibilidad.
+## Machine-readable output for agentic runs
+- The Markdown report is the human-readable deliverable and MUST remain at `docs/quality/clean-code-<YYYY-MM-DD>.md`.
+- When invoked within an agentic run, write its companion findings data only to `.devkit/runs/<run>/artifacts/quality/clean-code-findings.json`. Never write JSON into `docs/quality/`.
+- Use schema v1: `{"schema_version": 1, "source": "clean_code", "findings": [{"id": "F-<10hex>", "severity": "HIGH|MEDIUM|LOW|SMELL", "status": "open|resolved", "file": "ruta", "line": 0, "rule": "regla", "message": "texto"}]}`.
+- Map CRITICAL to HIGH. Do not include code snippets containing secrets.
+- The runtime consumes this file with `devtools findings check <run> .devkit/runs/<run>/artifacts/quality/clean-code-findings.json --source clean_code --evidence`; the CLI stores the evaluation evidence under `.devkit/runs/<run>/artifacts/gates/`.
+- For standalone audits without an agentic run, write the Markdown report only.
 
 ## Expected outputs
-- Companion `findings.json` (esquema v1) next to the md report.
+- Agentic-run findings JSON at `.devkit/runs/<run>/artifacts/quality/clean-code-findings.json` (not next to the Markdown report).
 - Prioritized list of findings with file/line evidence.
 - Concrete remediation proposal per finding.
 - Updated code with equivalent behavior after refactor.

@@ -64,6 +64,7 @@ CREATED
  -> INIT.DISCOVER -> INIT.STACK_DETECT -> INIT.CONFIG -> INIT.CAPABILITIES -> INIT.WORK_ITEM -> INIT.BASELINE -> INIT.CONTEXT -> INIT.PLAN -> INIT.READY
  -> DEV.PREPARE -> DEV.IMPLEMENT -> DEV.GATES -> DEV.READY
  -> QA.PLAN -> QA.GENERATE -> QA.EXECUTE -> QA.REGRESSION -> QA.READY   (omitible desde DEV.READY con aprobación)
+ -> [LEARN.HARVEST -> LEARN.CLASSIFY -> LEARN.DOC_SYNC -> LEARN.SKILL_DRAFT -> LEARN.READY]   (opt-in desde QA.READY o DEV.READY con QA diferida; ver 16)
  -> INT.COMMIT -> INT.PUSH -> INT.MR -> INT.CI_MONITOR <-> INT.CI_REPAIR -> INT.READY
  -> COMPLETED
 Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED_TERMINAL
@@ -101,6 +102,7 @@ Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED
 | `05-plan-development.md` | Development | Phase B, C, D, E |
 | `06-plan-integration.md` | Integration | Phase H, I + (nuevo) push, MR, CI |
 | `07-plan-qa.md` | QA | Phase F, G + `devkit-qa-testcase-agent` |
+| `16-plan-learn.md` | LEARN (opt-in) | (nuevo) conocimiento: doc derivada y skills de proyecto/plataforma |
 | `08-plan-observability-evals.md` | Transversal | (nuevo) |
 | `09-plan-migration-portability.md` | Migración, deprecación, multi-proveedor | Orquestadores por stack |
 | `10-stack-profiles.md` | Transversal: perfiles Android, iOS, KMP, CMP y Python (detección, gates, capas de test, rutas protegidas) | Lógica por stack dispersa en orquestadores |

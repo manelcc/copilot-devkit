@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 AREAS = ("INIT", "DEV", "INT", "QA")
+# Área opcional: sus capacidades ausentes degradan en lugar de bloquear INIT.CAPABILITIES.
+OPTIONAL_AREAS = ("LEARN",)
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,8 @@ def _areas(orchestrator: str, experts: tuple[str, ...], skills: tuple[str, ...],
         "INT": AreaCapabilities(skills=("devkit-git-workflow", "devkit-mr-description-generator"),
                                 required_tools=("git",)),
         "QA": AreaCapabilities(skills=_COMMON_QA, required_tools=required, optional_tools=qa_optional),
+        "LEARN": AreaCapabilities(agents=("devkit-learning-specialist",),
+                                  skills=("devkit-run-learning", "skill-generator"), required_tools=("git",)),
     }
 
 

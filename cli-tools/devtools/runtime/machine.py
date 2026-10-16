@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 
 AREA_ORDER = ("INIT", "DEV", "QA", "INT")
+# Áreas fuera de la cadena lineal: se entra con next_state explícito y se sale por un override.
+OPTIONAL_AREAS = ("LEARN",)
 
 AREA_STEPS: dict[str, tuple[str, ...]] = {
     "INIT": (
@@ -12,6 +14,7 @@ AREA_STEPS: dict[str, tuple[str, ...]] = {
     "DEV": ("PREPARE", "IMPLEMENT", "GATES", "READY"),
     "INT": ("COMMIT", "PUSH", "MR", "CI_MONITOR", "CI_REPAIR", "MERGE", "READY"),
     "QA": ("PLAN", "GENERATE", "EXECUTE", "REGRESSION", "READY"),
+    "LEARN": ("HARVEST", "CLASSIFY", "DOC_SYNC", "SKILL_DRAFT", "READY"),
 }
 
 COMPLETED = "COMPLETED"
@@ -24,8 +27,12 @@ ALL_STATES = frozenset(
 # Transiciones que no siguen el orden lineal de la tabla anterior.
 # DEV.READY admite saltarse QA (diferida o con renuncia): exige next_state explícito y aprobación específica.
 QA_SKIP_TARGET = "INT.COMMIT"
+LEARN_ENTRY = "LEARN.HARVEST"
+QA_SKIP_TARGETS = (QA_SKIP_TARGET, LEARN_ENTRY)
 _OVERRIDES: dict[str, dict[str, tuple[str, ...]]] = {
-    "DEV.READY": {"passed": ("QA.PLAN", QA_SKIP_TARGET)},
+    "DEV.READY": {"passed": ("QA.PLAN", QA_SKIP_TARGET, LEARN_ENTRY)},
+    "QA.READY": {"passed": ("INT.COMMIT", LEARN_ENTRY)},
+    "LEARN.READY": {"passed": ("INT.COMMIT",)},
     "INT.CI_MONITOR": {"passed": ("INT.MERGE",), "failed": ("INT.CI_REPAIR",)},
     "INT.CI_REPAIR": {"passed": ("INT.CI_MONITOR",)},
 }
@@ -56,7 +63,14 @@ DEFAULT_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "QA.GENERATE": ("qa_cases",),
     "QA.EXECUTE": ("qa_execution",),
     "QA.REGRESSION": ("regression_proposal",),
+    "LEARN.HARVEST": ("knowledge_candidates",),
+    "LEARN.CLASSIFY": ("knowledge_classification",),
+    "LEARN.DOC_SYNC": ("docs_synced",),
+    "LEARN.SKILL_DRAFT": ("skill_validated",),
 }
+
+# Pasos con más de una salida que, sin next_state, siguen por el camino habitual (LEARN es opt-in).
+DEFAULT_NEXT: dict[str, str] = {"QA.READY": "INT.COMMIT"}
 
 
 def is_state(state: str) -> bool:
@@ -79,6 +93,8 @@ def _linear_next(state: str) -> str | None:
     index = steps.index(step_of(state))
     if index + 1 < len(steps):
         return f"{area}.{steps[index + 1]}"
+    if area in OPTIONAL_AREAS:
+        return _OVERRIDES[state]["passed"][0]
     area_index = AREA_ORDER.index(area)
     if area_index + 1 < len(AREA_ORDER):
         return f"{AREA_ORDER[area_index + 1]}.{AREA_STEPS[AREA_ORDER[area_index + 1]][0]}"
@@ -113,6 +129,7 @@ APPROVAL_REQUIRED: dict[str, tuple[str, ...]] = {
     "INIT.READY": ("area_transition",),
     "DEV.READY": ("area_transition",),
     "QA.READY": ("area_transition",),
+    "LEARN.READY": ("area_transition",),
     "INT.READY": ("area_transition",),
 }
 
@@ -121,7 +138,7 @@ QA_WAIVER_ACTION = "qa_waiver"
 
 
 def is_qa_skip(state: str, next_state: str | None) -> bool:
-    return state == "DEV.READY" and next_state == QA_SKIP_TARGET
+    return state == "DEV.READY" and next_state in QA_SKIP_TARGETS
 
 
 def area_transition_hash(run_id: str, state: str, next_state: str | None = None) -> str:
@@ -130,7 +147,7 @@ def area_transition_hash(run_id: str, state: str, next_state: str | None = None)
     `next_state` distingue el salto DEV -> INT (QA omitida) del salto normal DEV -> QA.
     """
     area = area_of(state)
-    following = next_state or _linear_next(state)
+    following = next_state or DEFAULT_NEXT.get(state) or _linear_next(state)
     target = area_of(following) if following else None
     digest = hashlib.sha256(f"{run_id}:{area}->{target}".encode()).hexdigest()
     return f"sha256:{digest}"
@@ -157,6 +174,7 @@ ADOPTION_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "QA": (
         *_ADOPTION_BASE, "build", "unit_tests", "clean_code", "architecture",
     ),
+    "LEARN": (*_ADOPTION_BASE, "build", "unit_tests", "work_item_resolved"),
 }
 
 AREA_ALIASES = {
@@ -164,6 +182,7 @@ AREA_ALIASES = {
     "development": "DEV", "dev": "DEV",
     "integration": "INT", "int": "INT",
     "qa": "QA",
+    "learn": "LEARN", "knowledge": "LEARN",
 }
 
 

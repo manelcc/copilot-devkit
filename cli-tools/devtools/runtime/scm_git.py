@@ -10,6 +10,8 @@ from devtools.runtime.redact import scan_paths
 from devtools.runtime.scope import CI_CONFIG_GLOBS, QUALITY_CONFIG_GLOBS, _exists_in_base, _matches
 from devtools.runtime.workspace import _git, diff_hash, run_git
 
+QUALITY_REPORTS_DIR = "docs/quality/"
+QUALITY_REPORTS_UNIT = "quality-reports"
 PROTECTED_BRANCHES = ("main", "master", "develop")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,120}$")
 _BINARY_EXT = (".jar", ".aar", ".apk", ".ipa", ".keystore", ".jks", ".p12", ".so", ".dylib", ".class", ".zip")
@@ -35,7 +37,12 @@ def plan_commits(cwd: Path, units: list[dict[str, Any]]) -> dict[str, Any]:
             claimed.update(files)
             groups.append({"unit": unit["id"], "title": unit.get("title", ""), "ac_refs": unit.get("ac_refs", []),
                            "files": files})
-    return {"groups": groups, "unexpected": [f for f in pending if f not in claimed]}
+    rest = [f for f in pending if f not in claimed]
+    reports = [f for f in rest if f.startswith(QUALITY_REPORTS_DIR)]
+    if reports:
+        groups.append({"unit": QUALITY_REPORTS_UNIT, "title": "informes de auditoría de calidad", "ac_refs": [],
+                       "files": reports})
+    return {"groups": groups, "unexpected": [f for f in rest if f not in reports]}
 
 
 def _is_additive_ci_change(cwd: Path, name: str) -> bool:

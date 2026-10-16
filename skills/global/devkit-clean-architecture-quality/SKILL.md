@@ -118,14 +118,16 @@ Generar un informe de calidad auditable con evidencia verificable, impacto y rem
 Si falta algun fichero obligatorio, detener y devolver exactamente:
 `No existen los ficheros obligatorios de reglas en skills/global/devkit-clean-architecture-quality/references/rules. Contacten con el equipo de Bankinter DevTools.`
 
-## Machine-readable output (findings.json)
-- Además del informe md, escribe `<mismo nombre>.findings.json` junto a él (el md sigue siendo el contrato principal).
-- Esquema v1: `{"schema_version": 1, "source": "architecture", "findings": [{"id": "F-<10hex>", "severity": "HIGH|MEDIUM|LOW|SMELL", "status": "open|resolved", "file": "ruta", "line": 0, "rule": "regla", "message": "texto"}]}`.
-- Mapea CRITICAL a HIGH. No incluyas fragmentos de código con secretos.
-- El runtime lo consume con `devtools findings check <run> <fichero> --source architecture --evidence`; si solo existe el md, `devtools findings convert` lo traduce como compatibilidad.
+## Machine-readable output for agentic runs
+- The Markdown report is the human-readable deliverable and MUST remain at `docs/quality/clean-architecture-<YYYY-MM-DD>.md`.
+- When invoked within an agentic run, write its companion findings data only to `.devkit/runs/<run>/artifacts/quality/architecture-findings.json`. Never write JSON into `docs/quality/`.
+- Use schema v1: `{"schema_version": 1, "source": "architecture", "findings": [{"id": "F-<10hex>", "severity": "HIGH|MEDIUM|LOW|SMELL", "status": "open|resolved", "file": "ruta", "line": 0, "rule": "regla", "message": "texto"}]}`.
+- Map CRITICAL to HIGH. Do not include code snippets containing secrets.
+- The runtime consumes this file with `devtools findings check <run> .devkit/runs/<run>/artifacts/quality/architecture-findings.json --source architecture --evidence`; the CLI stores the evaluation evidence under `.devkit/runs/<run>/artifacts/gates/`.
+- For standalone audits without an agentic run, write the Markdown report only.
 
 ## Expected outputs
-- Companion `findings.json` (esquema v1) next to the md report.
+- Agentic-run findings JSON at `.devkit/runs/<run>/artifacts/quality/architecture-findings.json` (not next to the Markdown report).
 - Resumen ejecutivo por severidad.
 - `rules_status`: `ok` o `missing`.
 - `missing_rules`: lista de reglas ausentes si aplica.

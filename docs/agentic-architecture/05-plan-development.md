@@ -42,7 +42,7 @@ Implementar el plan aprobado con diff mínimo, tests en la capa adecuada y gates
 
 Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrollador (D.5) registrada en estado (`fix|accept_debt|ignore+justificación`).
 
-**Cambio clave**: los skills de calidad deben emitir además de su informe md un `findings.json` (esquema común). Mientras tanto, parser de compatibilidad (ver 02 §7).
+**Contrato de informes**: las skills de calidad escriben el informe Markdown con la plantilla oficial en `docs/quality/`. Durante un run, el JSON de hallazgos se guarda en `.devkit/runs/<run>/artifacts/quality/`; la evaluación/evidencia generada por `findings check` queda en `.devkit/runs/<run>/artifacts/gates/`. No se guardan JSON en `docs/quality/`. El parser de compatibilidad para informes Markdown antiguos se mantiene (ver 02 §7).
 
 ## 4. Bucle de corrección (Phase E)
 
@@ -76,7 +76,7 @@ Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrolla
 |---|---|---|
 | WP-05.1 | Worktree/sandbox aislado por run (`WorkspacePort`) | Cambios no afectan el árbol principal; limpieza en `abort` |
 | WP-05.2 | Esquema de unidades de cambio + `run unit` | Estado de unidades reanudable |
-| WP-05.3 | Esquema común `findings.json` y adaptación de los 2 skills de calidad | Ambos emiten md + json; parser de compatibilidad para informes antiguos |
+| WP-05.3 | Esquema común `findings.json` y adaptación de los 2 skills de calidad | Markdown con template en `docs/quality/`; JSON y evaluación del run bajo `.devkit/runs/<run>/artifacts/`; parser de compatibilidad para informes antiguos |
 | WP-05.4 | Gate runners Android (Gradle) | Evidencia completa con versión de herramienta e `inputs_hash` |
 | WP-05.5 | Gate runners iOS (xcodebuild/xcresult) | Idem |
 | WP-05.6 | Gate runner KMP/CMP por target | Idem |
@@ -93,7 +93,7 @@ Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrolla
 |---|---|---|---|
 | 05.1 | Hecho | `runtime/workspace.py`, `devtools workspace create\|status\|remove`; `run abort` limpia el worktree | Probado con git real en repos temporales |
 | 05.2 | Hecho | `runtime/units.py`, `devtools unit init\|list\|set` | `done` exige `diff_hash` |
-| 05.3 | Hecho | `runtime/findings.py`, `devtools findings convert\|check`; los 2 skills de calidad documentan la salida `findings.json` junto al md; parser para informes antiguos | La emisión del json depende de que el agente siga el skill; sin él, `convert` traduce el md |
+| 05.3 | Hecho | `runtime/findings.py`, `devtools findings convert\|check`; las skills guardan Markdown en `docs/quality/` y, durante un run, JSON bajo `.devkit/runs/<run>/artifacts/quality/` | La emisión del JSON depende de que el agente siga la skill; `findings check` guarda la evaluación bajo `.devkit/runs/<run>/artifacts/gates/` |
 | 05.4 / 05.6 / 05.6b | Hecho (genérico) | `runtime/gaterun.py`, `devtools gate run`; perfiles gradle y python con valores por defecto | Sin ejecución real de Gradle; iOS y Spring requieren `gates.<gate>` en `project.yaml` |
 | 05.5 | Pendiente de proyecto | Declarar `xcodebuild` en `project.yaml`; sin `xcresult` propio | Sin Xcode en el entorno de pruebas |
 | 05.7 | Hecho | `devtools gate scope\|relaxation`; `no_quality_relaxation` exigido en `DEV.IMPLEMENT` | Heurístico por patrones de diff |

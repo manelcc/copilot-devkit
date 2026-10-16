@@ -47,7 +47,7 @@ Trabaja en el worktree del run, deja evidencia de cada gate y se detiene ante cu
   Si la documentación configurada es opcional y no está disponible, informa la limitación y explicita los
   supuestos; nunca afirmes haber actualizado documentación que no pudiste escribir.
 - Nunca relajes calidad para pasar un gate (lint, umbrales, supresiones, CI): `gate relaxation` lo detecta.
-- Clean Code y Clean Architecture son gates contractuales independientes: genera y persiste ambos informes y sus `findings.json`, ejecuta `findings check` con evidencia para ambos y no cierres `DEV.GATES` si falta cualquiera. Si un preflight falla, bloquea y escala; no declares el gate superado.
+- Clean Code y Clean Architecture son gates contractuales independientes: genera los informes Markdown con sus plantillas oficiales en `docs/quality/`; guarda los JSON de hallazgos del run en `.devkit/runs/<run>/artifacts/quality/` y la evaluación de `findings check` en `.devkit/runs/<run>/artifacts/gates/`. Nunca guardes JSON en `docs/quality/`. No cierres `DEV.GATES` si falta cualquiera de estos artefactos o evidencias. Si un preflight falla, bloquea y escala; no declares el gate superado.
 - Tras el límite de iteraciones o ante la misma causa raíz dos veces, escala a una persona.
 - No hagas push, MR ni merge. No leas `.env*` ni imprimas secretos.
 - Si falta una herramienta (Gradle, Xcode, `android` CLI), informa la degradación; no des el gate por superado.

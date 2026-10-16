@@ -140,7 +140,7 @@ de crear la rama; nunca inferir `US-22` a partir del Issue `22`.
    > **FALLBACK OBLIGATORIO (excepcional)**: Este fallback solo aplica si, tras intentar cargar el fichero del skill declarado en `skills:`, la lectura falla de verdad (fichero inexistente/corrupto). No aplica solo porque no exista como *subagente* — `devkit-development-lifecycle` es un skill (fichero de instrucciones), no un agente invocable vía handoff. Si el fallback se activa, el orquestador DEBE ejecutar el lifecycle **inline, paso a paso**, completando TODAS las fases interactivas obligatorias sin omitir ninguna. No está permitido saltar fases ni continuar directamente a la implementación. Fases mínimas a ejecutar inline:
    > 1. Leer la US y confirmar entendimiento con el usuario.
    > 2. Consultar al experto de patrones (`devkit-kotlin-expert-pattern` o `devkit-kotlin-mcp-expert`).
-   > 3. Implementar con quality gates (devkit-clean-architecture + devkit-clean-code-guardian) **y persistir informes en disco**: `docs/quality/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
+  > 3. Implementar con quality gates (devkit-clean-architecture + devkit-clean-code-guardian), crear las carpetas si no existen y **persistir informes en disco**: `docs/quality/clean-code/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/clean-architecture/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
    > 4. Ejecutar tests y confirmar cobertura ≥40%.
    > 5. Pedir aprobación antes de cualquier operación git.
 
@@ -204,7 +204,7 @@ de crear la rama; nunca inferir `US-22` a partir del Issue `22`.
 3. If scope spans coding + ci/cd, coordinate phased delegation.
 4. Keep changes aligned with `instructions/devkit-backend-kotlin.instructions.md`.
 5. **Multi-repo US**: if the US spans two repos (e.g. middleware + ocr-foto), invoke `devkit-development-lifecycle` once per repo, in dependency order.
-6. **Fallback de subagente**: Si `devkit-development-lifecycle` no está disponible (falla la invocación o no aparece en la lista de agentes), NO continuar silenciosamente. Ejecutar el lifecycle **inline** completando TODAS las fases interactivas obligatorias en orden. Registrar en la respuesta que se está usando el modo fallback inline. Los informes de calidad (`docs/quality/US-XXX-clean-code-report.md` y `docs/quality/US-XXX-architecture-report.md`) **DEBEN existir antes de cualquier commit** — si no existen, el gate correspondiente se considera FAILED.
+6. **Fallback de subagente**: Si `devkit-development-lifecycle` no está disponible (falla la invocación o no aparece en la lista de agentes), NO continuar silenciosamente. Ejecutar el lifecycle **inline** completando TODAS las fases interactivas obligatorias en orden. Registrar en la respuesta que se está usando el modo fallback inline. Los informes de calidad (`docs/quality/clean-code/US-XXX-clean-code-report.md` y `docs/quality/clean-architecture/US-XXX-architecture-report.md`) **DEBEN existir antes de cualquier commit** — si no existen, el gate correspondiente se considera FAILED.
 
 ## Output format
 - Detected subtype

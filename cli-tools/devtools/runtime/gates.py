@@ -145,7 +145,7 @@ def _check_approvals(state: RunState, result: StepResult, now: datetime) -> list
 def _check_next_state(state: RunState, result: StepResult, outcome: str, required: bool) -> list[str]:
     allowed = machine.allowed_next(state.current_state, outcome)
     if result.next_state is None:
-        if required and len(allowed) != 1:
+        if required and len(allowed) != 1 and state.current_state not in machine.DEFAULT_NEXT:
             return [f"next_state obligatorio: opciones {list(allowed)}"]
         return []
     if result.next_state not in allowed:

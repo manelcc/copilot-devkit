@@ -13,6 +13,7 @@ from devtools.commands.stack_cmd import capabilities, project, stack
 from devtools.commands.dev_cmd import correction, decision, findings, gate, unit, workspace
 from devtools.commands.int_cmd import integration
 from devtools.commands.qa_cmd import qa_group
+from devtools.commands.learn_cmd import learn_group
 from devtools.commands.eval_cmd import eval_group
 from devtools.commands.audit_cmd import repo
 from devtools.commands.init_cmd import baseline, config, context, plan, skills, workitem
@@ -42,5 +43,5 @@ main.add_command(plan)
 main.add_command(skills)
 main.add_command(config)
 main.add_command(backlog)
-for _group in (workspace, unit, gate, findings, decision, correction, integration, qa_group, eval_group, repo):
+for _group in (workspace, unit, gate, findings, decision, correction, integration, qa_group, learn_group, eval_group, repo):
     main.add_command(_group)

@@ -205,7 +205,8 @@ def test_full_workflow_completes_and_status_reflects_it(service, settings, store
     _walk_to(service, run_id, machine.COMPLETED)
     info = service.status(run_id)
     assert info["status"] == "completed" and info["current_state"] == machine.COMPLETED
-    assert info["completed_steps"] == len(machine.ALL_STATES) - 2  # sin COMPLETED ni CI_REPAIR
+    # sin COMPLETED, CI_REPAIR ni los steps de LEARN (opt-in)
+    assert info["completed_steps"] == len(machine.ALL_STATES) - 2 - len(machine.AREA_STEPS["LEARN"])
     kinds = {e["type"] for e in store.read_events(run_id)}
     assert {"run_started", "checkpoint_accepted"} <= kinds
 

@@ -120,8 +120,9 @@ class RunService:
 
     @staticmethod
     def _validate_entry(area: str, adopt: bool, reason: str, mr: str | None) -> None:
-        if area not in machine.AREA_ORDER:
-            raise ValidationError([f"área desconocida: {area!r} (válidas: {list(machine.AREA_ORDER)})"])
+        valid_areas = (*machine.AREA_ORDER, *machine.OPTIONAL_AREAS)
+        if area not in valid_areas:
+            raise ValidationError([f"área desconocida: {area!r} (válidas: {list(valid_areas)})"])
         if area == "INIT" and adopt:
             raise ValidationError(["no se adopta en INIT: se inicia normalmente"])
         if area != "INIT" and not adopt:

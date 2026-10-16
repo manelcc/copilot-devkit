@@ -1,0 +1,84 @@
+---
+name: "devkit-run-learning"
+description: "Recorre los steps de LEARN de un run agéntico: detecta conocimiento reutilizable en el cambio, lo clasifica (doc, ADR, skill de proyecto o de plataforma), sincroniza la documentación y propone skills con aprobación humana."
+triggers:
+  - "consolida el conocimiento del run"
+  - "actualiza la documentación del run"
+  - "propón una skill a partir del cambio"
+non_triggers:
+  - "implementa el run"
+  - "abre la MR del run"
+  - "proyecto en modo legacy"
+---
+
+# Devkit Run Learning
+
+## Purpose
+
+Ejecuta el área LEARN del runtime, opcional y situada entre QA e INT. Convierte lo que el código de la US ha
+generado (algoritmos, procesos, integraciones, contratos, decisiones, workarounds) en conocimiento persistente:
+documentación actualizada y skills propuestas (la «neurona» que futuros agentes reutilizan), a nivel de proyecto o de
+plataforma. No cambia código productivo. Cada gate produce evidencia con `--evidence` que `devtools run checkpoint` valida.
+
+## When to use
+
+- `QA.READY` (o `DEV.READY` con QA diferida) y el cambio introduce lógica, contratos o decisiones con valor más allá de la US.
+- Se pide actualizar la documentación derivada del código o valorar una skill.
+- Entrada: `devtools run request-area-approval <run> --learn` en `QA.READY`; en `DEV.READY` combinado con `--skip-qa`.
+
+**Trigger phrases:**
+- "consolida el conocimiento del run"
+- "actualiza la documentación del run"
+- "propón una skill a partir del cambio"
+
+## When NOT to use
+
+- Cambios triviales sin conocimiento nuevo: salta LEARN (ir directo a INT) o cierra con `no_candidates`.
+- Implementar o integrar → `devkit-run-development` y `devkit-run-integration`.
+- En proyectos con `lifecycle.mode: legacy`.
+
+## Inputs
+
+**Contexto requerido:**
+- `run_id`, worktree del run con el diff final y el plan aprobado (sección de impacto documental).
+- Fuente documental de `documentation` en `.devkit/project.yaml`.
+
+**Contexto opcional:**
+- `knowledge.min_confidence` en `.devkit/project.yaml` (por defecto 0.7).
+- Informe de QA y hallazgos de calidad del run.
+
+## Steps
+
+1. **HARVEST:** `devtools learn signals <run>` lista ficheros y pistas (dependencias, contratos, migraciones, config, CI). Redacta `candidates.json` (`{id, kind, title, summary, files}`; `kind`: algorithm, process, integration, contract, pattern, decision, workaround, config) y ejecuta `devtools learn harvest <run> --candidates candidates.json --evidence` (gate `knowledge_candidates`). Una lista vacía es válida.
+2. **CLASSIFY:** una entrada por candidato en `classification.json`: `type` (`doc-update`, `new-doc`, `adr`, `project-skill`, `platform-skill`, `none`), `target` (ruta relativa, `wiki:<página>` o nombre de skill), y para skills `reuse_evidence` y `confidence`. Busca antes duplicados entre skills existentes (usa `action: extend` si amplías una). `none` exige `reason`. `devtools learn classify <run> --classification classification.json --evidence` (gate `knowledge_classification`).
+3. **DOC_SYNC:** aplica las ediciones de doc del repo en el worktree (entran en el mismo MR). Para wiki remota o repo documental aparte escribe el parche en `knowledge/docs-patch/<página>.md`; no se edita sin autorización expresa. `devtools learn docs-check <run> --evidence` (gate `docs_synced`).
+4. **SKILL_DRAFT:** redacta cada skill en `.devkit/runs/<run>/knowledge/skill-proposals/<nombre>/` con la plantilla de skills y `references/overview.md` con Mermaid (apóyate en `skill-generator`). `devtools learn skills-check <run> --evidence` (gate `skill_validated`). Una persona decide en el chat aceptar, rechazar o diferir cada candidato; las `project-skill` aceptadas se copian a `.github/skills/` y viajan en el MR.
+5. **READY:** `devtools run request-area-approval <run>` y checkpoint; el siguiente área es INT.
+6. **Tras el merge (platform-skill):** `devtools learn promote-hash <run> --skill <n>`, aprobación `promote_skill` por el chat y `devtools learn promote <run> --skill <n>` empaqueta la skill con su procedencia (run, US, SHA del merge). Abrir el MR en el repo DevKit lo hace una persona.
+7. Tras cada step: `devtools run checkpoint <run> --result result.json` y devuelve al orquestador el `StepResult` y las evidencias; el orquestador es el único reportero del chat.
+
+## Expected outputs
+
+- `knowledge/knowledge-candidates.json`, `knowledge-classification.json`, `docs-patch/`, `skill-proposals/`.
+- Cambios de documentación y `project-skill` en el diff del run; paquete de promoción para `platform-skill` tras el merge.
+- Run en `LEARN.READY` o bloqueado con causa.
+
+## Validation
+
+- [ ] Todo candidato clasificado una sola vez; ninguno con secretos ni datos propietarios.
+- [ ] Skills solo con reutilización probada, confianza sobre el umbral y sin duplicar una existente.
+- [ ] Doc del repo en el diff y sin enlaces rotos; wiki remota solo como parche aprobado.
+- [ ] Borradores conformes a la plantilla (8 secciones, triggers, non_triggers, overview con Mermaid).
+- [ ] Ninguna skill de plataforma se promueve antes del merge verificado ni sin `promote_skill`.
+
+## Examples
+
+### Ejemplo: algoritmo de reintento reutilizable
+
+**Prompt del usuario:**
+> "consolida el conocimiento del run us-21"
+
+**Acción del agente:**
+1. Detecta en el diff un backoff con jitter y un contrato nuevo; los registra como candidatos `algorithm` y `contract`.
+2. Clasifica el contrato como `doc-update` (`docs/api/pagos.md`) y el backoff como `platform-skill` (`devkit-retry-backoff`) con evidencia de reutilización en otro módulo.
+3. Actualiza la doc en el worktree, redacta el borrador de skill y valida ambos; tras el merge empaqueta la skill con aprobación.

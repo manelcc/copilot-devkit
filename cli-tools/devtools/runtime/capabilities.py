@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from devtools.runtime.stacks import AREAS, get_profile
+from devtools.runtime.stacks import AREAS, OPTIONAL_AREAS, get_profile
 
 SCHEMA_VERSION = 1
 
@@ -103,7 +103,8 @@ def resolve_capabilities(project_dir: Path, profile_ids: list[str], roots: Searc
     areas: dict[str, dict] = {}
     missing: list[dict] = []
     degraded: list[dict] = []
-    for area in AREAS:
+    for area in (*AREAS, *OPTIONAL_AREAS):
+        optional_area = area in OPTIONAL_AREAS
         caps = [p.areas[area] for p in profiles]
         agents = [{"name": n, "path": _find_agent(n, roots.agents)} for n in _ordered_union([c.agents for c in caps])]
         skills = [{"name": n, "path": _find_skill(n, roots.skills)} for n in _ordered_union([c.skills for c in caps])]
@@ -116,8 +117,14 @@ def resolve_capabilities(project_dir: Path, profile_ids: list[str], roots: Searc
         for kind, items in (("agent", agents), ("skill", skills)):
             for item in items:
                 item["status"] = "found" if item["path"] else "missing"
-                if not item["path"]:
-                    missing.append({"area": area, "kind": kind, "name": item["name"], "action": _MISSING_ACTION[kind]})
+                if item["path"]:
+                    continue
+                if optional_area:
+                    degraded.append({"area": area, "name": item["name"],
+                                     "impact": "LEARN no disponible: ejecuta `devtools sync` para habilitarla"})
+                else:
+                    missing.append({"area": area, "kind": kind, "name": item["name"],
+                                    "action": _MISSING_ACTION[kind]})
         for tool in tools["required"]:
             if not tool["available"]:
                 missing.append({"area": area, "kind": "tool", "name": tool["name"],

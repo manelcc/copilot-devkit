@@ -96,7 +96,10 @@ def commit_run(run_id: str, project_dir: Path, cwd: Path | None, evidence: bool)
                 continue
             if not commits or all(c.get("duplicate") for c in commits):
                 qa.assert_report_current(_run_dir(root, run_id), diff_hash(work, "HEAD"))
-            message = f"feat({group['unit']}): {group['title'] or group['unit']}\n\nAC: {', '.join(group['ac_refs'])}"
+            if group["unit"] == scm_git.QUALITY_REPORTS_UNIT:
+                message = f"docs(quality): {group['title']}"
+            else:
+                message = f"feat({group['unit']}): {group['title'] or group['unit']}\n\nAC: {', '.join(group['ac_refs'])}"
             result = scm_git.commit_group(work, group, message)
             service.record_action(run_id, "commit", key, result["sha"], f"AC {group['ac_refs']}")
             commits.append({"unit": group["unit"], **result})

@@ -10,8 +10,9 @@ def test_linear_order_inside_area():
 
 def test_area_boundaries_chain_the_workflow():
     assert machine.allowed_next("INIT.READY", "passed") == ("DEV.PREPARE",)
-    assert machine.allowed_next("DEV.READY", "passed") == ("QA.PLAN", "INT.COMMIT")
-    assert machine.allowed_next("QA.READY", "passed") == ("INT.COMMIT",)
+    assert machine.allowed_next("DEV.READY", "passed") == ("QA.PLAN", "INT.COMMIT", "LEARN.HARVEST")
+    assert machine.allowed_next("QA.READY", "passed") == ("INT.COMMIT", "LEARN.HARVEST")
+    assert machine.allowed_next("LEARN.READY", "passed") == ("INT.COMMIT",)
     assert machine.allowed_next("INT.READY", "passed") == (machine.COMPLETED,)
 
 

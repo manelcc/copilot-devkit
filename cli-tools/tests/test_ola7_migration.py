@@ -172,7 +172,7 @@ def test_fixture_is_detected_with_expected_profile(tmp_path: Path, profile: str)
 def test_every_profile_resolves_all_agents_and_skills_in_this_repo(profile: str, tmp_path: Path) -> None:
     manifest = resolve_capabilities(ROOT, [profile], which=lambda name: "/bin/" + name)
     assert [m for m in manifest["missing_required"] if m["kind"] != "tool"] == []
-    assert set(manifest["areas"]) == {"INIT", "DEV", "INT", "QA"}
+    assert set(manifest["areas"]) == {"INIT", "DEV", "INT", "QA", "LEARN"}
 
 
 # -- Contratos multi-proveedor (WP-09.6) ------------------------------------------
