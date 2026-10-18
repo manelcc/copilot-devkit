@@ -5,10 +5,13 @@ Cada ficha produce un caso compatible con `qa.validate_report`, con la evidencia
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -30,19 +33,28 @@ class CardExecutor:
 
     def __init__(self, runner: Any, device: str, app_id: str, evidence_dir: Path, notify: Notify,
                  sleep: Callable[[float], None] = time.sleep, monotonic: Callable[[], float] = time.monotonic,
-                 poll_s: float = DEFAULT_POLL_S, trace_seconds: int = DEFAULT_TRACE_S) -> None:
+                 poll_s: float = DEFAULT_POLL_S, trace_seconds: int = DEFAULT_TRACE_S,
+                 human_participant: str | None = None) -> None:
         for needed in ("logcat", "clear_logcat", "launch"):
             if not hasattr(runner, needed):
                 raise PolicyViolation("el runner no soporta fichas de prueba (solo Android)")
         self._runner, self._device, self._app_id = runner, device, app_id
         self._evidence_dir, self._notify = Path(evidence_dir), notify
         self._sleep, self._monotonic, self._poll_s, self._trace_s = sleep, monotonic, poll_s, trace_seconds
+        self._human_participant = human_participant
 
     def run(self, card: dict[str, Any]) -> dict[str, Any]:
         case_dir = self._evidence_dir / card["id"]
         case_dir.mkdir(parents=True, exist_ok=True)
+        started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        mode = {"full": "automated", "assisted": "assisted", "manual": "manual"}[card["automation"]]
         case: dict[str, Any] = {"case_id": card["id"], "ac_refs": card["ac_refs"], "status": "passed",
-                                "steps": [], "user_actions": [], "commands": [], "artifacts": []}
+                                "execution_mode": mode, "runner": {"name": "devkit-qa-android-card-runner",
+                                "version": "0.1.0"}, "started_at": started_at,
+                                "steps": [], "user_actions": [], "commands": [], "artifacts": [],
+                                "artifact_hashes": {}}
+        if mode == "assisted":
+            case["human_participant"] = self._human_participant
         wanted = set(card.get("evidence", []))
         tracer = self._start_trace(case_dir, case) if "trace" in wanted else None
         self._runner.clear_logcat(self._device)
@@ -55,6 +67,11 @@ class CardExecutor:
             case.update(status="failed", error=str(exc), classification="environment")
         finally:
             self._collect(card, case, case_dir, wanted, tracer)
+            trace = {"case_id": card["id"], "status": case["status"], "steps": case["steps"],
+                     "commands": case["commands"], "user_actions": case["user_actions"],
+                     "error": case.get("error")}
+            self._save(case_dir / "execution.json", json.dumps(trace, ensure_ascii=False, indent=2), case)
+            case["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         return case
 
     def _step(self, step: dict[str, Any], index: int, case: dict[str, Any], case_dir: Path) -> None:
@@ -89,7 +106,7 @@ class CardExecutor:
             self._sleep(float(args[0]) if args else 1.0)
         elif do == "capture":
             destination = self._runner.capture(self._device, case_dir / f"step{index}.png")
-            case["artifacts"].append(str(destination))
+            self._record_artifact(destination, case)
 
     @staticmethod
     def _resolve_env(value: str) -> str:
@@ -143,7 +160,7 @@ class CardExecutor:
         def capture() -> None:
             try:
                 self._runner.collect_trace(self._device, destination, self._trace_s)
-                case["artifacts"].append(str(destination))
+                self._record_artifact(destination, case)
             except DevkitRuntimeError as exc:
                 case.setdefault("evidence_errors", []).append(f"trace: {exc}")
 
@@ -156,13 +173,12 @@ class CardExecutor:
         """Evidencia final; en un fallo se captura siempre logcat y pantalla para poder reproducir."""
         failed = case["status"] == "failed"
         collectors: list[tuple[str, Callable[[], None]]] = []
-        if "logcat" in wanted or failed:
-            collectors.append(("logcat", lambda: self._save(case_dir / "logcat.txt", self._runner.logcat(self._device), case)))
+        collectors.append(("logcat", lambda: self._save(case_dir / "logcat.txt", self._runner.logcat(self._device), case)))
         if "layout" in wanted or failed:
             collectors.append(("layout", lambda: self._save(case_dir / "layout.json", self._runner.ui_state(self._device), case)))
         if "screenshot" in wanted or failed:
-            collectors.append(("screenshot", lambda: case["artifacts"].append(
-                str(self._runner.capture(self._device, case_dir / "final.png")))))
+            collectors.append(("screenshot", lambda: self._record_artifact(
+                self._runner.capture(self._device, case_dir / "final.png"), case)))
         for name, collect in collectors:
             try:
                 collect()
@@ -171,10 +187,16 @@ class CardExecutor:
         if tracer is not None:
             tracer.join(timeout=self._trace_s + 90)
 
-    @staticmethod
-    def _save(path: Path, text: str, case: dict[str, Any]) -> None:
+    def _save(self, path: Path, text: str, case: dict[str, Any]) -> None:
         path.write_text(text, encoding="utf-8")
-        case["artifacts"].append(str(path))
+        self._record_artifact(path, case)
+
+    def _record_artifact(self, path: Path, case: dict[str, Any]) -> None:
+        root = self._evidence_dir.parent.resolve()
+        destination = Path(path).resolve()
+        relative = destination.relative_to(root).as_posix()
+        case["artifacts"].append(relative)
+        case["artifact_hashes"][relative] = hashlib.sha256(destination.read_bytes()).hexdigest()
 
 
 def select_cards(cards: list[dict[str, Any]], only: tuple[str, ...], allow_assisted: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -186,13 +208,16 @@ def select_cards(cards: list[dict[str, Any]], only: tuple[str, ...], allow_assis
             continue
         reason = None
         if card["device"] == "none":
-            reason = "ficha sin dispositivo: se ejecuta con su framework (unit/integración)"
+            reason = "ficha sin dispositivo: requiere un runner de integración no disponible en este ejecutor Android"
         elif card["automation"] == "manual":
-            reason = "ficha manual"
+            reason = "requiere ejecución y atestación manual mediante `devtools qa attest`"
         elif card["automation"] == "assisted" and not allow_assisted:
             reason = "requiere usuario presente: reejecuta con --assisted cuando esté listo"
         if reason:
-            skipped.append({"case_id": card["id"], "ac_refs": card["ac_refs"], "status": "skipped", "reason": reason})
+            status = "pending_human" if card["automation"] in ("assisted", "manual") else "skipped"
+            skipped.append({"case_id": card["id"], "ac_refs": card["ac_refs"], "execution_mode":
+                            {"full": "automated", "assisted": "assisted", "manual": "manual"}[card["automation"]],
+                            "status": status, "reason": reason, "steps": [], "artifacts": [], "artifact_hashes": {}})
         else:
             runnable.append(card)
     return runnable, skipped
@@ -204,10 +229,13 @@ def build_report(meta: dict[str, str], cases: list[dict[str, Any]]) -> dict[str,
 
 def render_markdown(report: dict[str, Any], run_id: str) -> str:
     """Informe legible: resultado por ficha, acciones del usuario y enlaces a la evidencia."""
-    counts = {s: sum(1 for c in report["cases"] if c.get("status") == s) for s in ("passed", "failed", "skipped")}
+    counts = {s: sum(1 for c in report["cases"] if c.get("status") == s)
+              for s in ("passed", "failed", "pending_human", "skipped")}
     lines = [f"# Informe de QA — run `{run_id}`", "",
-             f"- Build/árbol: `{report['build_sha']}` · {report['os']} · {report['device']} · seed `{report['seed']}`",
-             f"- Resultado: {counts['passed']} ok, {counts['failed']} fallos, {counts['skipped']} omitidas", "",
+             f"- Build/árbol: `{report['build_sha']}` · entorno `{report.get('environment_id', 'sin identificar')}` "
+             f"· target `{report.get('target_version', 'sin versión')}` · {report['os']} · {report['device']} · seed `{report['seed']}`",
+             f"- Resultado: {counts['passed']} ok, {counts['failed']} fallos, "
+             f"{counts['pending_human']} pendientes de persona, {counts['skipped']} omitidas", "",
              "| Ficha | AC | Estado | Clasificación | Acciones de usuario |", "|---|---|---|---|---|"]
     for case in report["cases"]:
         actions = ", ".join(f"{a['outcome']} ({a['waited_s']} s)" for a in case.get("user_actions", [])) or "-"
@@ -217,7 +245,8 @@ def render_markdown(report: dict[str, Any], run_id: str) -> str:
         details = [f"- Motivo: {case['reason']}"] if case.get("reason") else []
         if case.get("error"):
             details.append(f"- Error: {case['error']}")
-        details += [f"- Evidencia: `{a}`" for a in case.get("artifacts", [])]
+        details += [f"- Evidencia: `{a}` (SHA-256 `{case.get('artifact_hashes', {}).get(a, 'sin hash')}`)"
+                    for a in case.get("artifacts", [])]
         details += [f"- Evidencia no capturada: {e}" for e in case.get("evidence_errors", [])]
         if details:
             lines += ["", f"## {case['case_id']}", *details]

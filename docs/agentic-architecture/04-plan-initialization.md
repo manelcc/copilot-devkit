@@ -18,13 +18,13 @@ Producir un `ProjectContext` fiable, una US resuelta de forma inequívoca, un ba
 | WORK_ITEM | A.1 | `work-item.json` (AC parseados) | US inequívoca y accesible; ambigüedades registradas |
 | BASELINE | (nuevo) | `baseline-report.json` | Build/tests configurados ejecutados; fallos previos clasificados |
 | CONTEXT | A.1.1 | `project-context.json`, mapa de módulos | Expertos de stack consultados; fuentes y presupuesto de contexto registrados |
-| PLAN | A.1.2, A.1.3, A.1.4 | `implementation-plan.md/json`, test cases, smoke suite | Matriz AC→cambio→test completa; aprobación según riesgo |
+| PLAN | A.1.2, A.1.3, A.1.4 | `implementation-plan.md/json`, test cases, smoke suite | Matriz AC→cambio→test completa; fichas QA de integración/E2E declaran modalidad, entorno, oráculos y evidencias; aprobación según riesgo |
 | READY | — | Checkpoint `INIT.READY` | Todos los gates en PASS. El plan incluye el plan de pruebas (`test_cards`), ver `07` §2 |
 
 ## 3. Descubrimiento mobile (DISCOVER)
 
 - Android: Gradle, version catalogs, módulos, Compose vs Views (reglas del orquestador Android existente), DI, navegación, lint, Detekt/Ktlint/Spotless, tests unitarios e instrumentados.
-- Android CLI: si existe `android`, `android info` y `android describe --project_dir` aportan entorno y artefactos (APK) al inventario; si falta, la capacidad se registra como ausente y QA en dispositivo se degrada a T1.
+- Android CLI: si existe `android`, `android info` y `android describe --project_dir` aportan entorno y artefactos (APK) al inventario; si falta, la capacidad se registra como ausente y los casos dependientes de dispositivo quedan bloqueados/no disponibles (nunca se declaran pasados usando tests unitarios).
 - iOS: proyectos/workspaces, SwiftPM/CocoaPods, schemes, XCTest/XCUITest, SwiftLint/SwiftFormat, sin leer material de firma.
 - KMP/CMP: source sets, targets, expect/actual, `composeApp`, targets desktop/iOS/Android existentes.
 - Python: `pyproject.toml`/requirements, gestor de entorno, herramientas de lint/formato, `pytest` y su configuración.

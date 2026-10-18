@@ -277,6 +277,21 @@ def test_cli_gate_run_emits_valid_evidence(repo: Path) -> None:
     assert (repo / ".devkit/runs/run-one/artifacts/gates/build.json").is_file()
 
 
+def test_cli_unit_gate_persists_hashed_junit_report(repo: Path) -> None:
+    script = "from pathlib import Path; p=Path('out'); p.mkdir(exist_ok=True); " \
+             "(p/'junit.xml').write_text('<testsuite tests=\"1\" failures=\"0\" errors=\"0\"/>')"
+    _write_project(repo, f"gates:\n  unit_tests:\n    junit: ['out/*.xml']\n    commands:\n"
+                         f"      - id: tests\n        argv: ['{PY}', '-c', {json.dumps(script)}]\n")
+    result = cli(repo, "gate", "run", "run-one", "unit_tests", "--evidence")
+    assert result.exit_code == 0, result.output
+    gate = json.loads((repo / ".devkit/runs/run-one/artifacts/gates/unit_tests.json").read_text())
+    artifact = gate["report_artifacts"][0]
+    persisted = repo / artifact["path"]
+    assert persisted.is_file()
+    import hashlib
+    assert hashlib.sha256(persisted.read_bytes()).hexdigest() == artifact["sha256"]
+
+
 def test_cli_gate_run_without_spec_is_blocked(repo: Path) -> None:
     result = cli(repo, "gate", "run", "run-one", "build", "--profile", "ios-swiftui")
     assert result.exit_code != 0 and "BLOCKED" in result.output

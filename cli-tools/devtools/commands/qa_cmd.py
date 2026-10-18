@@ -1,6 +1,12 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import os
+import platform
+import re
+import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -12,8 +18,10 @@ from devtools.commands.dev_cmd import _emit, _run_dir, _workdir
 from devtools.commands.init_cmd import _evidence_option, _project_option
 from devtools.commands.run_cmd import _fail, runs_root
 from devtools.runtime import cardexec, catalog, gates, journey as journeys, qa, testcards
+from devtools.runtime.baseline import _resolve_executable, parse_commands, scrubbed_environment
 from devtools.runtime.devicerunner import runner_for
 from devtools.runtime.errors import DevkitRuntimeError
+from devtools.runtime.redact import redact
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workspace import diff_hash
 from devtools.runtime.units import UnitStore
@@ -28,7 +36,12 @@ def _approved(project_dir: Path, overrides: tuple[str, ...]) -> dict[str, str]:
     path = project_dir / ".devkit" / "project.yaml"
     if path.is_file():
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        section = (data.get("qa") or {}).get("approved_frameworks") or {} if isinstance(data, dict) else {}
+        qa_config = data.get("qa") or {} if isinstance(data, dict) else {}
+        if not isinstance(qa_config, dict):
+            raise click.ClickException("qa debe ser un objeto en .devkit/project.yaml")
+        section = qa_config.get("approved_frameworks") or {}
+        if not isinstance(section, dict):
+            raise click.ClickException("qa.approved_frameworks debe ser un objeto capa → framework")
         approved.update({str(k): str(v) for k, v in section.items()})
     for item in overrides:
         layer, sep, name = item.partition("=")
@@ -36,6 +49,73 @@ def _approved(project_dir: Path, overrides: tuple[str, ...]) -> dict[str, str]:
             raise click.BadParameter(f"usa capa=framework con capa en {list(qa.LAYERS)}", param_hint="--framework")
         approved[layer] = name
     return approved
+
+
+def _approved_runners(project_dir: Path) -> set[str]:
+    """Nombres de productores QA permitidos por el proyecto."""
+    defaults = {"devkit-qa-android-card-runner", "devkit-qa-command-runner", "devkit-qa-aggregator"}
+    path = project_dir / ".devkit" / "project.yaml"
+    if not path.is_file():
+        return defaults
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    qa_config = data.get("qa") or {} if isinstance(data, dict) else {}
+    configured = qa_config.get("approved_runners", []) if isinstance(qa_config, dict) else []
+    if not isinstance(configured, list) or not all(isinstance(name, str) and name.strip() for name in configured):
+        raise click.ClickException("qa.approved_runners debe ser una lista de identificadores de runner")
+    return defaults | set(configured)
+
+
+def _write_evidence(qdir: Path, case: dict[str, Any], relative: str, content: str) -> None:
+    root = qdir.resolve()
+    target = (root / relative).resolve()
+    if not target.is_relative_to(root):
+        raise click.ClickException(f"ruta de evidencia fuera de QA: {relative}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    safe_content = redact(content)[0]
+    target.write_text(safe_content, encoding="utf-8")
+    case.setdefault("artifacts", []).append(relative)
+    case.setdefault("artifact_hashes", {})[relative] = hashlib.sha256(safe_content.encode()).hexdigest()
+
+
+def _docker_service_evidence(services: list[dict[str, str]], since: str, qdir: Path,
+                             case: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Recoge estado, imagen y logs redactados de contenedores declarados; solo usa comandos Docker de lectura."""
+    snapshots: list[dict[str, Any]] = []
+    problems: list[str] = []
+    docker = shutil.which("docker")
+    if services and not docker:
+        return [], ["docker no está disponible para recoger evidencia de servicios"]
+    for service in services:
+        name, container = service["name"], service["container"]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", container):
+            problems.append(f"identificador Docker inválido para el servicio {name}")
+            continue
+        inspect_code, inspect_output, inspect_error = _docker_read(
+            [docker, "inspect", "--format={{json .State}}|{{.Config.Image}}", container], 20)
+        logs_code, logs_output, logs_error = _docker_read(
+            [docker, "logs", "--since", since, container], 30)
+        state_image = redact((inspect_output or inspect_error).strip()[:20000])[0]
+        logs_text = redact((logs_output + logs_error)[-100000:])[0]
+        snapshots.append({"name": name, "container": container, "inspect_exit_code": inspect_code,
+                          "logs_exit_code": logs_code, "state_image": state_image})
+        _write_evidence(qdir, case, f"evidence/{case['case_id']}/docker-{name}-inspect.txt", state_image + "\n")
+        _write_evidence(qdir, case, f"evidence/{case['case_id']}/docker-{name}-logs.txt", logs_text)
+        if inspect_code != 0 or logs_code != 0:
+            problems.append(f"no se pudo capturar estado/logs del contenedor {name}")
+    return snapshots, problems
+
+
+def _docker_read(argv: list[str], timeout: int) -> tuple[int, str, str]:
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                                stdin=subprocess.DEVNULL, check=False, errors="replace")
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        return 124, stdout, stderr + "\nDocker evidence collection timed out"
+    except OSError as exc:
+        return 127, "", f"Docker evidence collection failed: {type(exc).__name__}"
+    return result.returncode, result.stdout or "", result.stderr or ""
 
 
 def _acceptance(path: Path) -> list[dict[str, str]]:
@@ -100,6 +180,9 @@ def plan_cmd(run_id: str, acceptance_file: Path, build_sha: str, ui: bool, cards
     started = datetime.now(timezone.utc)
     run_dir = _run_dir(root, run_id)
     try:
+        problems = qa.dev_unit_evidence_problems(run_dir)
+        if problems:
+            raise click.ClickException("\n".join(problems))
         acs = _acceptance(acceptance_file)
         units = UnitStore(run_dir).load() if UnitStore(run_dir).exists() else []
         approved = _approved(root, frameworks)
@@ -108,6 +191,8 @@ def plan_cmd(run_id: str, acceptance_file: Path, build_sha: str, ui: bool, cards
         problems = qa.validate_matrix(plan, [str(a["id"]) for a in acs], approved)
         qa.write_json(qa.qa_dir(run_dir) / "test-plan.json", plan)
         qa.write_json(qa.qa_dir(run_dir) / "traceability-matrix.json", plan)
+    except click.ClickException:
+        raise
     except DevkitRuntimeError as exc:
         problems, plan = [str(exc)], {"cases": []}
     summary = "plan QA completo: todos los AC con caso" if not problems else f"plan QA incompleto: {problems}"
@@ -166,20 +251,28 @@ def tree_hash_cmd(run_id: str, cwd: Path | None, project_dir: Path) -> None:
 @click.option("--app-id", required=True, help="applicationId bajo prueba.")
 @click.option("--build-sha", required=True, help="Hash del árbol probado (el de `git write-tree` o HEAD^{tree}).")
 @click.option("--os", "os_name", required=True)
+@click.option("--environment-id", required=True, help="Identificador del entorno objetivo (no incluir secretos).")
+@click.option("--target-version", required=True, help="Versión de app/servicio/imagen bajo prueba.")
 @click.option("--seed", default="0", show_default=True)
 @click.option("--only", "only", multiple=True, help="Ejecuta solo estas fichas (repetible).")
 @click.option("--assisted", is_flag=True, help="Ejecuta también las fichas con acción de usuario (debe estar presente).")
+@click.option("--assisted-by", help="Identificador de la persona que estará presente (obligatorio con --assisted).")
 @click.option("--merge", "merge_file", type=click.Path(dir_okay=False, path_type=Path), default=None,
-              help="Informe crudo con los casos ejecutados fuera (unit/integración): se añaden.")
+              help="Informe nativo de otro runner QA aprobado, con procedencia y artefactos verificables.")
 @click.option("--trace-seconds", default=cardexec.DEFAULT_TRACE_S, show_default=True, type=click.IntRange(1, 60))
 @click.option("--regression", is_flag=True, help="Añade las fichas de regresión del catálogo del proyecto.")
 @_project_option
-def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build_sha: str, os_name: str, seed: str,
-                  only: tuple[str, ...], assisted: bool, merge_file: Path | None, trace_seconds: int,
+def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build_sha: str, os_name: str,
+                  environment_id: str, target_version: str, seed: str, only: tuple[str, ...], assisted: bool,
+                  assisted_by: str | None, merge_file: Path | None, trace_seconds: int,
                   regression: bool, project_dir: Path) -> None:
     """Ejecuta las fichas en el dispositivo, captura evidencias y escribe `qa/raw-report.json` y `qa/report.md`."""
     run_dir = _run_dir(project_dir.resolve(), run_id)
     cards = _cards(cards_file, project_dir.resolve())
+    if assisted and not assisted_by:
+        raise click.ClickException("--assisted requiere --assisted-by con la persona presente")
+    if assisted_by and not assisted:
+        raise click.ClickException("--assisted-by solo se usa junto con --assisted")
     if regression:
         cards += _regression_cards(project_dir.resolve(), {c["id"] for c in cards})
     runnable, skipped = cardexec.select_cards(cards, only, assisted)
@@ -190,20 +283,182 @@ def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build
 
     try:
         executor = cardexec.CardExecutor(runner_for("android", None, qdir), device, app_id, qdir / "evidence",
-                                         notify, trace_seconds=trace_seconds)
+                                         notify, trace_seconds=trace_seconds, human_participant=assisted_by)
         cases = [executor.run(card) for card in runnable] + skipped
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     if merge_file:
-        known = {c["case_id"] for c in cases}
-        cases += [c for c in qa.read_json(merge_file, "informe a fusionar").get("cases", [])
-                  if c.get("case_id") not in known]
+        merged = qa.read_json(merge_file, "informe a fusionar")
+        if not isinstance(merged, dict) or not isinstance(merged.get("cases"), list):
+            raise click.ClickException("el informe a fusionar debe contener cases[]")
+        if any(merged.get(key) != value for key, value in {
+                "build_sha": build_sha, "environment_id": environment_id, "target_version": target_version}.items()):
+            raise click.ClickException("el informe a fusionar pertenece a otro build o entorno")
+        by_id = {case["case_id"]: case for case in cases}
+        for imported in merged["cases"]:
+            case_id = imported.get("case_id")
+            current = by_id.get(case_id)
+            if current is None or (current.get("status") != "passed" and imported.get("status") == "passed"):
+                by_id[case_id] = imported
+        cases = list(by_id.values())
+    producer = "devkit-qa-aggregator" if merge_file else "devkit-qa-android-card-runner"
     report = qa.triage_report(cardexec.build_report(
-        {"build_sha": build_sha, "os": os_name, "device": device, "seed": seed}, cases))
+        {"build_sha": build_sha, "os": os_name, "device": device, "seed": seed,
+         "environment_id": environment_id, "target_version": target_version,
+         "producer": producer, "runner_version": "0.1.0"}, cases))
     qa.write_json(qdir / "raw-report.json", report)
+    qa.write_json(qdir / "environment.json", {
+        "environment_id": environment_id, "target_version": target_version, "os": os_name,
+        "device": device, "app_id": app_id, "build_sha": build_sha, "seed": seed,
+        "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     (qdir / "report.md").write_text(cardexec.render_markdown(report, run_id), encoding="utf-8")
     blocking = qa.blocking_failures(report)
     click.echo(json.dumps({"cases": len(cases), "blocking": blocking, "report": "qa/report.md",
+                           "raw_report": "qa/raw-report.json"}))
+    if blocking:
+        raise SystemExit(1)
+
+
+@qa_group.command("run-configured")
+@click.argument("run_id")
+@click.option("--build-sha", required=True)
+@click.option("--environment-id", required=True)
+@click.option("--target-version", required=True)
+@click.option("--os", "os_name", default=platform.platform, show_default="current host")
+@click.option("--seed", default="0", show_default=True)
+@_project_option
+def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_version: str, os_name: str,
+                       seed: str, project_dir: Path) -> None:
+    """Ejecuta comandos QA shell-free configurados y captura salida y evidencia Docker."""
+    root = project_dir.resolve()
+    run_dir = _run_dir(root, run_id)
+    qdir = qa.qa_dir(run_dir)
+    matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz de trazabilidad")
+    if build_sha != matrix.get("build_sha"):
+        raise click.ClickException("build-sha distinto del árbol fijado en el plan de QA")
+    config_path = root / ".devkit" / "project.yaml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
+    if config is not None and not isinstance(config, dict):
+        raise click.ClickException(".devkit/project.yaml debe contener un objeto YAML")
+    qa_config = (config or {}).get("qa") or {}
+    if not isinstance(qa_config, dict):
+        raise click.ClickException("qa debe ser un objeto en .devkit/project.yaml")
+    raw_commands = qa_config.get("commands", [])
+    if not isinstance(raw_commands, list):
+        raise click.ClickException("qa.commands debe ser una lista de comandos shell-free")
+    command_specs: dict[str, Any] = {}
+    safe_commands: list[dict[str, Any]] = []
+    for index, item in enumerate(raw_commands):
+        if not isinstance(item, dict) or not isinstance(item.get("case_id"), str):
+            raise click.ClickException(f"qa.commands[{index}]: case_id obligatorio")
+        case_id = item["case_id"]
+        if case_id in command_specs:
+            raise click.ClickException(f"qa.commands: comando duplicado para {case_id}")
+        reports = item.get("reports", [])
+        if not isinstance(reports, list) or not all(isinstance(path, str) for path in reports):
+            raise click.ClickException(f"qa.commands[{index}].reports: lista de rutas relativas")
+        for report in reports:
+            if Path(report).is_absolute() or ".." in Path(report).parts:
+                raise click.ClickException(f"qa.commands[{index}].reports: ruta relativa sin '..'")
+        command_specs[case_id] = item
+        safe_commands.append({key: value for key, value in item.items() if key in ("id", "argv", "timeout")})
+    try:
+        commands = parse_commands(safe_commands, "qa.commands")
+    except DevkitRuntimeError as exc:
+        raise click.ClickException(str(exc)) from exc
+    command_by_case = dict(zip(command_specs, commands))
+    cases_by_id = {case["id"]: case for case in matrix.get("cases", [])}
+    unknown = sorted(set(command_by_case) - set(cases_by_id))
+    if unknown:
+        raise click.ClickException(f"qa.commands referencia casos no planificados: {unknown}")
+
+    env = scrubbed_environment(dict(os.environ))
+    services = qa_config.get("services", [])
+    if not isinstance(services, list) or any(
+            not isinstance(service, dict) or not isinstance(service.get("name"), str)
+            or not isinstance(service.get("container"), str) for service in services):
+        raise click.ClickException("qa.services debe ser una lista de {name, container}")
+    started_report = datetime.now(timezone.utc)
+    results: list[dict[str, Any]] = []
+    for planned in matrix.get("cases", []):
+        case_id, mode = planned["id"], planned.get("automation")
+        command = command_by_case.get(case_id)
+        if command is None:
+            status = "pending_human" if mode in ("assisted", "manual") else "skipped"
+            results.append({"case_id": case_id, "ac_refs": planned["ac_refs"], "status": status,
+                            "execution_mode": {"full": "automated", "assisted": "assisted",
+                                               "manual": "manual"}.get(mode, "automated"),
+                            "reason": "no hay comando configurado para este caso",
+                            "steps": [], "artifacts": [], "artifact_hashes": {}})
+            continue
+        if mode != "full":
+            raise click.ClickException(
+                f"{case_id}: qa.commands solo ejecuta casos automation=full; assisted/manual requieren a una persona")
+        started = datetime.now(timezone.utc)
+        executable = _resolve_executable(command.argv[0], root, env)
+        if executable is None:
+            done_outcome, exit_code, output = "not_runnable", None, f"ejecutable no encontrado: {command.argv[0]}"
+        else:
+            try:
+                done = subprocess.run([executable, *command.argv[1:]], cwd=root, env=env, capture_output=True,
+                                      text=True, timeout=command.timeout, stdin=subprocess.DEVNULL, errors="replace")
+                done_outcome, exit_code = ("passed" if done.returncode == 0 else "failed"), done.returncode
+                output = (done.stdout or "") + (done.stderr or "")
+            except subprocess.TimeoutExpired as exc:
+                partial = exc.stdout or ""
+                if isinstance(partial, bytes):
+                    partial = partial.decode(errors="replace")
+                done_outcome, exit_code, output = "timeout", None, str(partial)
+            except OSError as exc:
+                done_outcome, exit_code, output = "not_runnable", None, f"no se pudo lanzar: {type(exc).__name__}"
+        case: dict[str, Any] = {
+            "case_id": case_id, "ac_refs": planned["ac_refs"],
+            "status": "passed" if done_outcome == "passed" else "failed",
+            "execution_mode": "automated",
+            "runner": {"name": "devkit-qa-command-runner", "version": "0.1.0"},
+            "started_at": started.isoformat(timespec="seconds"),
+            "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "commands": [list(command.argv)], "steps": [{"index": 0,
+                "status": "passed" if done_outcome == "passed" else "failed",
+                "exit_code": exit_code, "duration_s": round((datetime.now(timezone.utc) - started).total_seconds(), 2)}],
+            "artifacts": [], "artifact_hashes": {}}
+        _write_evidence(qdir, case, f"evidence/{case_id}/command.log", output[-100000:])
+        for report in command_specs[case_id].get("reports", []):
+            source = (root / report).resolve()
+            try:
+                source.relative_to(root)
+            except ValueError:
+                raise click.ClickException(f"qa.commands report fuera del proyecto: {report}")
+            if not source.is_file():
+                case["status"] = "failed"
+                case["steps"][0]["status"] = "failed"
+                case["error"] = f"no se generó el informe declarado: {report}"
+                continue
+            content = source.read_text(encoding="utf-8", errors="replace")
+            _write_evidence(qdir, case, f"evidence/{case_id}/{source.name}", content)
+        snapshots, docker_problems = _docker_service_evidence(
+            services, started.isoformat(timespec="seconds"), qdir, case)
+        case["services"] = snapshots
+        if docker_problems:
+            case.update({"status": "failed", "classification": "environment", "error": "; ".join(docker_problems)})
+            case["steps"][0]["status"] = "failed"
+        elif case["status"] == "failed":
+            case.update({"classification": "environment" if done_outcome in ("not_runnable", "timeout")
+                         else "product_defect", "error": output[-1500:] or done_outcome})
+        results.append(case)
+    report = {
+        "build_sha": build_sha, "os": os_name, "device": "none", "seed": seed,
+        "environment_id": environment_id, "target_version": target_version,
+        "producer": "devkit-qa-command-runner", "runner_version": "0.1.0", "cases": results}
+    qa.write_json(qdir / "raw-report.json", qa.triage_report(report))
+    qa.write_json(qdir / "environment.json", {
+        "environment_id": environment_id, "target_version": target_version, "target": qa_config.get("target"),
+        "os": os_name, "device": "none", "build_sha": build_sha, "seed": seed,
+        "services": [{"name": s["name"], "container": s["container"]} for s in services],
+        "captured_at": started_report.isoformat(timespec="seconds")})
+    (qdir / "report.md").write_text(cardexec.render_markdown(report, run_id), encoding="utf-8")
+    blocking = qa.blocking_failures(report)
+    click.echo(json.dumps({"cases": len(results), "blocking": blocking, "report": "qa/report.md",
                            "raw_report": "qa/raw-report.json"}))
     if blocking:
         raise SystemExit(1)
@@ -220,11 +475,24 @@ def execute_cmd(run_id: str, report_file: Path, project_dir: Path, evidence: boo
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
     run_dir = _run_dir(root, run_id)
-    matrix = qa.read_json(run_dir / "qa" / "traceability-matrix.json", "matriz")
+    qdir = run_dir / "qa"
+    matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz")
+    if report_file.resolve() != (qdir / "raw-report.json").resolve():
+        raise click.ClickException("el informe debe ser el artefacto producido por un runner en qa/raw-report.json")
     report = qa.read_json(report_file, "informe")
     if isinstance(report, dict) and isinstance(report.get("cases"), list):
         report = qa.triage_report(report)
-    problems = qa.validate_report(report, matrix)
+    problems = qa.validate_report(report, matrix, qdir, _approved_runners(root))
+    environment_path = qdir / "environment.json"
+    if not environment_path.is_file():
+        problems.append("falta qa/environment.json con el target bajo prueba")
+    else:
+        environment = qa.read_json(environment_path, "entorno QA")
+        for key in ("environment_id", "target_version", "build_sha"):
+            if environment.get(key) != report.get(key):
+                problems.append(f"environment.{key}: no coincide con el informe de ejecución")
+    if report.get("build_sha") != matrix.get("build_sha"):
+        problems.append("build_sha: no coincide con el árbol fijado en el plan QA")
     blocking = [] if problems else qa.blocking_failures(report)
     if not problems:
         qa.write_json(run_dir / "qa" / "execution-report.json", report)
@@ -237,10 +505,90 @@ def execute_cmd(run_id: str, report_file: Path, project_dir: Path, evidence: boo
     passed = not problems and not blocking
     summary = ("ejecución registrada sin bloqueos" if passed else
                f"informe inválido: {problems}" if problems else f"fallos bloqueantes: {blocking}")
+    if not problems:
+        qa.write_json(qdir / "evidence-manifest.json", {
+            "schema_version": 1,
+            "build_sha": report["build_sha"],
+            "environment_id": report["environment_id"],
+            "target_version": report["target_version"],
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "cases": [
+                {
+                    "case_id": case["case_id"],
+                    "status": case["status"],
+                    "execution_mode": case["execution_mode"],
+                    "artifacts": [
+                        {
+                            "path": artifact,
+                            "sha256": case["artifact_hashes"][artifact],
+                            "size_bytes": (qdir / artifact).stat().st_size,
+                        }
+                        for artifact in case["artifacts"]
+                    ],
+                }
+                for case in report["cases"]
+            ],
+        })
     _emit("qa_execution", passed, "devtools-qa-execute", qa.digest(report), started, summary,
           "qa/execution-report.json" if not problems else None, evidence)
     if not passed:
         raise SystemExit(1)
+
+
+@qa_group.command("attest")
+@click.argument("run_id")
+@click.option("--case", "case_id", required=True)
+@click.option("--actor", required=True, help="Nombre o identificador de quien ejecuta la prueba.")
+@click.option("--expected", required=True, help="Resultado esperado según el caso.")
+@click.option("--actual", required=True, help="Resultado observado por la persona.")
+@click.option("--result", type=click.Choice(("passed", "failed")), required=True)
+@click.option("--artifact", "artifacts", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
+              required=True, help="Captura o vídeo que documenta la ejecución; repetible.")
+@_project_option
+def attest_cmd(run_id: str, case_id: str, actor: str, expected: str, actual: str, result: str,
+               artifacts: tuple[Path, ...], project_dir: Path) -> None:
+    """Registra una ejecución manual después de confirmar el resultado en el terminal."""
+    root = project_dir.resolve()
+    qdir = _run_dir(root, run_id) / "qa"
+    matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz")
+    planned = next((case for case in matrix.get("cases", []) if case.get("id") == case_id), None)
+    if not planned or planned.get("automation") != "manual":
+        raise click.ClickException(f"{case_id}: solo se puede atestiguar manualmente una ficha automation=manual")
+    report_path = qdir / "raw-report.json"
+    report = qa.read_json(report_path, "informe crudo")
+    case = next((item for item in report.get("cases", []) if item.get("case_id") == case_id), None)
+    if case is None or case.get("status") != "pending_human":
+        raise click.ClickException(f"{case_id}: no está pendiente de ejecución manual")
+    if not click.confirm(
+            f"¿Confirmas que {actor} ejecutó {case_id}? Esperado: {expected}. Observado: {actual}. Resultado: {result}",
+            default=False):
+        raise click.Abort()
+    evidence_root = (qdir / "evidence").resolve()
+    evidence_dir = (evidence_root / "manual" / case_id).resolve()
+    if not evidence_dir.is_relative_to(evidence_root):
+        raise click.ClickException("case id inválido para guardar evidencia manual")
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    hashes: dict[str, str] = {}
+    for index, source in enumerate(artifacts, start=1):
+        if source.suffix.lower() not in {".png", ".jpg", ".jpeg", ".mp4"}:
+            raise click.ClickException(f"{source.name}: solo se aceptan capturas PNG/JPG o vídeos MP4")
+        destination = evidence_dir / f"{index:02d}{source.suffix.lower()}"
+        shutil.copyfile(source, destination)
+        relative = destination.relative_to(qdir).as_posix()
+        copied.append(relative)
+        hashes[relative] = hashlib.sha256(destination.read_bytes()).hexdigest()
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    case.update({
+        "status": result, "execution_mode": "manual", "started_at": now, "finished_at": now,
+        "steps": [{"index": 0, "status": result, "expected": expected, "actual": actual}],
+        "artifacts": copied, "artifact_hashes": hashes,
+        "attestation": {"actor": actor, "timestamp": now, "expected": expected, "actual": actual}})
+    if result == "failed":
+        case.update({"classification": "product_defect", "error": actual})
+    qa.write_json(report_path, report)
+    (qdir / "report.md").write_text(cardexec.render_markdown(report, run_id), encoding="utf-8")
+    click.echo(json.dumps({"case_id": case_id, "status": result, "artifacts": copied, "attested_by": actor}))
 
 
 @qa_group.group("regression")

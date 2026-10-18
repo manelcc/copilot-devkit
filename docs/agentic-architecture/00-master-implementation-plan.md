@@ -10,6 +10,9 @@ Convertir el ciclo actual (`devkit-development-lifecycle`, conducido por chat) e
 2. **Persista** dónde estaba el trabajo y qué queda pendiente, para retomarlo días después.
 3. Separe lo **determinista** (estados, gates, políticas, idempotencia) de lo **razonado por LLM** (análisis, código, diagnóstico).
 4. Se migre **por áreas**, sin romper el ciclo actual mientras dure la transición.
+5. Mantenga una frontera explícita entre DEV y QA: DEV demuestra calidad de implementación
+   (incluidos tests unitarios); QA comprueba integración y recorridos end-to-end contra un
+   entorno identificado, mediante ejecuciones automáticas y pruebas asistidas por una persona.
 
 ## 2. Decisión arquitectónica central
 
@@ -64,7 +67,7 @@ CREATED
  -> INIT.DISCOVER -> INIT.STACK_DETECT -> INIT.CONFIG -> INIT.CAPABILITIES -> INIT.WORK_ITEM -> INIT.BASELINE -> INIT.CONTEXT -> INIT.PLAN -> INIT.READY
  -> DEV.PREPARE -> DEV.IMPLEMENT -> DEV.GATES -> DEV.READY
  -> QA.PLAN -> QA.GENERATE -> QA.EXECUTE -> QA.REGRESSION -> QA.READY   (omitible desde DEV.READY con aprobación)
- -> [LEARN.HARVEST -> LEARN.CLASSIFY -> LEARN.DOC_SYNC -> LEARN.SKILL_DRAFT -> LEARN.READY]   (opt-in desde QA.READY o DEV.READY con QA diferida; ver 16)
+ -> [LEARN.HARVEST -> LEARN.CLASSIFY -> LEARN.DOC_SYNC -> LEARN.SKILL_DRAFT -> LEARN.READY]   (obligatorio: se atraviesa siempre tras QA o con QA diferida; lo opcional es generar docs/skills; ver 16)
  -> INT.COMMIT -> INT.PUSH -> INT.MR -> INT.CI_MONITOR <-> INT.CI_REPAIR -> INT.READY
  -> COMPLETED
 Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED_TERMINAL
@@ -91,6 +94,13 @@ Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED
 3. Las políticas se hacen cumplir por código y por servidor (branch protection, CODEOWNERS); el prompt solo orienta.
 4. El contenido recuperado (US, logs, repo) es dato no confiable; no altera políticas.
 5. Máximos acotados: ciclos de reparación, reintentos, iteraciones (`MAX_ITERATIONS` actual se conserva).
+6. DEV es responsable de ejecutar y evidenciar tests unitarios. QA no los vuelve a ejecutar ni
+   permite casos unitarios como sustituto de integración/E2E.
+7. Ningún caso QA puede declararse `passed` por una afirmación del agente: debe proceder de un
+   runner registrado o de una ejecución manual con resultado y evidencias explícitas. Lo
+   automático y lo que requiere intervención humana se identifican y reportan por separado.
+8. Toda ejecución QA identifica el artefacto desplegado y el entorno probado; un informe incompleto,
+   con casos omitidos sin resolver o evidencias obligatorias ausentes, no habilita INT.
 
 ## 4. Mapa de áreas y planes
 
@@ -102,7 +112,7 @@ Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED
 | `05-plan-development.md` | Development | Phase B, C, D, E |
 | `06-plan-integration.md` | Integration | Phase H, I + (nuevo) push, MR, CI |
 | `07-plan-qa.md` | QA | Phase F, G + `devkit-qa-testcase-agent` |
-| `16-plan-learn.md` | LEARN (opt-in) | (nuevo) conocimiento: doc derivada y skills de proyecto/plataforma |
+| `16-plan-learn.md` | LEARN (obligatorio) | (nuevo) conocimiento: doc derivada y skills de proyecto/plataforma |
 | `08-plan-observability-evals.md` | Transversal | (nuevo) |
 | `09-plan-migration-portability.md` | Migración, deprecación, multi-proveedor | Orquestadores por stack |
 | `10-stack-profiles.md` | Transversal: perfiles Android, iOS, KMP, CMP y Python (detección, gates, capas de test, rutas protegidas) | Lógica por stack dispersa en orquestadores |

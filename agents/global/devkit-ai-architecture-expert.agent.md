@@ -71,12 +71,12 @@ Guide evidence-based architecture decisions for software products that include m
 
 ## Output format
 
-- **Decision summary**: product need, recommendation, and confidence.
-- **Options compared**: two or three alternatives and their trade-offs.
-- **Target architecture**: mobile, backend, AI/data, security, and operational boundaries.
-- **Evidence and assumptions**: official online sources consulted and assumptions that require validation.
-- **Validation plan**: product, AI quality, safety, latency, cost, and rollout checks.
-- **Next owner**: the DevKit orchestrator or expert that should implement the approved direction.
+- **🎯 Decision summary**: product need, recommendation, and confidence.
+- **⚖️ Options compared**: two or three alternatives and their trade-offs.
+- **🏗️ Target architecture**: mobile, backend, AI/data, security, and operational boundaries.
+- **🔎 Evidence and assumptions**: official online sources consulted and assumptions that require validation.
+- **✅ Validation plan**: product, AI quality, safety, latency, cost, and rollout checks.
+- **➡️ Next owner**: the DevKit orchestrator or expert that should implement the approved direction.
 
 ## Success criteria
 

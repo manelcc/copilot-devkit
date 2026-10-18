@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 # `unit` no es una capa de ficha: los tests unitarios son el gate de calidad de DEV.
-LAYERS = ("integration", "ui_component", "screenshot", "e2e")
+LAYERS = ("integration", "e2e")
 AUTOMATION = ("full", "assisted", "manual")
 # `any`: emulador o dispositivo físico, se elige al ejecutar.
 DEVICES = ("none", "any", "emulator", "physical")
@@ -106,8 +106,8 @@ def _check_card(card: dict[str, Any], index: int, ac_ids: set[str], problems: li
     if card.get("automation") == "assisted" and not has_user:
         problems.append(f"{where}: una ficha 'assisted' requiere al menos un paso user_action")
     if card.get("automation") in ("full", "assisted") and card.get("device") == "none" \
-            and card.get("layer") in ("ui_component", "e2e"):
-        problems.append(f"{where}.device: las capas ui_component/e2e requieren emulator o physical")
+            and card.get("layer") == "e2e":
+        problems.append(f"{where}.device: las fichas E2E requieren any, emulator o physical")
     requires = card.get("requires", [])
     if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
         problems.append(f"{where}.requires: lista de capacidades")
@@ -198,10 +198,10 @@ def expand_cards(cards: list[dict[str, Any]], flows: dict[str, Any]) -> list[dic
 
 
 def qa_policy(plan: dict[str, Any]) -> dict[str, Any]:
-    """QA obligatoria si alguna ficha es totalmente automática (full); las demás pueden diferirse."""
+    """QA es obligatoria si hay fichas; manual/assisted no se pueden omitir por no ser automáticas."""
     cards = [c for c in plan.get("test_cards") or [] if isinstance(c, dict)]
     counts = {mode: sum(1 for c in cards if c.get("automation") == mode) for mode in AUTOMATION}
-    return {"required": counts["full"] > 0, "cards": len(cards), **counts}
+    return {"required": bool(cards), "cards": len(cards), **counts}
 
 
 def render_markdown(plan: dict[str, Any]) -> str:

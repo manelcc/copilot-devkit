@@ -56,6 +56,8 @@ def candidates_cmd(project_dir: Path, limit: int | None, as_json: bool) -> None:
         click.echo("No hay US candidatas.")
     for number, item in enumerate(items, 1):
         prio = f"P{item['priority']}" if item["priority"] != 99 else "sin prioridad"
+        if item["rank"] != 9999:
+            prio += f".{item['rank']:04d}"
         click.echo(f"{number}. #{item['id']} [{item['state']}] {item['title']} — {item['repo'] or 'sin repo'}, {prio}\n   {item['url']}")
 
 

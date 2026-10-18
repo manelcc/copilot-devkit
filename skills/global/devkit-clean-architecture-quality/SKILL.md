@@ -63,7 +63,7 @@ Generar un informe de calidad auditable con evidencia verificable, impacto y rem
 4. Cargar solo las reglas del lenguaje del fichero analizado.
 5. Delimitar alcance obligatorio al diff de branch contra `origin/develop` (working tree + commits de rama).
 6. Cargar template obligatorio de arquitectura desde COPILOT.
-7. Analizar codigo y registrar solo hallazgos verificables.
+7. Analizar codigo y registrar solo hallazgos verificables. Revisar explicitamente Dependency Rule, DIP, limites de capas, aislamiento de frameworks y ciclos; dejar evidencia de archivo:linea y simbolo por cada categoria, incluidos los casos sin hallazgos.
 8. Clasificar severidad y priorizar por impacto/esfuerzo.
 9. Rellenar el template sin alterar su estructura base.
 10. Escribir el informe completo en el proyecto analizado:
@@ -122,8 +122,11 @@ Si falta algun fichero obligatorio, detener y devolver exactamente:
 - The Markdown report is the human-readable deliverable and MUST remain at `docs/quality/clean-architecture-<YYYY-MM-DD>.md`.
 - When invoked within an agentic run, write its companion findings data only to `.devkit/runs/<run>/artifacts/quality/architecture-findings.json`. Never write JSON into `docs/quality/`.
 - Use schema v1: `{"schema_version": 1, "source": "architecture", "findings": [{"id": "F-<10hex>", "severity": "HIGH|MEDIUM|LOW|SMELL", "status": "open|resolved", "file": "ruta", "line": 0, "rule": "regla", "message": "texto"}]}`.
+- Include `review.reviewed_files` with every analyzed source path and `review.checks` entries for `dependency_rule`, `dependency_inversion`, `layer_boundaries`, `framework_isolation`, and `cycles`. Each entry must use `{"status":"checked","evidence":"ruta:linea + simbolo y conclusion"}`. A layer not inferable from paths must be identified and mapped in the evidence, not treated as a clean result.
+- A manual finding may not disappear between iterations. Keep it open until its same ID is marked `resolved` with `resolution_evidence` describing the code change and its file/line. Findings produced by the runtime analyzer close only when a later code analysis no longer reproduces them.
 - Map CRITICAL to HIGH. Do not include code snippets containing secrets.
-- The runtime consumes this file with `devtools findings check <run> .devkit/runs/<run>/artifacts/quality/architecture-findings.json --source architecture --evidence`; the CLI stores the evaluation evidence under `.devkit/runs/<run>/artifacts/gates/`.
+- The runtime analyzes the diff again during `findings check`; it reports analyzed files and static findings, but this semantic architecture review remains mandatory. Each check appends a snapshot to `.devkit/runs/<run>/artifacts/quality/architecture-iterations.json` and a readable timeline to `architecture-iterations.md`. Do not overwrite or delete these history artifacts. The project report may be updated, but this run history must retain every iteration.
+- The runtime consumes this file with `devtools findings check <run> .devkit/runs/<run>/artifacts/quality/architecture-findings.json --source architecture --evidence`; it stores gate evidence under `.devkit/runs/<run>/artifacts/gates/`.
 - For standalone audits without an agentic run, write the Markdown report only.
 
 ## Expected outputs

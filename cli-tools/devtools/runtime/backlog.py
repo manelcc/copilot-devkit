@@ -19,6 +19,7 @@ DEFAULT_CANDIDATES = 4
 MAX_CANDIDATES = 10
 _PRIORITY_RE = re.compile(r"^priority/p(\d+)$", re.IGNORECASE)
 _REPO_PREFIX = "repo/"
+_RANK_RE = re.compile(r"\*{0,2}Rank:\*{0,2}\s*P\d+\.(\d+)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -115,11 +116,16 @@ def _priority(labels: list[str]) -> int:
     return min(ranks) if ranks else 99
 
 
+def _rank(description: str) -> int:
+    match = _RANK_RE.search(description)
+    return int(match.group(1)) if match else 9999
+
+
 def _candidate(body: dict[str, Any], state: str) -> dict[str, Any]:
     labels = [str(label) for label in body.get("labels") or []]
     repo = next((label[len(_REPO_PREFIX):] for label in labels if label.startswith(_REPO_PREFIX)), "")
     return {"id": str(body.get("iid", "")), "title": str(body.get("title") or ""), "state": state,
-            "priority": _priority(labels), "repo": repo, "url": str(body.get("web_url") or ""), "labels": labels}
+            "priority": _priority(labels), "rank": _rank(str(body.get("description") or "")), "repo": repo, "url": str(body.get("web_url") or ""), "labels": labels}
 
 
 class GitLabBacklog(_Client):
@@ -144,7 +150,7 @@ class GitLabBacklog(_Client):
         """IN-PROGRESS primero; después BACKLOG por prioridad (`priority/P0..`) y antigüedad."""
         active = [_candidate(b, "IN-PROGRESS") for b in self._issues(self.backlog.label("in_progress"), 0)]
         waiting = sorted((_candidate(b, "BACKLOG") for b in self._issues(self.backlog.label("backlog"), 0)),
-                         key=lambda c: (c["priority"], int(c["id"] or 0)))
+                         key=lambda c: (c["priority"], c["rank"], int(c["id"] or 0)))
         result = (active + waiting)[:limit]
         for item in result:
             item["target_path"] = self.repositories.get(item["repo"])

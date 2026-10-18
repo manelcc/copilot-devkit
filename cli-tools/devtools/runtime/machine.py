@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 
 AREA_ORDER = ("INIT", "DEV", "QA", "INT")
-# Áreas fuera de la cadena lineal: se entra con next_state explícito y se sale por un override.
+# LEARN es obligatorio (se atraviesa siempre) pero va fuera de la tabla lineal: se entra y sale por overrides.
+# Lo opcional es su producto (docs/skills), no el paso: HARVEST admite `no_candidates`.
 OPTIONAL_AREAS = ("LEARN",)
 
 AREA_STEPS: dict[str, tuple[str, ...]] = {
@@ -26,12 +27,14 @@ ALL_STATES = frozenset(
 
 # Transiciones que no siguen el orden lineal de la tabla anterior.
 # DEV.READY admite saltarse QA (diferida o con renuncia): exige next_state explícito y aprobación específica.
-QA_SKIP_TARGET = "INT.COMMIT"
+# Saltar QA nunca salta LEARN: el destino es siempre LEARN.HARVEST.
 LEARN_ENTRY = "LEARN.HARVEST"
-QA_SKIP_TARGETS = (QA_SKIP_TARGET, LEARN_ENTRY)
+QA_SKIP_TARGET = LEARN_ENTRY
+QA_SKIP_TARGETS = (QA_SKIP_TARGET,)
+QA_INT_ADOPTION = "INT.COMMIT"
 _OVERRIDES: dict[str, dict[str, tuple[str, ...]]] = {
-    "DEV.READY": {"passed": ("QA.PLAN", QA_SKIP_TARGET, LEARN_ENTRY)},
-    "QA.READY": {"passed": ("INT.COMMIT", LEARN_ENTRY)},
+    "DEV.READY": {"passed": ("QA.PLAN", QA_SKIP_TARGET)},
+    "QA.READY": {"passed": (LEARN_ENTRY,)},
     "LEARN.READY": {"passed": ("INT.COMMIT",)},
     "INT.CI_MONITOR": {"passed": ("INT.MERGE",), "failed": ("INT.CI_REPAIR",)},
     "INT.CI_REPAIR": {"passed": ("INT.CI_MONITOR",)},
@@ -69,8 +72,8 @@ DEFAULT_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "LEARN.SKILL_DRAFT": ("skill_validated",),
 }
 
-# Pasos con más de una salida que, sin next_state, siguen por el camino habitual (LEARN es opt-in).
-DEFAULT_NEXT: dict[str, str] = {"QA.READY": "INT.COMMIT"}
+# Pasos que, sin next_state, siguen por el camino habitual (QA siempre desemboca en LEARN, nunca en INT).
+DEFAULT_NEXT: dict[str, str] = {"QA.READY": LEARN_ENTRY}
 
 
 def is_state(state: str) -> bool:
@@ -199,5 +202,7 @@ def states_before(target: str) -> list[str]:
         options = allowed_next(current, "passed")
         if not options:
             raise ValueError(f"estado inalcanzable: {target}")
-        current = target if target in options else options[0]
+        # Adoptar INT parte de código ya hecho: QA y LEARN se dan por no aplicables.
+        skips_to_int = current == "DEV.READY" and target == QA_INT_ADOPTION
+        current = target if target in options or skips_to_int else options[0]
     return chain

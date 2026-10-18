@@ -2,9 +2,9 @@
 
 ## Diagrama de flujo
 
-Antes de generar la descripción, el agente pregunta qué proveedor usa el repositorio.
-Solo la rama GitLab activa la lectura del IID/URL y la sección de referencias; GitHub,
-Azure DevOps u otro proveedor siguen el flujo genérico sin referencias GitLab.
+Antes de generar la descripción, el agente usa el proveedor del entorno activo si está configurado
+y pregunta solo si no puede determinarlo. Solo GitLab activa la lectura del IID/URL y la sección de
+referencias; GitHub, Azure DevOps u otro proveedor siguen el flujo genérico sin referencias GitLab.
 
 ```mermaid
 flowchart TD
@@ -22,13 +22,13 @@ flowchart TD
     ERR3 --> J
     I --> J[Agrupar commits por tipo\nfeat / fix / test / refactor / docs / ci / chore]
     J --> K[Construir bloque\nCómo probar en local]
-    K --> L[Generar doc/mr/branch-slug-mr.md\ncon plantilla MR completa]
+    K --> L[Generar docs/mr/branch-slug-mr.md\ncon plantilla MR completa]
     L --> M{¿Ya existe\nbloque de cierre\nen la US doc?}
     M -- Sí --> N[Omitir — idempotente]
     M -- No --> O[Añadir bloque ✅ Cierre de la US\nal final del doc de la US]
     N --> P
     O --> P[Mostrar resumen al usuario\ncon próximos pasos]
-    P --> Z([Fin: MR lista para abrir\nen GitLab])
+    P --> Z([Fin: MR/PR lista para revisar])
 ```
 
 ## Responsabilidades
@@ -37,9 +37,9 @@ flowchart TD
 |---|---|
 | Detección de rama | Parsea el nombre para extraer el ID de la US |
 | Lectura de commits | `git log origin/develop..HEAD` — solo commits de esta rama |
-| Localización del doc | `find doc/implementation -name "US-<id>-*.md"` |
+| Localización del doc | `find docs/implementation -name "US-<id>-*.md"` |
 | Generación del MR doc | Inyecta datos en `references/mr-template.md` |
-| Referencia GitLab | Solo si el proveedor es GitLab; lee IID/URL y usa `Related to #IID` por defecto |
+| Referencia GitLab | Solo si el proveedor es GitLab; enlaza `project#IID` a la URL del Work Item y usa `Related to #IID` por defecto |
 | Bloque "Cómo probar" | Genera pasos locales sin Docker (guardrail del orquestador) |
 | Cierre de la US | Añade `## ✅ Cierre de la US` al doc de implementación |
 
@@ -51,8 +51,8 @@ Inputs:
   - filesystem: doc/implementation/US-<id>-*.md
 
 Outputs:
-  - doc/mr/<branch-slug>-mr.md       (NUEVO)
-  - doc/implementation/US-<id>-*.md  (MODIFICADO — bloque de cierre añadido)
+  - docs/mr/<branch-slug>-mr.md       (NUEVO)
+  - docs/implementation/US-<id>-*.md  (MODIFICADO — bloque de cierre añadido)
 ```
 
 ## Integración en el ecosistema
@@ -62,7 +62,7 @@ flowchart LR
     ORC[project-orchestrator] -->|"genera la MR"| MRG[devkit-mr-description-generator]
     FLA[devkit-development-lifecycle] -->|último paso| MRG
     MRG -->|lee convenciones| GIT[skill: devkit-git-workflow]
-    MRG -->|genera artefacto| MRDOC[doc/mr/*.md]
+    MRG -->|genera artefacto| MRDOC[docs/mr/*.md]
     MRG -->|consume trazabilidad| GL[devkit-gitlab-backlog-us]
-    MRG -->|actualiza| USDOC[doc/implementation/US-*.md]
+    MRG -->|actualiza| USDOC[docs/implementation/US-*.md]
 ```

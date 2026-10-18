@@ -11,10 +11,10 @@ from devtools.runtime.errors import PolicyViolation, ValidationError
 from devtools.runtime.redact import redact
 
 SCHEMA_VERSION = 1
-LAYERS = ("unit", "integration", "ui_component", "screenshot", "e2e")
-CASE_STATUSES = ("passed", "failed", "skipped")
+LAYERS = ("integration", "e2e")
+CASE_STATUSES = ("passed", "failed", "pending_human", "skipped")
+AUTOMATION_MODES = ("automated", "assisted", "manual")
 CLASSIFICATIONS = ("product_defect", "flaky_test", "environment", "invalid_test")
-MAX_E2E_RATIO = 0.3  # los E2E se limitan a recorridos críticos
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$")
 _RISK_WORDS = re.compile(r"pago|auth|login|sesi[oó]n|permiso|dato|migra|seguridad|privacidad|offline|red\b", re.I)
 _UI_WORDS = re.compile(r"pantalla|bot[oó]n|vista|formulario|ui\b|screen|button|layout|rotaci[oó]n", re.I)
@@ -45,12 +45,15 @@ def digest(payload: Any) -> str:
 # -- WP-07.2 / 07.3: plan de riesgo y selector de capa ------------------------------------
 
 def select_layer(text: str, ui_touched: bool, critical: bool, approved: dict[str, str]) -> tuple[str, str]:
-    """Capa mínima fiable cuyo framework ya está aprobado; nunca introduce uno nuevo."""
-    wanted = ["e2e"] if critical else (["ui_component"] if ui_touched or _UI_WORDS.search(text) else [])
-    for layer in [*wanted, "integration" if _RISK_WORDS.search(text) else "unit", "unit"]:
+    """Selecciona integración/E2E; los tests unitarios pertenecen exclusivamente a DEV."""
+    wants_e2e = critical or ui_touched or bool(_UI_WORDS.search(text))
+    wanted = ["e2e", "integration"] if wants_e2e else ["integration", "e2e"]
+    for layer in wanted:
         if layer in approved:
             return layer, approved[layer]
-    raise PolicyViolation("ningún framework de test aprobado para este caso: configura qa.approved_frameworks")
+    raise PolicyViolation(
+        "ningún framework aprobado para integration/e2e; configura qa.approved_frameworks. "
+        "Los tests unitarios y de componente se ejecutan en DEV")
 
 
 def _cases_from_cards(cards: list[dict[str, Any]], approved: dict[str, str],
@@ -88,16 +91,18 @@ def build_plan(acceptance: list[dict[str, str]], units: list[dict[str, Any]], ap
         if ac_id in carded:
             risks.append({"ac": ac_id, "level": "high" if risky else "normal", "why": "cubierto por fichas del plan"})
             continue
-        layer, framework = select_layer(text, ui_touched, False, approved)
+        layer, framework = select_layer(text, ui_touched, risky, approved)
         cases.append({"id": f"TC-{ac_id}", "ac_refs": [ac_id], "title": text[:120], "layer": layer,
-                      "framework": framework, "critical": risky, "units": units_by_ac.get(ac_id, [])})
+                      "framework": framework, "critical": risky, "automation": "full",
+                      "device": "any" if layer == "e2e" and ui_touched else "none",
+                      "units": units_by_ac.get(ac_id, [])})
         risks.append({"ac": ac_id, "level": "high" if risky else "normal",
                       "why": "toca datos, sesión, permisos o red" if risky else "comportamiento funcional estándar"})
     return {"schema_version": SCHEMA_VERSION, "build_sha": build_sha, "risks": risks, "cases": cases}
 
 
 def validate_matrix(matrix: Any, ac_ids: list[str], approved: dict[str, str]) -> list[str]:
-    """Todo AC con al menos un caso, capas y frameworks válidos, sin demasiado E2E."""
+    """Todo AC debe tener casos de integración/E2E con frameworks y modalidad válidos."""
     if not isinstance(matrix, dict) or not isinstance(matrix.get("cases"), list) or not matrix["cases"]:
         return ["cases: debe ser una lista no vacía"]
     problems: list[str] = []
@@ -117,41 +122,159 @@ def validate_matrix(matrix: Any, ac_ids: list[str], approved: dict[str, str]) ->
             problems.append(f"{where}.layer: uno de {list(LAYERS)}")
         elif approved and approved.get(case["layer"]) != case.get("framework"):
             problems.append(f"{where}.framework: '{case.get('framework')}' no está aprobado para {case['layer']}")
+        if case.get("automation") not in ("full", "assisted", "manual"):
+            problems.append(f"{where}.automation: uno de ['full', 'assisted', 'manual']")
         refs = case.get("ac_refs")
         if not isinstance(refs, list) or not refs:
             problems.append(f"{where}.ac_refs: al menos un criterio")
         else:
             covered.update(str(r) for r in refs)
     problems += [f"{ac}: ningún caso lo cubre" for ac in ac_ids if ac not in covered]
-    e2e = sum(1 for c in matrix["cases"] if isinstance(c, dict) and c.get("layer") == "e2e")
-    if len(matrix["cases"]) >= 4 and e2e / len(matrix["cases"]) > MAX_E2E_RATIO:
-        problems.append("demasiados casos E2E: limítalos a recorridos críticos")
     return problems
 
 
 # -- WP-07.4/07.5/07.10: informe de ejecución -------------------------------------------------
 
-_META = ("build_sha", "os", "device", "seed")
+_META = ("build_sha", "os", "device", "seed", "environment_id", "target_version", "producer", "runner_version")
 
 
-def validate_report(report: Any, matrix: dict[str, Any] | None = None) -> list[str]:
+def _validate_artifacts(case: dict[str, Any], where: str, evidence_root: Path | None) -> list[str]:
+    problems: list[str] = []
+    artifacts = case.get("artifacts")
+    hashes = case.get("artifact_hashes")
+    if not isinstance(artifacts, list) or not artifacts:
+        return [f"{where}.artifacts: al menos una evidencia de ejecución obligatoria"]
+    if not isinstance(hashes, dict):
+        return [f"{where}.artifact_hashes: hash SHA-256 obligatorio por artefacto"]
+    for artifact in artifacts:
+        if not isinstance(artifact, str) or not artifact.strip():
+            problems.append(f"{where}.artifacts: ruta inválida")
+            continue
+        expected = hashes.get(artifact)
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            problems.append(f"{where}.artifact_hashes: SHA-256 inválido o ausente para {artifact}")
+            continue
+        if evidence_root is None:
+            problems.append(f"{where}: no se indicó el directorio raíz para validar evidencias")
+            continue
+        root = Path(evidence_root).resolve()
+        path = (root / artifact).resolve()
+        if not path.is_relative_to(root):
+            problems.append(f"{where}.artifacts: ruta fuera del directorio de evidencias")
+        elif not path.is_file():
+            problems.append(f"{where}.artifacts: no existe {artifact}")
+        else:
+            try:
+                actual = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError as exc:
+                problems.append(f"{where}.artifacts: no se pudo leer {artifact}: {exc}")
+            else:
+                if actual != expected:
+                    problems.append(f"{where}.artifacts: hash incorrecto para {artifact}")
+    return problems
+
+
+def dev_unit_evidence_problems(run_dir: Path) -> list[str]:
+    """Comprueba que DEV dejó un gate unitario verde con el informe nativo conservado e íntegro."""
+    gate_path = Path(run_dir) / "artifacts" / "gates" / "unit_tests.json"
+    if not gate_path.is_file():
+        return ["falta la evidencia DEV.GATES unit_tests; QA no repite tests unitarios"]
+    try:
+        gate = json.loads(gate_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"no se pudo leer la evidencia unit_tests de DEV: {exc}"]
+    if not isinstance(gate, dict) or gate.get("status") != "passed":
+        return ["la evidencia unit_tests de DEV no está en estado passed"]
+    reports = gate.get("report_artifacts")
+    if not isinstance(reports, list) or not reports:
+        return ["DEV no conservó el informe nativo de unit_tests"]
+    project_root = Path(run_dir).parents[2].resolve()
+    problems = []
+    for item in reports:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            problems.append("DEV report_artifacts: entrada inválida")
+            continue
+        path = (project_root / item["path"]).resolve()
+        try:
+            path.relative_to(project_root)
+        except ValueError:
+            problems.append("DEV report_artifacts: ruta fuera del proyecto")
+            continue
+        if not path.is_file():
+            problems.append(f"falta el informe nativo DEV: {item['path']}")
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != item.get("sha256"):
+            problems.append(f"hash inválido del informe nativo DEV: {item['path']}")
+    return problems
+
+
+def validate_report(report: Any, matrix: dict[str, Any] | None = None,
+                    evidence_root: Path | None = None,
+                    approved_producers: set[str] | None = None) -> list[str]:
     if not isinstance(report, dict):
         return ["execution-report: debe ser un objeto"]
     problems = [f"{k}: obligatorio" for k in _META if not str(report.get(k, "")).strip()]
+    producer = str(report.get("producer", ""))
+    if approved_producers is not None and producer not in approved_producers:
+        problems.append(f"producer: {producer!r} no está aprobado para QA")
     cases = report.get("cases")
     if not isinstance(cases, list) or not cases:
         return problems + ["cases: debe ser una lista no vacía"]
+    seen: set[str] = set()
     for i, case in enumerate(cases):
         where = f"cases[{i}]"
+        if not isinstance(case, dict):
+            problems.append(f"{where}: debe ser un objeto")
+            continue
         if case.get("status") not in CASE_STATUSES:
             problems.append(f"{where}.status: uno de {list(CASE_STATUSES)}")
         if not case.get("case_id"):
             problems.append(f"{where}.case_id: obligatorio")
+        elif case["case_id"] in seen:
+            problems.append(f"{where}.case_id: duplicado {case['case_id']}")
+        else:
+            seen.add(case["case_id"])
+        if case.get("execution_mode") not in AUTOMATION_MODES:
+            problems.append(f"{where}.execution_mode: uno de {list(AUTOMATION_MODES)}")
+        if case.get("status") in ("pending_human", "skipped"):
+            problems.append(f"{where}: el caso no se ejecutó; no puede cerrar QA")
+        if case.get("status") in ("passed", "failed"):
+            if not str(case.get("started_at", "")).strip() or not str(case.get("finished_at", "")).strip():
+                problems.append(f"{where}: started_at y finished_at obligatorios")
+            if case.get("execution_mode") == "manual":
+                attestation = case.get("attestation")
+                if not isinstance(attestation, dict) or not all(
+                        str(attestation.get(k, "")).strip() for k in ("actor", "timestamp", "expected", "actual")):
+                    problems.append(f"{where}.attestation: falta atestación humana estructurada")
+            else:
+                runner = case.get("runner")
+                if not isinstance(runner, dict) or not all(
+                        str(runner.get(k, "")).strip() for k in ("name", "version")):
+                    problems.append(f"{where}.runner: falta identificación y versión del ejecutor")
+                elif approved_producers is not None and runner.get("name") not in approved_producers:
+                    problems.append(f"{where}.runner: {runner.get('name')!r} no está aprobado para QA")
+            if case.get("execution_mode") == "assisted":
+                actions = case.get("user_actions")
+                if not str(case.get("human_participant", "")).strip() or not isinstance(actions, list) \
+                        or not actions or any(not isinstance(action, dict) or action.get("outcome") != "confirmed"
+                                              for action in actions):
+                    problems.append(f"{where}: la intervención asistida requiere participante y acciones confirmadas")
+            steps = case.get("steps")
+            if not isinstance(steps, list) or not steps or any(
+                    not isinstance(step, dict) or step.get("status") not in ("passed", "failed") for step in steps):
+                problems.append(f"{where}.steps: resultado por paso obligatorio")
+            problems.extend(_validate_artifacts(case, where, evidence_root))
         if case.get("status") == "failed" and case.get("classification") not in CLASSIFICATIONS:
             problems.append(f"{where}: un fallo debe clasificarse ({list(CLASSIFICATIONS)})")
     if matrix is not None:
-        done = {c.get("case_id") for c in cases}
+        done = {c.get("case_id") for c in cases if isinstance(c, dict)}
         problems += [f"{c['id']}: no ejecutado" for c in matrix.get("cases", []) if c["id"] not in done]
+        by_id = {c.get("case_id"): c for c in cases if isinstance(c, dict)}
+        for planned in matrix.get("cases", []):
+            result = by_id.get(planned.get("id"))
+            if result and planned.get("automation") in ("full", "assisted", "manual"):
+                wanted = {"full": "automated", "assisted": "assisted", "manual": "manual"}[planned["automation"]]
+                if result.get("execution_mode") != wanted:
+                    problems.append(f"{planned['id']}: modalidad {result.get('execution_mode')!r}, se esperaba {wanted!r}")
     return problems
 
 
@@ -159,7 +282,7 @@ def pending_cases(matrix: dict[str, Any], previous: dict[str, Any] | None, build
     """Casos por ejecutar: los ya hechos con el mismo SHA no se repiten."""
     done: set[str] = set()
     if previous and previous.get("build_sha") == build_sha:
-        done = {c["case_id"] for c in previous.get("cases", []) if c.get("status") in ("passed", "failed")}
+        done = {c["case_id"] for c in previous.get("cases", []) if c.get("status") == "passed"}
     return [c["id"] for c in matrix["cases"] if c["id"] not in done]
 
 
@@ -192,9 +315,8 @@ def triage_report(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def blocking_failures(report: dict[str, Any]) -> list[str]:
-    """Los defectos de producto y los tests inválidos bloquean; flaky y entorno se registran sin ocultar el resto."""
-    return [c["case_id"] for c in report["cases"]
-            if c.get("status") == "failed" and c.get("classification") in ("product_defect", "invalid_test")]
+    """Todo caso fallido bloquea: flaky/entorno requieren resolución, no se pueden contar como QA verde."""
+    return [c["case_id"] for c in report["cases"] if c.get("status") != "passed"]
 
 
 # -- WP-07.8: defectos y propuesta de regresión ----------------------------------------------------
@@ -208,7 +330,9 @@ def assert_report_current(run_dir: Path, current_hash: str) -> None:
     if not path.is_file():
         return
     tested = str(read_json(path, "informe de QA").get("build_sha", ""))
-    if tested.startswith("sha256:") and tested != current_hash:
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", tested):
+        raise PolicyViolation("el informe QA no está ligado a un hash verificable; vuelve a ejecutar QA")
+    if tested != current_hash:
         raise PolicyViolation(
             "el código cambió después de la QA (informe obsoleto): repite QA o aprueba saltarla desde DEV.READY")
 

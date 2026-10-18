@@ -217,10 +217,21 @@ def run_gate(cwd: Path, base: str, spec: GateSpec, environ: dict[str, str] | Non
         details["coverage"], problem = _coverage_details(cwd, base, spec)
         if problem:
             reasons.append(problem)
+    report_patterns = spec.junit if spec.gate == "unit_tests" else ((spec.report,) if spec.report else ())
+    report_files = sorted({name for pattern in report_patterns
+                           for name in glob.glob(str(cwd / pattern), recursive=True) if Path(name).is_file()})
+    report_artifacts = []
+    for name in report_files:
+        path = Path(name).resolve()
+        try:
+            relative = path.relative_to(cwd).as_posix()
+        except ValueError:
+            continue
+        report_artifacts.append({"source": relative})
     return {
         "schema_version": SCHEMA_VERSION, "gate": spec.gate, "source": spec.source, "status": "failed" if reasons else "passed",
         "reasons": reasons, "tool": f"{spec.commands[0].argv[0]} ({version})", "results": results,
-        "details": details, "inputs_hash": gate_inputs_hash(cwd, base, spec),
+        "details": details, "report_artifacts": report_artifacts, "inputs_hash": gate_inputs_hash(cwd, base, spec),
         "started_at": started.isoformat(timespec="seconds"),
         "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

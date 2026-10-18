@@ -365,9 +365,9 @@ def request_approval_cmd(
 @run.command("request-area-approval")
 @click.argument("run_id")
 @click.option("--reason", default="", help="Resumen del informe de área mostrado al usuario.")
-@click.option("--skip-qa", is_flag=True, help="Solo en DEV.READY: salta a INT sin QA (diferida o renunciada).")
-@click.option("--learn", is_flag=True,
-              help="En QA.READY (o DEV.READY con --skip-qa): entra en LEARN en lugar de ir directo a INT.")
+@click.option("--skip-qa", is_flag=True, help="Solo en DEV.READY: salta QA (diferida o renunciada) y entra en LEARN.")
+@click.option("--learn", is_flag=True, hidden=True,
+              help="Obsoleto: LEARN es obligatorio y se entra siempre; se mantiene por compatibilidad.")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
 def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, skip_qa: bool, learn: bool,
@@ -379,11 +379,6 @@ def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, skip
         if "area_transition" not in machine.approvals_required(state.current_state, state.approval_requirements):
             raise click.ClickException(f"el step {state.current_state} no exige aprobación de cambio de área")
         target = machine.QA_SKIP_TARGET if skip_qa else None
-        if learn:
-            if state.current_state not in ("QA.READY", "DEV.READY") or (
-                    state.current_state == "DEV.READY" and not skip_qa):
-                raise click.ClickException("--learn solo aplica en QA.READY o en DEV.READY con --skip-qa")
-            target = machine.LEARN_ENTRY
         if skip_qa and state.current_state != "DEV.READY":
             raise click.ClickException("--skip-qa solo aplica en DEV.READY")
         if skip_qa and not reason.strip():

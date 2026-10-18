@@ -415,7 +415,7 @@ def repair_status(run_id: str, max_cycles: int, base: str, check_relax: bool, pr
 @_cwd_option
 def render_mr_cmd(run_id: str, branch: str, validation: tuple[str, ...], decision: tuple[str, ...],
                   risk: tuple[str, ...], work_item: str | None, project_dir: Path, cwd: Path | None) -> None:
-    """Descripción de MR v2 en stdout."""
+    """Renderizador v2 de compatibilidad; el flujo normal INT usa devkit-mr-description-generator."""
     root = project_dir.resolve()
     state = FileStateStore(runs_root(root)).load(run_id)
     head = scm_git.run_git(_workdir(root, run_id, cwd), "rev-parse", "HEAD").strip()

@@ -10,7 +10,7 @@ Cerrar el ciclo de conocimiento: lo que el código de una US genera (algoritmos,
 
 - **Área nueva, no steps sueltos.** INIT es anterior al código; DEV solo implementa el plan aprobado; INT parte de código ya commiteado y no modifica código. LEARN tiene su propio actor (`devkit-learning-specialist`), evidencias y riesgo (escribe en destinos externos: wiki, skills, repo DevKit).
 - **Nombre `LEARN`**, cuatro letras como `INIT`, `DEV`, `QA`.
-- **Opt-in y fuera de la cadena lineal** (`machine.OPTIONAL_AREAS`). Orden efectivo: `INIT → DEV → QA → [LEARN] → INT`. Se entra con `next_state: LEARN.HARVEST` desde `QA.READY`, o desde `DEV.READY` con QA diferida (`--skip-qa --learn`). Sin `next_state`, `QA.READY` sigue a `INT.COMMIT` (`machine.DEFAULT_NEXT`), así que los runs y agentes existentes no cambian de comportamiento.
+- **Obligatorio, fuera de la tabla lineal** (`machine.OPTIONAL_AREAS` solo marca que sus capacidades degradan). Orden: `INIT → DEV → QA → LEARN → INT`. `QA.READY` solo permite `LEARN.HARVEST` (`machine.DEFAULT_NEXT`); `DEV.READY` con QA diferida (`--skip-qa`) también entra en LEARN, nunca va directo a INT. Lo opcional es el resultado: HARVEST admite `no_candidates` y docs/skills son propuestas con decisión humana. El flag `--learn` está obsoleto (no-op).
 - **Antes de INT** para que la doc y las `project-skill` viajen en el mismo MR.
 - **Promoción tras el merge**: las `platform-skill` no se promueven desde código sin mergear. `devtools learn promote` exige merge verificado y aprobación `promote_skill`, y empaqueta la skill con procedencia (run, US, SHA). El MR en el repo DevKit lo abre una persona.
 - **Capacidades opcionales**: faltar el agente o la skill de LEARN degrada el manifiesto, no bloquea `INIT.CAPABILITIES`.

@@ -25,7 +25,7 @@ def at_dev_ready(svc: RunService) -> str:
 
 def _skip(run_id: str, **approvals: str):
     params = machine.area_transition_hash(run_id, "DEV.READY", machine.QA_SKIP_TARGET)
-    return result(run_id, "DEV.READY", next_state="INT.COMMIT",
+    return result(run_id, "DEV.READY", next_state="LEARN.HARVEST",
                   approval_params={"area_transition": params, **{k: params for k in approvals}}), params
 
 
@@ -41,8 +41,8 @@ def test_normal_path_goes_through_qa_then_int(svc, at_dev_ready):
         at_dev_ready, "DEV.READY", next_state="QA.PLAN", approval_params={"area_transition": params}))
     assert state.current_state == "QA.PLAN"
     walk_to(svc, at_dev_ready, "QA.READY")
-    walk_to(svc, at_dev_ready, "INT.COMMIT")
-    assert svc.get(at_dev_ready).current_state == "INT.COMMIT"
+    walk_to(svc, at_dev_ready, "LEARN.HARVEST")
+    assert svc.get(at_dev_ready).current_state == "LEARN.HARVEST"
 
 
 def test_deferring_qa_needs_its_own_approval(svc, at_dev_ready):
@@ -50,7 +50,7 @@ def test_deferring_qa_needs_its_own_approval(svc, at_dev_ready):
     with pytest.raises(TransitionError, match="area_transition"):
         svc.checkpoint(at_dev_ready, payload)
     approve(svc, at_dev_ready, "area_transition", params)
-    assert svc.checkpoint(at_dev_ready, payload).current_state == "INT.COMMIT"
+    assert svc.checkpoint(at_dev_ready, payload).current_state == "LEARN.HARVEST"
 
 
 def test_normal_transition_approval_cannot_be_reused_to_skip_qa(svc, at_dev_ready):
@@ -70,7 +70,7 @@ def test_automatable_plan_makes_skipping_qa_need_a_waiver(svc, at_dev_ready):
         svc.checkpoint(at_dev_ready, payload)
     approve(svc, at_dev_ready, "qa_waiver", params)
     state = svc.checkpoint(at_dev_ready, payload)
-    assert state.current_state == "INT.COMMIT"
+    assert state.current_state == "LEARN.HARVEST"
     assert {a["status"] for a in state.approvals if a["action"] == "qa_waiver"} == {"consumed"}
 
 
@@ -78,4 +78,4 @@ def test_waiver_is_not_needed_when_plan_has_no_automatable_cards(svc, at_dev_rea
     svc.set_qa_policy(at_dev_ready, {"required": False, "full": 0})
     payload, params = _skip(at_dev_ready)
     approve(svc, at_dev_ready, "area_transition", params)
-    assert svc.checkpoint(at_dev_ready, payload).current_state == "INT.COMMIT"
+    assert svc.checkpoint(at_dev_ready, payload).current_state == "LEARN.HARVEST"

@@ -48,6 +48,14 @@ def backlog(tmp_path: Path, monkeypatch):
     return GitLabBacklog(tmp_path, BacklogConfig(), {"TOK": "tok"}, fake), fake
 
 
+def test_candidates_order_by_rank_within_priority(backlog) -> None:
+    adapter, fake = backlog
+    fake.issues[2]["description"] = "**Priority:** P0\n**Rank:** P0.0020"
+    fake.issues[6]["description"] = "**Priority:** P0\n**Rank:** P0.0010"
+    ids = [c["id"] for c in adapter.candidates(4)]
+    assert ids == ["3", "6", "2", "4"]
+
+
 def test_candidates_in_progress_first_then_priority(backlog) -> None:
     adapter, _ = backlog
     assert [c["id"] for c in adapter.candidates(4)] == ["3", "2", "6", "4"]

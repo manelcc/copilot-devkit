@@ -19,9 +19,11 @@ Ejecuta el área QA del runtime entre DEV e INT, sobre el código local exacto q
 `devtools qa tree-hash`). Parte de las **fichas de prueba** (`test_cards`) aprobadas con el plan de INIT. Cada gate
 produce evidencia con `--evidence` que `devtools run checkpoint` valida. No cambia código productivo.
 
-**Cuándo corre QA:** si el plan tiene alguna ficha `automation: full`, QA es obligatoria (saltarla exige
-`qa_waiver`). Si no, la persona puede diferirla desde `DEV.READY` (`devtools run request-area-approval <run> --skip-qa --reason "..."`)
-para acumular varias US o fixes; entonces se ejecuta como QA de lote sobre el run que las reúna.
+**Cuándo corre QA:** QA verifica integración y recorridos E2E; no ejecuta ni sustituye tests unitarios, que son
+responsabilidad de DEV. Sus casos pueden ser automáticos, asistidos o manuales. Si el plan tiene fichas QA, la
+QA es obligatoria aunque requieran participación humana; saltarla exige `qa_waiver`. La persona puede diferirla
+desde `DEV.READY` (`devtools run request-area-approval <run> --skip-qa --reason "..."`) para acumular varios
+runs; ese waiver no convierte los casos omitidos en aprobados.
 
 ## When to use
 
@@ -43,19 +45,24 @@ para acumular varias US o fixes; entonces se ejecuta como QA de lote sobre el ru
 **Contexto requerido:**
 - `run_id`, criterios de aceptación (`ac.json`: lista de `{id, text}`) y el plan aprobado con `test_cards`.
 - Hash del código bajo prueba: `devtools qa tree-hash <run>` (úsalo como `--build-sha`).
-- `qa.approved_frameworks` (capa → framework) en `.devkit/project.yaml`.
+- Gate `unit_tests` de DEV en PASS y sus informes nativos guardados con hashes en los artefactos del run.
+- `qa.approved_frameworks` (solo capas `integration` y `e2e`) en `.devkit/project.yaml`.
+- Para el runner genérico, entorno y versión del target identificables, comandos `qa.commands` por caso automático
+  y, cuando aplique, contenedores ya iniciados declarados en `qa.services`.
 
 **Contexto opcional:**
 - Journeys `qa/journeys/*.xml`; perfil de dispositivo fijo.
 
 ## Steps
 
-1. **PLAN:** `devtools qa plan <run> --acceptance ac.json --build-sha $(devtools qa tree-hash <run>) --cards plan.json [--ui] --evidence` (gate `qa_plan`). Las fichas pasan a ser casos; los AC sin ficha se derivan.
-2. **GENERATE:** escribir los casos con el framework aprobado; `devtools qa cases <run> --acceptance ac.json --evidence` (gate `qa_cases`).
-3. **EXECUTE:** `devtools qa device provision <run> --platform android|ios --profile <p>` (en fichas `physical`, usa el dispositivo conectado; en `any`, el emulador o el dispositivo que se indique). En Android: `devtools qa run-cards <run> --cards plan.json --device <id> --app-id <pkg> --build-sha <hash> --os "Android 14"` ejecuta las fichas con el CLI `android` + adb, captura logcat, capturas, layout y trazas Perfetto, y escribe `qa/raw-report.json` y `qa/report.md`. Las fichas `assisted` (p. ej. acercar una tarjeta NFC) solo se ejecutan con `--assisted`: **antes** de lanzarlo, dile a la persona en el chat qué debe hacer y confirma que está lista; el comando espera la señal (logcat/layout) hasta el timeout de la ficha. Los casos unit/integración se ejecutan con su framework y se fusionan con `--merge`. `devtools qa execute <run> --report qa/raw-report.json --evidence` clasifica fallos, genera defectos y deja el informe final (gate `qa_execution`). `devtools qa device teardown <run>` al terminar.
-4. **REGRESSION:** `devtools qa regression propose <run> --evidence`; una persona aprueba `promote_regression` con `devtools qa regression params-hash` **en el chat** (registra con `devtools run grant <run> <ap-id> --user-message "<cita literal>"`, sin pedir abrir un terminal); después `devtools qa regression promote`.
-5. Journeys: `devtools qa journey parse|report|replay`; el replay se propone solo tras N ejecuciones consecutivas verdes.
-6. Tras cada step: `devtools run checkpoint <run> --result result.json` y devuelve al orquestador el
+1. **PLAN:** `devtools qa plan <run> --acceptance ac.json --build-sha "$(devtools qa tree-hash <run>)" --cards plan.json --evidence` (gate `qa_plan`). Las fichas pasan a ser casos; los AC sin ficha se derivan a integración o E2E. No configures `unit` en QA.
+2. **CASES:** `devtools qa cases <run> --acceptance ac.json --evidence` genera casos y matriz trazables (gate `qa_cases`). Comprueba que cada AC tenga oráculo, entorno y modalidad de ejecución adecuados.
+3. **EXECUTE AUTOMATED:** para casos de backend/servicios, configura `.devkit/project.yaml` con `qa.commands` (un `argv` sin shell por `case_id`) y opcionalmente `qa.services` (`name`, `container`). Los servicios Docker deben estar iniciados y listos por el proyecto/CI: el runtime ejecuta los comandos configurados y captura la salida, `docker inspect` y `docker logs`, con redacción y hashes. Ejecuta `devtools qa run-configured <run> --build-sha <hash> --environment-id <id> --target-version <version>`. Para fichas Android usa `devtools qa run-cards <run> --cards plan.json --device <id> --app-id <pkg> --build-sha <hash> --os "Android 14"`; el runner captura logs y artefactos disponibles. No declares un caso aprobado solo por tener exit code cero si el oráculo funcional no se ha verificado.
+4. **EXECUTE ASSISTED / MANUAL:** para fichas Android `assisted`, avisa a la persona de la acción concreta y confirma que está presente; entonces ejecuta `run-cards` con `--assisted --assisted-by <identificador>`. El runner espera la señal declarada y además valida las aserciones del caso. Una ficha `manual` la ejecuta la persona con sus pasos; registra lo observado con `devtools qa attest <run> --case <id> --actor <id> --expected "<esperado>" --actual "<observado>" --result passed|failed --artifact <captura.png|video.mp4>`. La atestación requiere confirmación interactiva, copia los adjuntos permitidos y calcula sus hashes. No atribuyas ejecuciones manuales al runner.
+5. **VALIDATE / TRIAGE:** los runners escriben `qa/raw-report.json`; finaliza con `devtools qa execute <run> --report <run-dir>/qa/raw-report.json --evidence`. Para una campaña solo manual, `qa run-configured` puede generar el informe inicial pendiente aun sin `qa.commands`; su código de salida será no-cero mientras haya casos sin resolver, pero deja el informe para completar con `qa attest`. Solo se acepta el artefacto esperado bajo el run, el build SHA planificado, un entorno coincidente, productores aprobados, metadatos de ejecución y evidencias existentes con hashes válidos. `pending_human` y `skipped` bloquean el gate: resuelve, corrige o difiere QA con aprobación explícita. Clasifica fallos y revisa `qa/report.md`, `qa/execution-report.json` y `qa/defects/`. No inventes informes ni edites el reporte para convertir un caso en PASS.
+6. **REGRESSION:** `devtools qa regression propose <run> --evidence`; una persona aprueba `promote_regression` con `devtools qa regression params-hash` **en el chat** (registra con `devtools run grant <run> <ap-id> --user-message "<cita literal>"`, sin pedir abrir un terminal); después `devtools qa regression promote`.
+7. Journeys: `devtools qa journey parse|report|replay`; el replay se propone solo tras N ejecuciones consecutivas verdes.
+8. Tras cada step: `devtools run checkpoint <run> --result result.json` y devuelve al orquestador el
    `StepResult` y las evidencias. No redactes un resumen conversacional propio: el orquestador es el
    único reportero del chat y emitirá un único mensaje delta con resultado, decisiones, bloqueos y
    siguiente step nuevos, sin repetir contexto ya comunicado. Marca las operaciones largas para
@@ -63,18 +70,22 @@ para acumular varias US o fixes; entonces se ejecuta como QA de lote sobre el ru
 
 ## Expected outputs
 
-- `qa/test-plan.json`, `traceability-matrix.json`, `execution-report.json`, `report.md`, `evidence/<ficha>/`, `defects/*.md`, `regression-proposal.json`.
+- `qa/test-plan.json`, `traceability-matrix.json`, `environment.json`, `execution-report.json`, `report.md`,
+  `evidence-manifest.json`, artefactos por caso con hashes, `defects/*.md` y `regression-proposal.json`.
 - Las fichas con `regression_candidate` verdes alimentan la propuesta de regresión: se reutilizan tal cual, sin reescribirlas.
 - Run en `QA.READY` o bloqueado con causa.
-
-- La traza Perfetto y la evidencia opcional del CLI `android` son informativas: si fallan, quedan en el informe como «Evidencia no capturada» y no bloquean la ficha ni la salida de QA.
+- Evidencia requerida ausente, alterada, sin procedencia admitida o con SHA/entorno discordante bloquea QA.
+- Docker es inspeccionado, no provisionado: el runner configurado no levanta contenedores, no espera readiness ni los limpia.
+- El runner genérico ejecuta comandos shell-free configurados para casos automáticos, o inicializa casos manuales pendientes; no reemplaza adaptadores nativos por plataforma. La cobertura Android es la única ejecución móvil implementada.
 
 - Regresión del proyecto: `devtools qa run-cards ... --regression` añade las fichas del catálogo (`.devkit/testcards/cards/`). Promover una ficha del plan (`devtools qa catalog promote --plan plan.json --card TC4 --as REG-reserva`) requiere el sí de la persona en el chat (`promote_regression`).
 
 ## Validation
 
-- [ ] Todo AC trazado a casos y resultados; ningún fallo sin clasificar.
-- [ ] Sin framework de test no aprobado; sin promoción a regresión sin aprobación.
+- [ ] Todo AC trazado a casos de integración/E2E; los unitarios constan solo como gate/evidencia de DEV.
+- [ ] Cada caso reporta modalidad real, entorno, versión, SHA, runner o persona, timestamps, pasos y evidencias verificables.
+- [ ] No hay `pending_human`, `skipped`, fallo ni evidencia ausente/alterada en un QA aprobado.
+- [ ] Sin framework/runner no aprobado; sin promoción a regresión sin aprobación.
 - [ ] Emulador/simulador eliminado al terminar o abortar.
 - [ ] Si el código cambia tras la QA, `devtools integration commit run` falla (informe obsoleto): repite QA.
 - [ ] Logcat y trazas pasan por la redacción de secretos y respetan la retención configurada.

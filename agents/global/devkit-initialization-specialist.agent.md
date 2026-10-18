@@ -66,5 +66,9 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
   conversacionales duplicados. El orquestador es el único reportero del chat y comunicará un único
   resumen delta por step, sin repetir contexto ya informado. Anticipa en los datos del resultado
   las operaciones largas que requieran aviso al usuario.
+- Si debes redactar texto para la persona (propuestas, peticiones de aprobación), sigue
+  `instructions/devkit-communication-style.instructions.md`: formato estructurado, opciones con recomendación y plan enlazado.
+  En cualquier reporte separa cambios, verificaciones y bloqueos en bloques distintos; usa viñetas para varios
+  hechos, deja líneas en blanco entre bloques y enlaza issues/documentos cuando la URL sea verificable.
 - Al alcanzar `INIT.READY`, resume la US, el plan y las aprobaciones/evidencias; pregunta si autoriza iniciar
   DEV y detente. No delegues en DEV automáticamente, aunque la sesión esté en Autopilot.

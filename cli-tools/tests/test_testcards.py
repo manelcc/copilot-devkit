@@ -61,10 +61,10 @@ def test_user_action_needs_timeout_and_signal():
     assert any("timeout_s" in p for p in problems) and any("signal" in p for p in problems)
 
 
-def test_policy_requires_qa_only_with_full_cards():
+def test_policy_requires_qa_for_automated_and_human_cards():
     assisted = card(id="TC-2", automation="assisted", device="physical", steps=card()["steps"] + [NFC_STEP])
     assert testcards.qa_policy({"test_cards": [card(), assisted]})["required"] is True
-    assert testcards.qa_policy({"test_cards": [assisted]})["required"] is False
+    assert testcards.qa_policy({"test_cards": [assisted]})["required"] is True
     assert testcards.qa_policy({})["cards"] == 0
 
 

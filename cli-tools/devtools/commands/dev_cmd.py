@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,14 @@ from devtools.runtime.devloop import DEFAULT_MAX_ITERATIONS, CorrectionJournal
 from devtools.runtime.devsmoke import load_smoke_steps, run_device_smoke, touches_ui
 from devtools.runtime.errors import DevkitRuntimeError, ValidationError
 from devtools.runtime.evidence import build_evidence
-from devtools.runtime.findings import DecisionStore, evaluate_findings, load_findings
+from devtools.runtime.findings import DecisionStore, load_findings
 from devtools.runtime.gaterun import GATES, load_gate_spec, run_gate
 from devtools.runtime.git import GitPort
 from devtools.runtime.plan import plan_hash, validate_plan
+from devtools.runtime.redact import redact
 from devtools.runtime.scope import changed_files, check_no_relaxation, check_scope
+from devtools.runtime.staticcheck import REQUIRED_REVIEW_CHECKS, analyze_diff_report, validate_review
+from devtools.runtime.qualityhistory import QualityHistory
 from devtools.runtime.stacks import PROFILES
 from devtools.runtime.stackdetect import detect_stacks
 from devtools.runtime.store import FileStateStore
@@ -209,6 +213,22 @@ def gate_run(project_dir: Path, run_id: str, gate_id: str, profile: str | None, 
         report = run_gate(workdir, _base(root, run_id, base), spec)
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
+    copied_reports = []
+    for index, item in enumerate(report.get("report_artifacts", []), start=1):
+        source = (workdir / item["source"]).resolve()
+        try:
+            source.relative_to(workdir.resolve())
+            text = source.read_text(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            continue
+        safe_text = redact(text)[0]
+        name = f"{gate_id}-reports/{index:02d}-{source.name}"
+        destination = run_dir / "artifacts" / "gates" / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(safe_text, encoding="utf-8")
+        relative = destination.resolve().relative_to(root).as_posix()
+        copied_reports.append({"path": relative, "sha256": hashlib.sha256(safe_text.encode()).hexdigest()})
+    report["report_artifacts"] = copied_reports
     artifact = _store_artifact(root, run_dir, f"gates/{gate_id}.json", report)
     passed = report["status"] == "passed"
     summary = f"{gate_id}: {'superado' if passed else 'fallido'} [{spec.source}]"
@@ -402,26 +422,81 @@ def findings_convert(report: Path, source: str, output: Path | None) -> None:
         click.echo(text)
 
 
+@findings.command("analyze")
+@_project_option
+@click.argument("run_id")
+@click.option("--source", type=click.Choice(["clean_code", "architecture"]), required=True)
+@click.option("--base", default=None, help="Ref base del diff (por defecto, el HEAD de inicio del run).")
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+@click.option("--output", type=click.Path(dir_okay=False, path_type=Path), default=None)
+def findings_analyze(project_dir: Path, run_id: str, source: str, base: str | None, cwd: Path | None,
+                     output: Path | None) -> None:
+    """Detecta hallazgos analizando el código tocado y emite un findings.json (no depende del agente)."""
+    root = project_dir.resolve()
+    try:
+        _run_dir(root, run_id)
+        detected, analysis = analyze_diff_report(_workdir(root, run_id, cwd), _base(root, run_id, base), source)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    report_data = {"schema_version": 1, "source": source, "findings": detected, "analysis": analysis,
+                   "review": {"reviewed_files": analysis["analyzed_files"], "checks": {
+                       rule: {"status": "pending", "evidence": ""}
+                       for rule in REQUIRED_REVIEW_CHECKS[source]}}}
+    text = json.dumps(report_data, indent=2, ensure_ascii=False)
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text + "\n", encoding="utf-8")
+        click.echo(f"{len(detected)} hallazgos → {output}")
+    else:
+        click.echo(text)
+
+
 @findings.command("check")
 @_project_option
 @click.argument("run_id")
 @click.argument("report", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--source", type=click.Choice(["clean_code", "architecture", "diff_review"]), required=True)
+@click.option("--base", default=None, help="Ref base del diff analizado (por defecto, el HEAD de inicio del run).")
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
 @_evidence_option
-def findings_check(project_dir: Path, run_id: str, report: Path, source: str, evidence: bool) -> None:
-    """Gate por fuente: HIGH/MEDIUM abiertos bloquean; LOW/smell necesitan decisión registrada."""
+def findings_check(project_dir: Path, run_id: str, report: Path, source: str, base: str | None,
+                   cwd: Path | None, evidence: bool) -> None:
+    """Gate por fuente: analiza el código tocado, lo fusiona con lo declarado y evalúa.
+
+    HIGH/MEDIUM abiertos bloquean; LOW/smell necesitan decisión registrada. Un informe vacío no puede
+    ocultar lo que el analizador detecta en el diff.
+    """
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
     try:
         run_dir = _run_dir(root, run_id)
-        data = load_findings(report, source)
-        outcome = evaluate_findings(data, DecisionStore(run_dir).load())
+        declared = load_findings(report, source)
+        workdir = _workdir(root, run_id, cwd)
+        base_ref = _base(root, run_id, base)
+        detected, analysis = analyze_diff_report(workdir, base_ref, source)
+        review_problems = validate_review(declared, source, analysis["analyzed_files"], workdir)
+        history = QualityHistory(run_dir, source)
+        decisions = DecisionStore(run_dir).load()
+        data, snapshot = history.record(declared["findings"], detected, decisions, base_ref,
+                        analysis["analyzed_files"], review_problems)
+        data["review"] = declared.get("review")
+        data["analysis"] = analysis
+        outcome = snapshot["evaluation"]
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
+    outcome["analyzer_detected"] = len(detected)
+    outcome["declared"] = len(declared["findings"])
+    outcome["iteration"] = snapshot["iteration"]
     artifact = _store_artifact(root, run_dir, f"gates/{source}-findings.json", {**data, "evaluation": outcome})
     summary = (f"{source}: HIGH={outcome['counts']['HIGH']} MEDIUM={outcome['counts']['MEDIUM']} "
                f"LOW={outcome['counts']['LOW']} SMELL={outcome['counts']['SMELL']}; "
-               f"bloqueantes={len(outcome['blocking'])}; sin decisión={len(outcome['pending_decisions'])}")
+               f"bloqueantes={len(outcome['blocking'])}; sin decisión={len(outcome['pending_decisions'])}; "
+               f"declarados={outcome['declared']}; detectados por analizador={len(detected)}; "
+               f"ficheros analizados={len(analysis['analyzed_files'])}; iteración={snapshot['iteration']}; "
+               f"revisión semántica={'completa' if not review_problems else 'incompleta'}; "
+               f"historial={history.markdown_path.relative_to(root)}")
+    if review_problems:
+        summary += "; faltan: " + ", ".join(review_problems)
     _emit(source, outcome["passed"], f"devtools findings check ({source})", _hash_of(data["findings"]),
           started, summary, artifact, evidence, detail=outcome if not outcome["passed"] else None)
 

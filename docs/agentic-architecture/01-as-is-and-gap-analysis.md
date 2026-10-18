@@ -30,7 +30,7 @@
 | C Tests | DEV.GATES | |
 | D Quality gates + D.5 | DEV.GATES | Persisten informes; decisiones LOW anotadas en md |
 | E Bucle de corrección | DEV.GATES (reparación) | Límite `MAX_ITERATIONS` reutilizable |
-| F E2E / G Smoke | QA | Hoy solo "instrucciones + confirma el usuario" |
+| F E2E / G Smoke | QA | Hay plan/fichas, informes y runner Android con evidencia básica; todavía no se demuestra de forma obligatoria que un PASS proceda de una ejecución real. No hay runner funcional para todos los perfiles ni flujo estructurado para manual/asistido |
 | H Commits atómicos | INT.COMMIT | |
 | I MR description | INT.MR | |
 | — Push, creación MR, CI | INT.PUSH/MR/CI | **No existen** |
@@ -45,7 +45,7 @@
 | G4 | Sin adopción de trabajo en curso (no se puede entrar en DEV/INT/QA) | No cumple "iniciar en distintas áreas" | 02, 04 |
 | G5 | Sin evidencia machine-readable de gates (informes en prosa) | Transiciones no verificables | 02, 05 |
 | G6 | No hay integración SCM/CI (push, MR, pipeline, reparación) | Pipeline incompleto | 06 |
-| G7 | QA mobile sin ejecución en emulador/simulador ni triage | Cobertura QA débil | 07 |
+| G7 | QA no valida de forma estricta la procedencia de los resultados ni la integridad de las evidencias; permite informes externos, casos omitidos y capa unitaria. Ejecución Android limitada y faltan adaptadores/flujo manual en otros perfiles | Riesgo de falso PASS y de no verificar la integración; la evidencia no identifica de forma suficiente qué entorno/artefacto se probó | 07, 08, 10 |
 | G8 | Sin trazas, métricas ni evaluaciones del propio ciclo | Sin forma de medir regresiones del agente | 08 |
 | G9 | Artefactos duplicados (`.github/skills|agents` vs `skills|agents`) y agentes con nombres sin prefijo `devkit-` | Deriva y ambigüedad | 09 |
 | G10 | Orquestadores por stack con lógica duplicada de Regla de Oro | Mantenimiento | 03, 09 |

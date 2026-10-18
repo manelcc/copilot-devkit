@@ -38,7 +38,8 @@ class FakeDevice:
 
 
 def executor(device: FakeDevice, tmp_path: Path, notes: list) -> cardexec.CardExecutor:
-    return cardexec.CardExecutor(device, "emu", "com.acme.app", tmp_path, lambda i, t: notes.append((i, t)),
+    return cardexec.CardExecutor(device, "emu", "com.acme.app", tmp_path / "evidence",
+                                 lambda i, t: notes.append((i, t)),
                                  sleep=device.sleep, monotonic=device.monotonic, poll_s=1.0, trace_seconds=1)
 
 
@@ -69,7 +70,7 @@ def test_user_action_timeout_is_an_environment_failure(tmp_path):
     case = executor(FakeDevice(nfc_at=None), tmp_path, []).run(nfc)
     assert case["status"] == "failed" and case["classification"] == "environment"
     assert case["user_actions"][0]["outcome"] == "timeout"
-    assert qa.blocking_failures({"cases": [case]}) == []
+    assert qa.blocking_failures({"cases": [case]}) == ["TC-1"]
 
 
 def test_trace_evidence_is_collected(tmp_path):
@@ -88,8 +89,10 @@ def test_select_cards_skips_non_device_manual_and_unattended_assisted():
 
 def test_report_markdown_and_validation(tmp_path):
     case = executor(FakeDevice(), tmp_path, []).run(card())
-    report = cardexec.build_report({"build_sha": "tree1", "os": "Android 14", "device": "emu", "seed": "1"}, [case])
-    assert qa.validate_report(report) == []
+    report = cardexec.build_report({"build_sha": "tree1", "os": "Android 14", "device": "emu", "seed": "1",
+                                    "environment_id": "test-env", "target_version": "app:1",
+                                    "producer": "devkit-qa-android-card-runner", "runner_version": "0.1.0"}, [case])
+    assert qa.validate_report(report, evidence_root=tmp_path) == []
     text = cardexec.render_markdown(report, "run-1")
     assert "`TC-1`" in text and "tree1" in text
 
@@ -144,4 +147,5 @@ def test_stale_qa_report_blocks_integration(tmp_path):
 def test_reports_not_bound_to_a_content_hash_or_missing_are_not_enforced(tmp_path):
     qa.assert_report_current(tmp_path / "none", "sha256:x")
     qa.write_json(tmp_path / "qa" / "execution-report.json", {"build_sha": "abc123"})
-    qa.assert_report_current(tmp_path, "sha256:other")
+    with pytest.raises(PolicyViolation, match="hash verificable"):
+        qa.assert_report_current(tmp_path, "sha256:other")

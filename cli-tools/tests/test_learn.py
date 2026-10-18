@@ -29,11 +29,11 @@ def _leave_qa(svc: RunService, run_id: str, next_state: str | None):
     return svc.checkpoint(run_id, result(run_id, "QA.READY", approval_params={"area_transition": params}, **extra))
 
 
-def test_qa_ready_without_next_state_keeps_going_to_int(svc, at_qa_ready):
-    assert _leave_qa(svc, at_qa_ready, None).current_state == "INT.COMMIT"
+def test_qa_ready_without_next_state_enters_learn(svc, at_qa_ready):
+    assert _leave_qa(svc, at_qa_ready, None).current_state == "LEARN.HARVEST"
 
 
-def test_learn_is_opt_in_and_returns_to_int(svc, at_qa_ready):
+def test_learn_is_mandatory_and_returns_to_int(svc, at_qa_ready):
     assert _leave_qa(svc, at_qa_ready, "LEARN.HARVEST").current_state == "LEARN.HARVEST"
     walk_to(svc, at_qa_ready, "LEARN.READY")
     walk_to(svc, at_qa_ready, "INT.COMMIT")
@@ -46,12 +46,13 @@ def test_learn_steps_require_their_evidence(svc, at_qa_ready):
         svc.checkpoint(at_qa_ready, result(at_qa_ready, "LEARN.HARVEST", gates=[]))
 
 
-def test_learn_entry_approval_differs_from_the_int_jump():
-    assert machine.area_transition_hash("r", "QA.READY") != machine.area_transition_hash("r", "QA.READY", "LEARN.HARVEST")
+def test_qa_cannot_jump_over_learn(svc, at_qa_ready):
+    assert machine.allowed_next("QA.READY", "passed") == ("LEARN.HARVEST",)
+    assert machine.area_transition_hash("r", "QA.READY") == machine.area_transition_hash("r", "QA.READY", "LEARN.HARVEST")
 
 
-def test_deferred_qa_can_still_learn():
-    assert machine.is_qa_skip("DEV.READY", "LEARN.HARVEST") and machine.is_qa_skip("DEV.READY", "INT.COMMIT")
+def test_deferred_qa_still_goes_through_learn():
+    assert machine.is_qa_skip("DEV.READY", "LEARN.HARVEST") and not machine.is_qa_skip("DEV.READY", "INT.COMMIT")
 
 
 def test_adopting_learn_skips_qa_and_is_a_known_area():

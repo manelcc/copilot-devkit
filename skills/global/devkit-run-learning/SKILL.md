@@ -15,7 +15,7 @@ non_triggers:
 
 ## Purpose
 
-Ejecuta el área LEARN del runtime, opcional y situada entre QA e INT. Convierte lo que el código de la US ha
+Ejecuta el área LEARN del runtime, obligatoria (siempre se atraviesa) y situada entre QA e INT; lo opcional es el producto (docs, skills). Convierte lo que el código de la US ha
 generado (algoritmos, procesos, integraciones, contratos, decisiones, workarounds) en conocimiento persistente:
 documentación actualizada y skills propuestas (la «neurona» que futuros agentes reutilizan), a nivel de proyecto o de
 plataforma. No cambia código productivo. Cada gate produce evidencia con `--evidence` que `devtools run checkpoint` valida.
@@ -24,7 +24,7 @@ plataforma. No cambia código productivo. Cada gate produce evidencia con `--evi
 
 - `QA.READY` (o `DEV.READY` con QA diferida) y el cambio introduce lógica, contratos o decisiones con valor más allá de la US.
 - Se pide actualizar la documentación derivada del código o valorar una skill.
-- Entrada: `devtools run request-area-approval <run> --learn` en `QA.READY`; en `DEV.READY` combinado con `--skip-qa`.
+- Entrada: `devtools run request-area-approval <run>` en `QA.READY` (o con `--skip-qa` en `DEV.READY`) lleva siempre a `LEARN.HARVEST`. Sin candidatos: `no_candidates` y se continúa a INT. `--learn` está obsoleto (no-op).
 
 **Trigger phrases:**
 - "consolida el conocimiento del run"

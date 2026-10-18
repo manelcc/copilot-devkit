@@ -2,8 +2,8 @@
 
 ```mermaid
 flowchart LR
-    QA[QA.READY] -->|--learn| H[HARVEST]
-    DEV[DEV.READY + --skip-qa] -->|--learn| H
+    QA[QA.READY] --> H[HARVEST]
+    DEV[DEV.READY + --skip-qa] --> H
     H -->|knowledge_candidates| C[CLASSIFY]
     C -->|knowledge_classification| D[DOC_SYNC]
     D -->|docs_synced| S[SKILL_DRAFT]

@@ -205,6 +205,8 @@ def _discover_new_items(manifest: dict, source_base: Path) -> list[tuple[dict, l
             available = [p.name for p in base.iterdir() if (p / "SKILL.md").is_file()]
         elif artifact_type == "agents":
             available = [p.name for p in base.iterdir() if p.is_file() and p.name.endswith(".agent.md")]
+        elif artifact_type == "instructions":
+            available = [p.name for p in base.iterdir() if p.is_file() and p.name.endswith(".instructions.md")]
         else:
             continue
         known = set(artifact.get("items", []))

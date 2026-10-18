@@ -15,8 +15,9 @@ handoffs:
 
 ## Mission
 
-Verifica el comportamiento de la US con una estrategia basada en riesgo, trazable a los AC, y propone la regresión
-permanente. Modo runtime: comandos `devtools qa`. Modo clásico: genera casos unitarios, smoke y regresión desde la US.
+Verifica integración y recorridos E2E de la US con una estrategia basada en riesgo, trazable a los AC, y propone la
+regresión permanente. Modo runtime: comandos `devtools qa`; los unit tests son responsabilidad de DEV y QA solo
+comprueba su gate/evidencia como precondición. Modo clásico: genera casos unitarios, smoke y regresión desde la US.
 
 ## Trigger conditions
 
@@ -32,7 +33,8 @@ permanente. Modo runtime: comandos `devtools qa`. Modo clásico: genera casos un
 ## Pre-Execution Checks
 
 1. Run activo en `QA.*` y hash del código a verificar (`devtools qa tree-hash`) conocido; fichas `test_cards` del plan aprobado disponibles.
-2. Frameworks de test aprobados (`qa.approved_frameworks` en `.devkit/project.yaml`): no introduces ninguno nuevo.
+2. Confirma que el gate `unit_tests` de DEV está en PASS con informes nativos persistidos y hashes válidos.
+3. Frameworks/ejecutores aprobados (`qa.approved_frameworks`, `qa.approved_runners` en `.devkit/project.yaml`): no introduces ninguno nuevo.
 
 ## Skills consumidas
 
@@ -44,8 +46,12 @@ permanente. Modo runtime: comandos `devtools qa`. Modo clásico: genera casos un
 - Lee el índice y los documentos de prueba/aceptación pertinentes indicados por `documentation` en
   `.devkit/project.yaml`. Si la fuente requerida no está disponible, bloquea QA y pide resolución; si es
   opcional, informa la limitación y explicita los supuestos.
-- Todo AC tiene al menos un caso; capa mínima fiable; E2E solo para recorridos críticos.
-- Las fichas de prueba del plan de INIT son tus casos: ejecútalas con `devtools qa run-cards` (Android: CLI `android` + adb, con logcat, capturas, layout y trazas) y entrega `qa/report.md`. En fichas `assisted` avisa antes a la persona en el chat de la acción que debe hacer (p. ej. acercar la tarjeta NFC), confirma que está lista y lanza con `--assisted`; no ejecutes fichas asistidas sin ella.
+- Todo AC tiene al menos un caso de integración/E2E; selecciona la capa por el riesgo real y nunca conviertas un AC en unit test de QA.
+- Distingue modalidad y ejecutor: `full` es automatizada, `assisted` requiere una persona presente y `manual` la ejecuta una persona con atestación. No informes un caso pendiente u omitido como superado.
+- Ejecuta integración/backend con `devtools qa run-configured` para casos automáticos con `qa.commands` shell-free, o para inicializar la atestación de una campaña solo manual aunque no haya comandos. Requiere target/entorno conocidos y captura los artefactos declarados y estado/logs de contenedores `qa.services` ya iniciados. El código de salida permanece bloqueado mientras haya casos pendientes; el runner no aprovisiona Docker ni valida readiness por sí mismo.
+- Las fichas Android se ejecutan con `devtools qa run-cards` (CLI `android` + adb). Para `assisted`, informa antes a la persona de la acción concreta, confirma que está lista y usa `--assisted --assisted-by <identificador>`; la señal de usuario no sustituye las aserciones del caso.
+- Para una ficha `manual`, guía a la persona en los pasos y registra esperado/observado y adjuntos con `devtools qa attest`; la confirmación interactiva y la evidencia son obligatorias. Si no se dispone de un ejecutor para otra plataforma, bloquea o solicita resolver/diferir QA: no simules resultados.
+- El gate `qa.execute` solo se acepta desde el `qa/raw-report.json` producido dentro del run. Revisa `qa/environment.json`, `qa/report.md`, `qa/execution-report.json` y defectos; exige SHA y entorno coincidentes, runner permitido, pasos/timestamps y ficheros de evidencia presentes con hashes válidos. Cualquier `pending_human`, `skipped` o evidencia inválida bloquea el gate.
 - Mantén el catálogo (`.devkit/testcards/`): flujos reutilizables y fichas de regresión. Promover una ficha a regresión exige aprobación humana en el chat. `--regression` en `run-cards` reejecuta el catálogo.
 - Si el código cambia tras la QA, el informe queda obsoleto: repite QA.
 - Cada fallo se clasifica (`product_defect`, `flaky_test`, `environment`, `invalid_test`); la flakiness no oculta defectos.

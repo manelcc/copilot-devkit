@@ -71,9 +71,9 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
 4. Load mandatory clean code template from COPILOT path.
 5. Run static script when useful (especially Kotlin):
    - `bash skills/global/devkit-clean-code-guardian/scripts/check-clean-code.sh <file.kt>`
-6. Inspect code and report violations with line references and remediation.
+6. Inspect every in-scope class and function against the semantic catalog rules, not only size/lint checks. Explicitly review SRP, single responsibility, DRY, and Demeter; record concrete file:line and symbol evidence for findings and for each checked category with no finding.
 7. Apply focused refactors preserving behavior.
-8. Re-check limits and run project checks/tests.
+8. Re-check limits and run project checks/tests. After each correction, repeat the affected semantic review and static analysis before the findings gate.
 9. Write findings report to the analyzed project using the exact template structure:
    - Path: `docs/quality/clean-code-<YYYY-MM-DD>.md` (use actual execution date).
    - Create `docs/quality/` directory if it does not exist.
@@ -107,8 +107,11 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
 - The Markdown report is the human-readable deliverable and MUST remain at `docs/quality/clean-code-<YYYY-MM-DD>.md`.
 - When invoked within an agentic run, write its companion findings data only to `.devkit/runs/<run>/artifacts/quality/clean-code-findings.json`. Never write JSON into `docs/quality/`.
 - Use schema v1: `{"schema_version": 1, "source": "clean_code", "findings": [{"id": "F-<10hex>", "severity": "HIGH|MEDIUM|LOW|SMELL", "status": "open|resolved", "file": "ruta", "line": 0, "rule": "regla", "message": "texto"}]}`.
+- Include `review.reviewed_files` with every analyzed source path and `review.checks` entries for `srp`, `single_responsibility`, `dry`, `demeter`, and `catalog_rules`. Each entry must use `{"status":"checked","evidence":"ruta:linea + simbolo y conclusion"}`; unsupported or unreviewed categories block the gate.
+- A manual finding may not disappear between iterations. Keep it open until its same ID is marked `resolved` with `resolution_evidence` describing the code change and its file/line. Findings produced by the runtime analyzer close only when a later code analysis no longer reproduces them.
 - Map CRITICAL to HIGH. Do not include code snippets containing secrets.
-- The runtime consumes this file with `devtools findings check <run> .devkit/runs/<run>/artifacts/quality/clean-code-findings.json --source clean_code --evidence`; the CLI stores the evaluation evidence under `.devkit/runs/<run>/artifacts/gates/`.
+- The runtime analyzes the diff again during `findings check`; it reports analyzed files and static findings, but the semantic review above remains mandatory. Each check appends a snapshot to `.devkit/runs/<run>/artifacts/quality/clean_code-iterations.json` and a readable timeline to `clean_code-iterations.md`. Do not overwrite or delete these history artifacts. The daily report may be updated, but this run history must retain every iteration.
+- The runtime consumes this file with `devtools findings check <run> .devkit/runs/<run>/artifacts/quality/clean-code-findings.json --source clean_code --evidence`; it stores gate evidence under `.devkit/runs/<run>/artifacts/gates/`.
 - For standalone audits without an agentic run, write the Markdown report only.
 
 ## Expected outputs

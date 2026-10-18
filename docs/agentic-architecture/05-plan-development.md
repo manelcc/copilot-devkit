@@ -44,6 +44,15 @@ Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrolla
 
 **Contrato de informes**: las skills de calidad escriben el informe Markdown con la plantilla oficial en `docs/quality/`. Durante un run, el JSON de hallazgos se guarda en `.devkit/runs/<run>/artifacts/quality/`; la evaluación/evidencia generada por `findings check` queda en `.devkit/runs/<run>/artifacts/gates/`. No se guardan JSON en `docs/quality/`. El parser de compatibilidad para informes Markdown antiguos se mantiene (ver 02 §7).
 
+**Frontera DEV/QA**: DEV ejecuta tests unitarios y cobertura como gates de calidad de la
+implementación; también mantiene tests de componente que no requieren validar una integración
+desplegada. El resultado de `unit_tests` incluye el informe nativo del runner (por ejemplo,
+JUnit XML o `xcresult`), su ubicación y hash, versión del runner, árbol de código probado,
+conteos de tests y exit code. La evidencia resumida del gate enlaza ese artefacto persistido.
+QA consume la evidencia de DEV para confirmar la precondición; no vuelve a ejecutar esos tests.
+Las pruebas entre componentes/servicios y los recorridos E2E pertenecen a QA (07). El smoke local
+de DEV.GATES es solo diagnóstico/arranque rápido, no sustituye la verificación de aceptación QA.
+
 ## 4. Bucle de corrección (Phase E)
 
 - Se reutiliza `MAX_ITERATIONS`.
@@ -86,6 +95,7 @@ Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrolla
 | WP-05.9 | Bucle de corrección con diario de decisiones | Límite respetado; escalado con resumen |
 | WP-05.10 | Agente + skill; modo `runtime` en `devkit-development-lifecycle` | Evaluaciones 08 de DEV pasan |
 | WP-05.12 | Gate `device_smoke` y verificación en emulador por unidad de UI (Android, CLI `android`) | Evidencia con comandos y capturas; sin CLI se degrada y queda registrado |
+| WP-05.13 | Persistir informes nativos de tests y cobertura como artefactos verificables de DEV | El gate enlaza informe, hash, versión del runner, árbol probado, conteos y exit code; QA puede referenciar la misma evidencia |
 
 ## 7b. Estado de implementación (Ola 3)
 
@@ -93,7 +103,7 @@ Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrolla
 |---|---|---|---|
 | 05.1 | Hecho | `runtime/workspace.py`, `devtools workspace create\|status\|remove`; `run abort` limpia el worktree | Probado con git real en repos temporales |
 | 05.2 | Hecho | `runtime/units.py`, `devtools unit init\|list\|set` | `done` exige `diff_hash` |
-| 05.3 | Hecho | `runtime/findings.py`, `devtools findings convert\|check`; las skills guardan Markdown en `docs/quality/` y, durante un run, JSON bajo `.devkit/runs/<run>/artifacts/quality/` | La emisión del JSON depende de que el agente siga la skill; `findings check` guarda la evaluación bajo `.devkit/runs/<run>/artifacts/gates/` |
+| 05.3 | Hecho | `runtime/findings.py`, `devtools findings convert\|check`; las skills guardan Markdown en `docs/quality/` y, durante un run, JSON bajo `.devkit/runs/<run>/artifacts/quality/` | `runtime/staticcheck.py` analiza el diff y fusiona sus hallazgos con los declarados (un JSON vacío ya no aprueba); la emisión del JSON declarado depende del agente; `findings check` guarda la evaluación bajo `.devkit/runs/<run>/artifacts/gates/` |
 | 05.4 / 05.6 / 05.6b | Hecho (genérico) | `runtime/gaterun.py`, `devtools gate run`; perfiles gradle y python con valores por defecto | Sin ejecución real de Gradle; iOS y Spring requieren `gates.<gate>` en `project.yaml` |
 | 05.5 | Pendiente de proyecto | Declarar `xcodebuild` en `project.yaml`; sin `xcresult` propio | Sin Xcode en el entorno de pruebas |
 | 05.7 | Hecho | `devtools gate scope\|relaxation`; `no_quality_relaxation` exigido en `DEV.IMPLEMENT` | Heurístico por patrones de diff |
