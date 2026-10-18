@@ -14,6 +14,7 @@ model: auto
 tools: vscode, execute, read, agent, ms-python.python/getPythonEnvironmentInfo, ms-python.python/getPythonExecutableCommand, ms-python.python/installPythonPackage, ms-python.python/configurePythonEnvironment, edit, search, web, browser, todo
 handoffs:
   - devkit-ai-architecture-expert
+  - devkit-angular-expert
   - devkit-android-project-orchestrator
   - devkit-backend-kotlin-project-orchestrator
   - devkit-backend-python-project-orchestrator
@@ -122,8 +123,9 @@ Before anything else, check if `.github/devkit-project.config.md` exists in the 
 1. **User Story identifier** provided (e.g., "US-042"), or start the multirepo backlog selection flow.
 2. **User Story file** exists in `docs/implementation/user-stories/US-XXX-*.md`
 3. **Stack detection** completed (use config `Stack(s)` field if available, otherwise auto-detect)
-4. **AI architecture decision required?** — If the US needs technology selection, AI/ML/LLM/RAG/agent design, model integration, or mobile-to-AI architecture, hand off to `devkit-ai-architecture-expert` before implementation planning.
-5. **Stack-specific orchestrator available?** — If yes, **HANDOFF explicitly**:
+4. **Angular web knowledge** — If the resolved stack includes `web-angular`, use `devkit-angular-development` during planning and ensure `devkit-angular-expert` is present in DEV capabilities. Do not route other web stacks to Angular knowledge.
+5. **AI architecture decision required?** — If the US needs technology selection, AI/ML/LLM/RAG/agent design, model integration, or mobile-to-AI architecture, hand off to `devkit-ai-architecture-expert` before implementation planning. For `web-angular`, pass the detected profile; that agent consults Angular knowledge and hands off approved framework work to `devkit-angular-expert`.
+6. **Stack-specific orchestrator available?** — If yes, **HANDOFF explicitly**:
    - **Android** → handoff to `devkit-android-project-orchestrator`
    - **iOS** → handoff to `devkit-ios-project-orchestrator`
    - **Backend Kotlin/Ktor** → handoff to `devkit-backend-kotlin-project-orchestrator`

@@ -36,7 +36,8 @@ def all_names(profile_id: str) -> tuple[list[str], list[str]]:
 
 def test_registry_is_coherent() -> None:
     assert validate_registry() == []
-    assert {"android-compose", "android-legacy", "ios-swiftui", "ios-uikit", "kmp", "cmp", "python"} <= set(PROFILES)
+    assert {"android-compose", "android-legacy", "ios-swiftui", "ios-uikit", "kmp", "cmp", "python",
+            "web-angular"} <= set(PROFILES)
     architecture_skills = {
         "android-compose": "devkit-android-clean-architecture-quality",
         "android-legacy": "devkit-android-clean-architecture-quality",
@@ -45,8 +46,21 @@ def test_registry_is_coherent() -> None:
         "python": "devkit-python-clean-architecture-quality",
     }
     for profile_id, profile in PROFILES.items():
+        if profile_id == "web-angular":
+            assert "devkit-angular-development" in profile.areas["DEV"].skills
+            continue
         expected = architecture_skills.get(profile_id, "devkit-clean-architecture-quality")
         assert expected in profile.areas["DEV"].skills
+
+
+def test_angular_profile_resolves_angular_agent_and_skill(tmp_path: Path) -> None:
+    agents, skills = all_names("web-angular")
+    roots = make_roots(tmp_path, agents, skills)
+    manifest = resolve_capabilities(tmp_path, ["web-angular"], roots, which=lambda _name: "/usr/bin/x")
+    assert manifest["status"] == "ready"
+    assert "devkit-angular-expert" in [item["name"] for item in manifest["areas"]["DEV"]["agents"]]
+    resolved_skills = {item["name"]: item for item in manifest["areas"]["DEV"]["skills"]}
+    assert resolved_skills["devkit-angular-development"]["status"] == "found"
 
 
 def test_manifest_ready_when_everything_exists(tmp_path: Path) -> None:

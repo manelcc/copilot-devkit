@@ -94,6 +94,10 @@ def _profiles() -> dict[str, StackProfile]:
                    ("devkit-python-patterns",), ("devkit-python-clean-architecture-quality",), ("python",),
                    ("ruff", "pytest")),
             ("Dockerfile", "docker-compose*", "*.lock")),
+             StackProfile(
+                 "web-angular", "Web Angular", ("typescript",), "devkit-development-lifecycle-orchestrator",
+                 _areas("devkit-development-lifecycle-orchestrator", ("devkit-angular-expert",),
+                     ("devkit-angular-development",), (), ("node", "npm"))),
         StackProfile(
             "backend-kotlin", "Backend Kotlin/Ktor", ("kotlin",), "devkit-backend-kotlin-project-orchestrator",
             _areas("devkit-backend-kotlin-project-orchestrator", ("devkit-kotlin-expert-pattern",),

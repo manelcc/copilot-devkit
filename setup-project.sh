@@ -13,6 +13,7 @@
 #   bash $COPILOT_DEVKIT_HOME/setup-project.sh --python
 #   bash $COPILOT_DEVKIT_HOME/setup-project.sh --kotlin
 #   bash $COPILOT_DEVKIT_HOME/setup-project.sh --devops
+#   bash $COPILOT_DEVKIT_HOME/setup-project.sh --agentic
 #   bash $COPILOT_DEVKIT_HOME/setup-project.sh --skill <nombre>
 #   bash $COPILOT_DEVKIT_HOME/setup-project.sh --list
 #
@@ -45,6 +46,7 @@ KMP=false
 PYTHON=false
 KOTLIN=false
 DEVOPS=false
+AGENTIC=false
 GEMINI=false
 SPECIFIC_SKILLS=()
 DO_LIST=false
@@ -58,12 +60,13 @@ while [[ $# -gt 0 ]]; do
         --python)    PYTHON=true;   shift ;;
         --kotlin)    KOTLIN=true;   shift ;;
         --devops)    DEVOPS=true;   shift ;;
+        --agentic)   AGENTIC=true;  shift ;;
         --gemini)    GEMINI=true;   shift ;;
         --skill)     SPECIFIC_SKILLS+=("$2"); shift 2 ;;
         --list)      DO_LIST=true;  shift ;;
         *)
             echo "❌ Opción desconocida: $1"
-            echo "   Uso: setup-project.sh [--android] [--ios] [--cmp] [--kmp] [--python] [--kotlin] [--devops] [--gemini] [--skill <nombre>] [--list]"
+            echo "   Uso: setup-project.sh [--android] [--ios] [--cmp] [--kmp] [--python] [--kotlin] [--devops] [--agentic] [--gemini] [--skill <nombre>] [--list]"
             exit 1
             ;;
     esac
@@ -311,6 +314,24 @@ if [[ "$DO_LIST" == true ]]; then
     exit 0
 fi
 
+# ─── Agentic runtime for Copilot ──────────────────────────────────────────────
+if [[ "$AGENTIC" == true ]]; then
+    if [[ ${#SPECIFIC_SKILLS[@]} -gt 0 ]]; then
+        echo "❌ No combines --agentic con --skill. Ejecuta setup-project.sh --agentic y luego --skill por separado."
+        exit 2
+    fi
+    if ! command -v devtools >/dev/null 2>&1; then
+        echo "❌ No se encontró 'devtools'. Instala el CLI desde copilot-devkit con ./scripts/setup.sh."
+        exit 1
+    fi
+    if ! devtools --version >/dev/null 2>&1 \
+        || ! devtools run --help >/dev/null 2>&1 \
+        || ! devtools config --help >/dev/null 2>&1; then
+        echo "❌ El CLI 'devtools' no tiene los comandos de runtime requeridos. Actualízalo con ./scripts/setup.sh."
+        exit 1
+    fi
+fi
+
 # ─── --skill (skills concretas) ───────────────────────────────────────────────
 if [[ ${#SPECIFIC_SKILLS[@]} -gt 0 ]]; then
     mkdir -p "$TARGET_SKILLS_DIR"
@@ -337,8 +358,9 @@ if [[ ${#SPECIFIC_SKILLS[@]} -gt 0 ]]; then
 fi
 
 # ─── Validate at least one tech flag ─────────────────────────────────────────
-if [[ "$ANDROID" == false && "$IOS" == false && "$CMP" == false && "$KMP" == false && "$PYTHON" == false && "$KOTLIN" == false && "$DEVOPS" == false ]]; then
+if [[ "$ANDROID" == false && "$IOS" == false && "$CMP" == false && "$KMP" == false && "$PYTHON" == false && "$KOTLIN" == false && "$DEVOPS" == false && "$AGENTIC" == false ]]; then
     echo "❌ Debes indicar al menos una tecnología: --android --ios --cmp --kmp --python --kotlin --devops"
+    echo "   Usa --agentic para habilitar los artefactos y el runtime agentic en el workspace."
     echo "   Combina con --gemini para soporte de Gemini en Android Studio."
     echo "   O usa --skill <nombre> para enlazar skills específicas."
     echo "   Usa --list para ver el contenido disponible."
@@ -364,7 +386,11 @@ if [[ "$PYTHON" == true || "$KOTLIN" == true ]]; then
 fi
 [[ "$DEVOPS" == true ]] && TECHS_ENABLED+=("devops")
 
-echo "🏷️  Tecnologías: ${TECHS_ENABLED[*]}"
+if [[ ${#TECHS_ENABLED[@]} -gt 0 ]]; then
+    echo "🏷️  Tecnologías: ${TECHS_ENABLED[*]}"
+elif [[ "$AGENTIC" == true ]]; then
+    echo "🏷️  Tecnologías: runtime agentic (agnóstico de stack)"
+fi
 echo ""
 
 # Link technology-specific content only (global already in ~/.copilot/)
@@ -428,6 +454,28 @@ if [[ "$DEVOPS" == true ]]; then
     link_folder "$SKILLS_DIR/global/devops" "$TARGET_SKILLS_DIR/global/devops" "global/devops" "skills"
     link_item "$AGENTS_DIR/global/devkit-devops-orchestrator.agent.md" "$TARGET_AGENTS_DIR" "agents"
     link_item "$INSTRUCTIONS_DIR/devkit-global.instructions.md" "$TARGET_INSTRUCTIONS_DIR" "instructions"
+fi
+
+# 8. Link runtime agents and their directly used global skills
+if [[ "$AGENTIC" == true ]]; then
+    echo "  [agentic/runtime]"
+    link_folder "$AGENTS_DIR/global" "$TARGET_AGENTS_DIR" "global" "agents"
+    while IFS= read -r -d '' skill_file; do
+        link_item "$(dirname "$skill_file")" "$TARGET_SKILLS_DIR" "skills"
+    done < <(find "$SKILLS_DIR/global" -type f -name "SKILL.md" -print0)
+    link_item "$INSTRUCTIONS_DIR/devkit-global.instructions.md" "$TARGET_INSTRUCTIONS_DIR" "instructions"
+    link_item "$INSTRUCTIONS_DIR/devkit-communication-style.instructions.md" "$TARGET_INSTRUCTIONS_DIR" "instructions"
+
+    gitignore="$PROJECT_DIR/.gitignore"
+    if [[ -L "$gitignore" ]]; then
+        echo "  ⚠️  .gitignore es un symlink; añade manualmente '.devkit/runs/' para excluir el estado local."
+    else
+        touch "$gitignore"
+        if ! grep -Fxq '.devkit/runs/' "$gitignore"; then
+            printf '\n.devkit/runs/\n' >> "$gitignore"
+            echo "  [OK] Añadido .devkit/runs/ a .gitignore"
+        fi
+    fi
 fi
 
 # ─── Official Android skills (via android CLI) ───────────────────────────────
@@ -498,6 +546,9 @@ if [[ "$GEMINI" == true ]]; then
 else
     echo "✅ Hecho. Reabre VS Code en este proyecto para activar las skills/agentes/prompts/instructions."
 fi
+if [[ "$AGENTIC" == true ]]; then
+    echo "  Runtime agentic enlazado en .github/. Configura el proyecto con"
+    echo "  @devkit-development-lifecycle-orchestrator antes de iniciar una US."
+fi
 echo ""
 echo "💡 Las skills/agentes globales ya están en ~/.copilot/ (instaladas con setup.sh)"
-

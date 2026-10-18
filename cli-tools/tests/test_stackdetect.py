@@ -122,6 +122,22 @@ def test_python_service(tmp_path: Path) -> None:
     assert "framework web declarado" in module["evidence"]
 
 
+def test_angular_web_project(tmp_path: Path) -> None:
+    write(tmp_path, "package.json", '{"dependencies": {"@angular/core": "^19.0.0"}}')
+    write(tmp_path, "angular.json", '{"version": 1, "projects": {"app": {}}}')
+    write(tmp_path, "src/app/app.component.ts", "export class AppComponent {}")
+    module = by_path(detect_stacks(tmp_path))["."]
+    assert module["profile"] == "web-angular"
+    assert module["confidence"] == "high"
+    assert "@angular/core en package.json" in module["evidence"]
+
+
+def test_generic_node_project_is_not_classified_as_angular(tmp_path: Path) -> None:
+    write(tmp_path, "package.json", '{"dependencies": {"express": "^5.0.0"}}')
+    write(tmp_path, "src/index.ts", "export const value = 1")
+    assert detect_stacks(tmp_path)["modules"] == []
+
+
 def test_mixed_monorepo_one_profile_per_module(tmp_path: Path) -> None:
     write(tmp_path, "android/build.gradle.kts", COMPOSE_BUILD)
     write(tmp_path, "android/src/Main.kt", "@Composable fun A() {}")

@@ -1,0 +1,22 @@
+# Glossary
+
+- **Adapter** — translates one boundary's contract or data shape into another (Effective Angular ch06).
+- **Change detection** — Angular's mechanism for determining when rendered views need updates (Learning Angular ch03; Effective Angular ch09).
+- **Computed signal** — derived reactive value based on other Signals (Learning Angular ch07).
+- **Content projection** — composition technique for placing caller-provided content inside a component (Effective Angular ch05).
+- **Dependency injection (DI)** — mechanism for supplying dependencies according to provider scope (Learning Angular ch05; Effective Angular ch02).
+- **Facade** — focused API that shields UI consumers from underlying state or application complexity (Effective Angular ch01, ch06, ch08).
+- **Hydration** — browser-side activation of server-rendered content (Learning Angular ch15).
+- **Lazy loading** — loading a route or feature only when needed (Learning Angular ch09; Effective Angular ch05).
+- **Monorepo** — repository containing multiple related projects, often sharing tools and libraries (Effective Angular ch01).
+- **NgRx** — structured state-management ecosystem discussed as an option for complex shared state (Effective Angular ch08).
+- **Observable** — RxJS abstraction for values/events emitted over time (Learning Angular ch06; Effective Angular ch07).
+- **Polyrepo** — separate repositories for separate applications or projects (Effective Angular ch01).
+- **Port and adapter** — contract-and-implementation boundary separating core behavior from UI or infrastructure (Effective Angular ch01).
+- **Reactive form** — form model represented explicitly in application code (Learning Angular ch10; Effective Angular ch04).
+- **Resolver** — router mechanism for obtaining data before activating a route (Learning Angular ch09).
+- **Signal** — reactive holder for a current value and its dependent computations (Learning Angular ch07; Effective Angular ch02, ch07).
+- **Standalone component** — component that declares its own dependencies without requiring an NgModule declaration (Effective Angular ch02; verify version details).
+- **Template-driven form** — form whose structure and interaction are primarily expressed in the template (Learning Angular ch10; Effective Angular ch04).
+- **View model** — UI-facing representation shaped for display and interaction (Effective Angular ch06).
+- **Zone.js** — runtime mechanism discussed in the context of Angular change detection (Effective Angular ch09).
