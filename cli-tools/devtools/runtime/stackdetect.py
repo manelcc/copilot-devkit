@@ -258,13 +258,16 @@ def _markers_hash(root: Path, modules: list[_Module]) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def detect_stacks(project_dir: Path, resolutions: dict[str, str] | None = None) -> dict:
+def detect_stacks(project_dir: Path, resolutions: dict[str, str] | None = None,
+                  target_profile: str | None = None) -> dict:
     """Detecta lenguaje y perfil por módulo. Una ambigüedad solo se cierra con una decisión explícita."""
     root = project_dir.resolve()
     resolutions = dict(resolutions or {})
     for profile in resolutions.values():
         if profile not in PROFILES:
             raise ValueError(f"perfil desconocido '{profile}'; válidos: {', '.join(sorted(PROFILES))}")
+    if target_profile is not None and target_profile not in PROFILES:
+        raise ValueError(f"perfil desconocido '{target_profile}'; válidos: {', '.join(sorted(PROFILES))}")
     raw = _walk(root)
     verdicts: list[dict] = []
     for module in raw:
@@ -279,6 +282,20 @@ def detect_stacks(project_dir: Path, resolutions: dict[str, str] | None = None) 
         if verdict is None:
             continue
         verdicts.append(verdict)
+    if target_profile is not None:
+        if verdicts or resolutions:
+            raise ValueError("el perfil objetivo solo se puede declarar sin módulos detectados ni resoluciones")
+        profile = target_profile
+        verdicts.append({
+            "path": ".",
+            "languages": list(PROFILES[profile].languages),
+            "profile": profile,
+            "stack": profile.split("-")[0],
+            "confidence": "declared",
+            "status": "resolved",
+            "candidates": [profile],
+            "evidence": ["stack objetivo declarado explícitamente para bootstrap"],
+        })
     known = {v["path"] for v in verdicts}
     missing = sorted(set(resolutions) - known)
     if missing:

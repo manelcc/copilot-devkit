@@ -155,6 +155,29 @@ def test_empty_project_has_no_modules(tmp_path: Path) -> None:
     assert detect_stacks(tmp_path)["modules"] == []
 
 
+def test_empty_project_can_declare_bootstrap_target(tmp_path: Path) -> None:
+    result = detect_stacks(tmp_path, target_profile="web-angular")
+    module = by_path(result)["."]
+    assert module["profile"] == "web-angular"
+    assert module["confidence"] == "declared"
+    assert module["status"] == "resolved"
+    assert module["evidence"] == ["stack objetivo declarado explícitamente para bootstrap"]
+    assert result["unresolved"] == []
+
+
+def test_unclassified_root_manifest_can_declare_bootstrap_target(tmp_path: Path) -> None:
+    write(tmp_path, "package.json", '{"dependencies": {"vite": "^6.0.0"}}')
+    result = detect_stacks(tmp_path, target_profile="web-angular")
+    assert by_path(result)["."]["confidence"] == "declared"
+    assert result["profiles"] == ["web-angular"]
+
+
+def test_target_profile_cannot_override_detected_module(tmp_path: Path) -> None:
+    write(tmp_path, "package.json", '{"dependencies": {"@angular/core": "^19.0.0"}}')
+    with pytest.raises(ValueError, match="solo se puede declarar"):
+        detect_stacks(tmp_path, target_profile="web-angular")
+
+
 def test_skipped_directories_are_ignored(tmp_path: Path) -> None:
     write(tmp_path, "node_modules/x/pyproject.toml", "[project]")
     write(tmp_path, ".venv/pyproject.toml", "[project]")

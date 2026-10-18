@@ -12,6 +12,7 @@ import yaml
 
 from devtools.commands.run_cmd import _fail, runs_root
 from devtools.runtime.baseline import baseline_hash, load_baseline_commands, run_baseline
+from devtools.runtime.backlog import load_stack_resolutions
 from devtools.runtime.context import build_context, context_hash
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.evidence import build_evidence
@@ -28,6 +29,7 @@ from devtools.runtime.skillsource import (
     DEFAULT_ALLOWED_ORIGINS, GitHubSkillSource, LocalFallbackSource, SkillSourceUnavailable, resolve_for_run,
 )
 from devtools.runtime.stackdetect import detect_stacks
+from devtools.runtime.stacks import PROFILES
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workitem import (
     GitLabIssuesAdapter, ManualWorkItemAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
@@ -181,24 +183,32 @@ def context() -> None:
 @context.command("build")
 @_project_option
 @click.option("--resolve", "resolve", multiple=True, metavar="MÓDULO=PERFIL")
+@click.option("--target-profile", type=click.Choice(sorted(PROFILES)), default=None,
+              help="Declara el perfil objetivo de un repositorio sin módulos detectados (bootstrap greenfield).")
 @click.option("--include", "include", multiple=True, help="Fichero adicional a leer (repetible).")
 @click.option("--budget", default=120_000, show_default=True, type=click.IntRange(1_000, 2_000_000))
 @_evidence_option
 @_output_option
-def context_build(project_dir: Path, resolve: tuple[str, ...], include: tuple[str, ...], budget: int, evidence: bool,
-                  output: Path | None) -> None:
+def context_build(project_dir: Path, resolve: tuple[str, ...], target_profile: str | None,
+                  include: tuple[str, ...], budget: int, evidence: bool, output: Path | None) -> None:
     """Gate `project_context`: registra qué ficheros se leyeron y cuáles se excluyeron (lo oculto no se lee)."""
     started = datetime.now(timezone.utc)
     root = project_dir.resolve()
+    if target_profile and resolve:
+        raise click.ClickException("--target-profile y --resolve no se pueden combinar")
     try:
-        detection = detect_stacks(root, _resolutions(resolve))
-        inventory = build_inventory(root, _resolutions(resolve))
+        resolutions = {} if target_profile else load_stack_resolutions(root)
+        resolutions.update(_resolutions(resolve))
+        detection = detect_stacks(root, resolutions, target_profile)
+        inventory = build_inventory(root, resolutions, target_profile)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     built = build_context(root, inventory, detection, list(include), budget)
     artifact = _write(root, output, built)
     passed = bool(built["sources"] or built["modules"])
-    summary = (f"{len(built['sources'])} fuentes, {built['budget']['used_bytes']}/{built['budget']['limit_bytes']} bytes; "
+    profiles = sorted({module["profile"] for module in built["modules"] if module["profile"]})
+    summary = (f"{len(built['sources'])} fuentes, perfiles: {', '.join(profiles) or 'ninguno'}, "
+               f"{built['budget']['used_bytes']}/{built['budget']['limit_bytes']} bytes; "
                f"{len(built['excluded'])} excluidas")
     if evidence:
         _evidence("project_context", passed, "devtools context build", context_hash(built), started, summary, artifact)

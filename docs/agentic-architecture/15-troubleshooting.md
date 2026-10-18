@@ -7,7 +7,7 @@
 | «GitLab/GitHub rechazó el token (HTTP 401/403)» | Token sin alcance o caducado | Genera uno con alcance `api` (GitLab) o permisos de PR y Actions (GitHub) |
 | «limitó las peticiones» (429) | Rate limit | Espera y repite; no insistas en bucle |
 | `dev.yaml` rechazado por «posible secreto» | Hay un valor de token en el fichero | Sustitúyelo por `token_ref: NOMBRE_VARIABLE` y revoca ese token |
-| `stack detect` sale con 1 o sin perfiles | Ruta equivocada, stack no soportado o módulo ambiguo | Revisa `--project-dir`; usa `--resolve MÓDULO=PERFIL` si es ambiguo |
+| `stack detect` sale con 1 o sin perfiles | Ruta equivocada, stack no soportado o módulo ambiguo | Revisa `--project-dir`; usa `--resolve MÓDULO=PERFIL` si es ambiguo. Para un repositorio sin módulos cuyo objetivo explícito es generar un bootstrap, declara el perfil para el run con `--target-profile web-angular` (sustituye el perfil según el proyecto); no requiere editar `.devkit/project.yaml` |
 | Un gate falla | Hallazgos HIGH/MEDIUM, cobertura, secretos o relajación | `devtools run next` indica qué gate; corrige la causa, no el gate |
 | Run en `blocked` | Gate sin resolver o aprobación pendiente | `devtools run status` y `devtools run approvals`; después `run resume` |
 | Aprobación «ya usada» o inválida | Las aprobaciones son de un solo uso y ligadas al hash del plan | Si el plan cambió, vuelve a solicitarla |

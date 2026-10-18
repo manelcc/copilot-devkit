@@ -11,7 +11,7 @@ Producir un `ProjectContext` fiable, una US resuelta de forma inequívoca, un ba
 | Step | Origen actual | Salida | Gate (evidencia exigida) |
 |---|---|---|---|
 | DISCOVER | (nuevo) | `project-inventory.json` | Inventario válido por esquema |
-| STACK_DETECT | (nuevo) | `stack-detection.json` | Lenguaje(s), stack y subtipo por módulo con evidencia; ambigüedad resuelta por el usuario |
+| STACK_DETECT | (nuevo) | `stack-detection.json` | Lenguaje(s), stack y subtipo por módulo con evidencia; ambigüedad resuelta por el usuario. En bootstrap greenfield, admite un stack objetivo declarado explícitamente aunque aún no existan módulos |
 | CONFIG | Phase 0 | `effective-config.json` filtrado | Esquema + políticas válidos, sin secretos |
 | CAPABILITIES | (nuevo) | `capability-manifest.json` | Agentes, skills y herramientas por área resueltos y comprobados (§3.1) |
 | BRANCH_GUARD | Phase -1 | Rama de trabajo confirmada | Rama no protegida (PolicyEngine); creación de rama = R2 con aprobación; implementada en `run branch` (INIT, tras CONTEXT y antes del PLAN) y `run start --pre-branch` |
@@ -122,7 +122,7 @@ Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiest
 | WP-04.11 | Hecho | `devtools capabilities resolve`: requerido ausente → `BLOCKED` con acción (`devtools sync`, instalar herramienta); opcional ausente → degradación registrada |
 | WP-04.12 | Hecho (verificado contra github.com/android/skills: tag, SHA, hash y materialize sin scripts; `GITHUB_TOKEN` opcional por límite de peticiones) | `runtime/skillsource.py`, `devtools skills resolve`: allowlist, tag+SHA+hash fijados por run en `skills-lock.json`, refresh explícito, scripts nuevos → revisión (exit 2), fallback local marcado `version_known=false`. |
 
-Los tres comandos emiten evidencia (`--evidence`) para los gates `stack_detection`, `project_inventory` y `capability_manifest`, con `--output` para guardar el artefacto y enlazarlo como `artifact_uri`. Límite conocido: la detección es heurística por texto de build y código; los módulos sin señales se marcan `unknown` y no se asume perfil.
+Los tres comandos emiten evidencia (`--evidence`) para los gates `stack_detection`, `project_inventory` y `capability_manifest`, con `--output` para guardar el artefacto y enlazarlo como `artifact_uri`. Límite conocido: la detección es heurística por texto de build y código; los módulos sin señales se marcan `unknown` y no se asume perfil. Para un bootstrap greenfield explícito, `devtools stack detect --target-profile web-angular` declara el objetivo para ese gate sin modificar `.devkit/project.yaml`; úsalo también en `project inventory` y `context build`, y pasa `--profile web-angular` a `capabilities resolve` y los gates DEV. El resultado queda marcado como declarado, no como detectado. Tras crear el bootstrap, ejecuta la detección normal y exige evidencia real del stack.
 
 ### Configuración y alcance de proveedores
 

@@ -44,6 +44,13 @@ def _detect(project_dir: Path, resolve: tuple[str, ...]) -> dict:
         raise click.ClickException(str(exc)) from exc
 
 
+def _detect_target(project_dir: Path, target_profile: str) -> dict:
+    try:
+        return detect_stacks(project_dir, target_profile=target_profile)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
 _project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),
                                default=Path("."), show_default=True)
 _resolve_option = click.option("--resolve", "resolve", multiple=True, metavar="MÓDULO=PERFIL",
@@ -83,18 +90,25 @@ def profiles_cmd(as_json: bool) -> None:
 @_output_option
 @click.option("--json", "as_json", is_flag=True)
 @click.option("--save", is_flag=True, help="Guarda los perfiles resueltos en `.devkit/project.yaml` (sección `stack`).")
+@click.option("--target-profile", type=click.Choice(sorted(PROFILES)), default=None,
+              help="Declara el perfil objetivo de un repositorio sin módulos detectados (bootstrap greenfield).")
 def detect_cmd(project_dir: Path, resolve: tuple[str, ...], evidence: bool, output: Path | None, as_json: bool,
-               save: bool) -> None:
+               save: bool, target_profile: str | None) -> None:
     """Detecta lenguaje y perfil por módulo (gate `stack_detection`). Sale con 1 si hay ambigüedad o no hay perfil."""
     started = datetime.now(timezone.utc)
     root = project_dir.resolve()
-    result = _detect(root, resolve)
+    if target_profile and resolve:
+        raise click.ClickException("--target-profile y --resolve no se pueden combinar")
+    if target_profile and save:
+        raise click.ClickException("--target-profile no se guarda en project.yaml; conserva su evidencia en el run")
+    result = _detect_target(root, target_profile) if target_profile else _detect(root, resolve)
     artifact = _write_artifact(root, output, result)
     passed = bool(result["modules"]) and not result["unresolved"]
     if save and passed:
         save_stack(root, {m["path"]: m["profile"] for m in result["modules"]}, result["markers_hash"])
+    declared = f"; perfil objetivo declarado: {target_profile}" if target_profile else ""
     summary = (f"{len(result['modules'])} módulos, perfiles: {', '.join(result['profiles']) or 'ninguno'}; "
-               f"sin resolver: {', '.join(result['unresolved']) or 'ninguno'}")
+               f"sin resolver: {', '.join(result['unresolved']) or 'ninguno'}{declared}")
     if evidence:
         _emit_evidence("stack_detection", passed, "devtools stack detect", result["markers_hash"], started,
                        summary, artifact)
@@ -119,20 +133,27 @@ def project() -> None:
 @project.command("inventory")
 @_project_option
 @_resolve_option
+@click.option("--target-profile", type=click.Choice(sorted(PROFILES)), default=None,
+              help="Declara el perfil objetivo de un repositorio sin módulos detectados (bootstrap greenfield).")
 @_evidence_option
 @_output_option
-def inventory_cmd(project_dir: Path, resolve: tuple[str, ...], evidence: bool, output: Path | None) -> None:
+def inventory_cmd(project_dir: Path, resolve: tuple[str, ...], target_profile: str | None, evidence: bool,
+                  output: Path | None) -> None:
     """Genera `project-inventory.json` (gate `project_inventory`); no lee ni imprime contenido sensible."""
     started = datetime.now(timezone.utc)
     root = project_dir.resolve()
+    if target_profile and resolve:
+        raise click.ClickException("--target-profile y --resolve no se pueden combinar")
     try:
-        inventory = build_inventory(root, _parse_resolutions(resolve))
+        inventory = build_inventory(root, _parse_resolutions(resolve), target_profile)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     artifact = _write_artifact(root, output, inventory)
     if evidence:
+        profiles = sorted({module["profile"] for module in inventory["modules"] if module["profile"]})
         _emit_evidence("project_inventory", True, "devtools project inventory", inventory_hash(inventory), started,
-                       f"{len(inventory['modules'])} módulos, {len(inventory['ci'])} ficheros de CI", artifact)
+                       f"{len(inventory['modules'])} módulos, perfiles: {', '.join(profiles) or 'ninguno'}, "
+                       f"{len(inventory['ci'])} ficheros de CI", artifact)
     else:
         click.echo(json.dumps(inventory, indent=2, ensure_ascii=False))
 

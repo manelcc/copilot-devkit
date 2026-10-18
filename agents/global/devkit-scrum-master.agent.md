@@ -8,15 +8,33 @@ description: >
 model: auto
 tools: vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
-  - devkit-qa-testcase-agent
-  - devkit-gitlab-backlog-us-agent
-  - devkit-initialization-specialist
-  - devkit-development-lifecycle-orchestrator
-  - devkit-backend-kotlin-project-orchestrator
-  - devkit-backend-python-project-orchestrator
-  - devkit-android-project-orchestrator
-  - devkit-ios-project-orchestrator
-  - devkit-ai-architecture-expert
+  - label: "devkit-qa-testcase-agent"
+    agent: "devkit-qa-testcase-agent"
+    prompt: "La User Story o el backlog validado está listo para generar casos de prueba. Usa los criterios de aceptación y las dependencias confirmadas."
+  - label: "devkit-gitlab-backlog-us-agent"
+    agent: "devkit-gitlab-backlog-us-agent"
+    prompt: "La User Story ya está validada y el usuario ha confirmado que quiere publicarla o sincronizarla en GitLab."
+  - label: "devkit-initialization-specialist"
+    agent: "devkit-initialization-specialist"
+    prompt: "La User Story está validada y lista para resolverla como work item e iniciar INIT en un run autorizado."
+  - label: "devkit-development-lifecycle-orchestrator"
+    agent: "devkit-development-lifecycle-orchestrator"
+    prompt: "La User Story está refinada. Continúa el ciclo de desarrollo mediante el orquestador de lifecycle y respeta sus aprobaciones."
+  - label: "devkit-backend-kotlin-project-orchestrator"
+    agent: "devkit-backend-kotlin-project-orchestrator"
+    prompt: "La User Story validada requiere implementación en un backend Kotlin/Ktor."
+  - label: "devkit-backend-python-project-orchestrator"
+    agent: "devkit-backend-python-project-orchestrator"
+    prompt: "La User Story validada requiere implementación en un backend Python."
+  - label: "devkit-android-project-orchestrator"
+    agent: "devkit-android-project-orchestrator"
+    prompt: "La User Story validada requiere implementación en Android."
+  - label: "devkit-ios-project-orchestrator"
+    agent: "devkit-ios-project-orchestrator"
+    prompt: "La User Story validada requiere implementación en iOS."
+  - label: "devkit-ai-architecture-expert"
+    agent: "devkit-ai-architecture-expert"
+    prompt: "La User Story validada plantea una decisión de arquitectura de software o IA que requiere análisis experto."
 skills:
   - devkit-user-story-authoring
   - devkit-backlog-planning

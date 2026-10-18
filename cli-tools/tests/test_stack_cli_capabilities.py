@@ -160,6 +160,43 @@ def test_cli_empty_project_fails(tmp_path: Path) -> None:
     assert "Sin señales" in result.output
 
 
+def test_cli_empty_project_declares_and_reuses_bootstrap_target(tmp_path: Path) -> None:
+    declared = invoke("stack", "detect", "--project-dir", str(tmp_path), "--target-profile", "web-angular",
+                      "--json")
+    assert declared.exit_code == 0, declared.output
+    module = json.loads(declared.output)["modules"][0]
+    assert module["confidence"] == "declared"
+    assert module["profile"] == "web-angular"
+
+    inventory = invoke("project", "inventory", "--project-dir", str(tmp_path), "--target-profile", "web-angular")
+    assert inventory.exit_code == 0, inventory.output
+    assert json.loads(inventory.output)["modules"] == [
+        {"path": ".", "languages": ["typescript"], "profile": "web-angular"}
+    ]
+
+    capabilities = invoke("capabilities", "resolve", "--project-dir", str(tmp_path), "--profile", "web-angular")
+    assert capabilities.exit_code == 0, capabilities.output
+    assert json.loads(capabilities.output)["profiles"] == ["web-angular"]
+
+    context = invoke("context", "build", "--project-dir", str(tmp_path), "--target-profile", "web-angular")
+    assert context.exit_code == 0, context.output
+    assert json.loads(context.output)["modules"][0]["profile"] == "web-angular"
+    assert not (tmp_path / ".devkit" / "project.yaml").exists()
+
+
+def test_cli_target_profile_requires_empty_project_and_valid_profile(tmp_path: Path) -> None:
+    touch(tmp_path / "package.json", '{"dependencies": {"@angular/core": "^19.0.0"}}')
+    detected = invoke("stack", "detect", "--project-dir", str(tmp_path), "--target-profile", "web-angular")
+    assert detected.exit_code != 0
+    assert "sin módulos detectados" in detected.output
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    unknown = invoke("stack", "detect", "--project-dir", str(empty), "--target-profile", "cobol")
+    assert unknown.exit_code != 0
+    assert "cobol" in unknown.output
+
+
 def test_cli_profiles_and_inventory(tmp_path: Path) -> None:
     assert "android-compose" in invoke("stack", "profiles").output
     touch(tmp_path / "pyproject.toml")

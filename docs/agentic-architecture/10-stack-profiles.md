@@ -1,4 +1,4 @@
-# 10 — Perfiles por stack (Android, iOS, KMP, CMP, Python)
+# 10 — Perfiles por stack (Android, iOS, KMP, CMP, Python, Angular)
 
 > Transversal: todo el runtime (02) es agnóstico de stack. Lo específico vive en **perfiles** declarativos que cada área (04–07) consume. Un nuevo stack = un perfil + sus runners, sin tocar el núcleo.
 
@@ -19,6 +19,7 @@ Los comandos son **valores por defecto a confirmar** en INIT (`project.lock.yaml
 | KMP | `shared/` con `commonMain`, targets Android+iOS | `devkit-kmp-project-orchestrator` | `devkit-kmp-expert`, `devkit-kmp-shared-module-patterns` | Gradle `check`/`allTests` por target, lint, cobertura de `commonMain`; build del target iOS en macOS | Integración/E2E sobre app host y servicios del entorno; manual si hay acción no automatizable |
 | CMP | `composeApp`, Compose Multiplatform | `devkit-cmp-project-orchestrator` | `devkit-cmp-expert`, `devkit-cmp-ui-patterns` | Como KMP + targets desktop/iOS/Android que existan | Integración/E2E sobre app host y servicios del entorno según targets |
 | Python | `pyproject.toml`/`requirements*`, `pytest` | `devkit-backend-python-project-orchestrator` | `devkit-python-expert-pattern`, `devkit-python-patterns`, `devkit-python-clean-architecture-quality` | build/instalación, formato y lint (herramientas del proyecto), `pytest`, cobertura (`pytest-cov`) | API/contrato y E2E contra servicio real levantado/desplegado (Docker si aplica); no unit tests en QA |
+| Web Angular | `angular.json` o `@angular/core` en `package.json`; greenfield: perfil objetivo aprobado explícitamente | `devkit-development-lifecycle-orchestrator` | `devkit-angular-expert`, `devkit-angular-development` | `npm` y gates definidos por el proyecto | Tests de componente e integración/E2E según los flujos críticos de la aplicación |
 
 ### 2.1 Activos oficiales de Android (fuera del repo)
 
