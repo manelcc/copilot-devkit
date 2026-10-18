@@ -24,13 +24,18 @@ _PATTERNS: list[tuple[str, re.Pattern[str], int | None]] = [
     (
         "credential_assignment",
         re.compile(
-            r"(?i)[A-Za-z0-9_.-]*" + _KEYWORDS + r"[A-Za-z0-9_.-]*[\"']?\s*[:=]\s*[\"']?([^\s\"',;]{6,})"
+            r"(?i)(?<![A-Za-z0-9_./@-])[A-Za-z0-9_.-]*"
+            + _KEYWORDS
+            + r"[A-Za-z0-9_.-]*[\"']?\s*[:=]\s*[\"']?([^\s\"',;]{6,})"
         ),
         1,
     ),
 ]
 
 _PLACEHOLDER_RE = re.compile(r"^(?:[A-Z][A-Z0-9]*_[A-Z0-9_]+|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^>]*>|\{\{.*\}\}|\[REDACTED.*)$")
+_PACKAGE_LOCK_VERSION_LINE_RE = re.compile(
+    r'^\s*"[^"]+"\s*:\s*"[~^]?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"\s*,?\s*$'
+)
 
 
 @dataclass(frozen=True)
@@ -138,7 +143,16 @@ def scan_file(path: Path) -> list[SecretFinding] | None:
         return None
     if b"\x00" in data:
         return None
-    return find_secrets(data.decode("utf-8", errors="replace"))
+    text = data.decode("utf-8", errors="replace")
+    findings = find_secrets(text)
+    if path.name == "package-lock.json":
+        dependency_lines = {
+            number
+            for number, line in enumerate(text.splitlines(), start=1)
+            if _PACKAGE_LOCK_VERSION_LINE_RE.fullmatch(line)
+        }
+        findings = [finding for finding in findings if finding.line not in dependency_lines]
+    return findings
 
 
 def scan_paths(root: Path, rel_paths: list[str]) -> ScanReport:

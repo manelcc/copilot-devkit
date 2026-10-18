@@ -58,6 +58,18 @@ def test_placeholders_and_types_are_not_flagged(text):
     assert find_secrets(text) == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"@csstools/css-tokenizer": "8.1.0"',
+        '"@inquirer/password": "2.1.0"',
+        '{"@scope/access-key-helper": {"version": "1.0.0"}}',
+    ],
+)
+def test_dependency_names_containing_secret_keywords_are_not_flagged(text):
+    assert find_secrets(text) == []
+
+
 def test_findings_report_the_line_but_never_the_value():
     findings = find_secrets(f"uno\ndos\nkey={AWS}\n")
     assert findings and findings[0].line == 3
@@ -88,6 +100,18 @@ def test_scan_file_skips_binary_and_large_files(tmp_path):
     assert scan_file(tmp_path / "bin") is None
     assert scan_file(tmp_path / "big.txt") is None
     assert scan_file(tmp_path / "missing") is None
+
+
+def test_scan_package_lock_ignores_dependency_names_but_scans_other_values(tmp_path):
+    lockfile = tmp_path / "package-lock.json"
+    lockfile.write_text(
+        '{\n  "dependencies": {\n'
+        '    "js-tokens": "4.0.0",\n'
+        '    "@csstools/css-tokenizer": "8.1.0"\n'
+        '  },\n  "password": "hunter2hunter2"\n}\n'
+    )
+    findings = scan_file(lockfile)
+    assert [(finding.kind, finding.line) for finding in findings] == [("credential_assignment", 6)]
 
 
 def test_scan_paths_reports_files_lines_and_skips(tmp_path):
