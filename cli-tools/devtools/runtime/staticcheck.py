@@ -6,7 +6,10 @@ hallazgos con los declarados para que un informe vacío no pueda ocultar infracc
 from __future__ import annotations
 
 import ast
+import hashlib
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -18,12 +21,15 @@ MAX_PARAMS = 3
 MAX_NESTING = 3
 ALLOWED_NUMBERS = {"0", "1", "2", "-1"}
 
-LANGUAGES = {".py": "PY", ".kt": "KT", ".kts": "KT", ".java": "JV", ".swift": "SW"}
+LANGUAGES = {".py": "PY", ".kt": "KT", ".kts": "KT", ".java": "JV", ".swift": "SW",
+             ".ts": "TS", ".tsx": "TS", ".mts": "TS", ".cts": "TS"}
 _LAYERS = ("domain", "application", "infrastructure", "entrypoint")
 _LAYER_ALIASES = {"data": "infrastructure", "adapters": "infrastructure", "adapter": "infrastructure",
                   "presentation": "entrypoint", "api": "entrypoint", "ui": "entrypoint", "web": "entrypoint",
                   "controllers": "entrypoint", "routes": "entrypoint", "usecases": "application",
                   "usecase": "application", "services": "application", "model": "domain", "entities": "domain"}
+_TS_LAYER_ALIASES = {"app": "entrypoint", "core": "infrastructure", "shared": "infrastructure",
+                     "generated": "infrastructure", "environments": "infrastructure", "e2e": "entrypoint"}
 # Capas que cada capa no puede importar (regla de dependencia).
 _FORBIDDEN = {"domain": {"application", "infrastructure", "entrypoint"},
               "application": {"infrastructure", "entrypoint"},
@@ -34,6 +40,7 @@ _FRAMEWORKS_IN_CORE = {
            "jakarta.persistence"),
     "JV": ("org.springframework", "android.", "androidx.", "javax.persistence", "jakarta.persistence"),
     "SW": ("SwiftUI", "UIKit", "CoreData", "Alamofire"),
+    "TS": ("@angular/", "rxjs", "openapi-fetch", "express", "fastify", "node:"),
 }
 _CONTROL_RE = re.compile(r"\b(if|else|for|while|when|switch|guard|try|catch|do)\b")
 _FUNC_RE = {
@@ -41,9 +48,17 @@ _FUNC_RE = {
     "SW": re.compile(r"\bfunc\s+(\w+)\s*(?:<[^>]*>)?\s*\("),
     "JV": re.compile(r"(?:^|\n)[ \t]*(?:(?:public|private|protected|static|final|synchronized|abstract|default)\s+)*"
                      r"[\w<>\[\],.? ]+?\s+(\w+)\s*\("),
+    "TS": re.compile(
+        r"(?:\bfunction\s+|(?:^|[;{}\n])\s*(?:(?:export|default|declare|async|public|private|protected|"
+        r"static|override|readonly|function)\s+)*)(\w+)(?:\s*<[^>\n]*>)?\s*\("
+    ),
 }
 _JAVA_NOT_METHODS = {"if", "for", "while", "switch", "catch", "return", "new", "else", "synchronized"}
-_CONST_LINE_RE = re.compile(r"\b(const\s+val|static\s+final|final\s+static)\b|\b(val|let|var)\s+[A-Z][A-Z0-9_]*\b\s*[:=]")
+_TS_NOT_FUNCTIONS = {"if", "for", "while", "switch", "catch", "return", "new", "else", "case"}
+_CONST_LINE_RE = re.compile(
+    r"\b(?:const\s+val|static\s+final|final\s+static)\b|"
+    r"\b(?:const|val|let|var)\s+[A-Z][A-Z0-9_]*\b\s*[:=]"
+)
 _NUMBER_RE = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?[LlFfUu]*(?![\w.])")
 _CODE_COMMENT_RE = re.compile(
     r"^\s*(?:#|//)\s*(?:def |class |import |from \S+ import |return\b|if .*[:{]$|for .*[:{]$|while .*[:{]$|"
@@ -62,13 +77,24 @@ def language_of(name: str) -> str | None:
 def _is_test(name: str) -> bool:
     lowered = name.lower()
     base = Path(lowered).name
-    return (any(f"/{part}/" in f"/{lowered}" for part in ("test", "tests", "androidtest", "unittest"))
-            or base.startswith("test_") or base.endswith(("test.kt", "tests.swift", "test.java", "tests.kt", "_test.py")))
+    return (any(f"/{part}/" in f"/{lowered}" for part in
+                ("test", "tests", "androidtest", "unittest", "e2e"))
+            or base.startswith("test_")
+            or base.endswith(("test.kt", "tests.swift", "test.java", "tests.kt", "_test.py",
+                              ".spec.ts", ".spec.tsx", ".test.ts", ".test.tsx"))
+            or base in {"setup-jest.ts", "playwright.config.ts"})
 
 
-def _finding(source: str, name: str, line: int, rule: str, severity: str, message: str, tag: str) -> dict[str, Any]:
-    return {"id": finding_key(source, name, rule, message), "severity": severity, "status": "open", "file": name,
-            "line": line, "rule": rule, "message": message, "origin": "analyzer", "tag": tag}
+def _finding(source: str, name: str, line: int, rule: str, severity: str, message: str, tag: str,
+             subject: str | None = None, metric: int | None = None) -> dict[str, Any]:
+    identity = subject if subject is not None else message
+    baseline_key = hashlib.sha256(f"{source}\0{name}\0{rule}\0{tag}\0{identity}".encode()).hexdigest()
+    finding = {"id": finding_key(source, name, rule, message), "severity": severity, "status": "open", "file": name,
+               "line": line, "rule": rule, "message": message, "origin": "analyzer", "tag": tag,
+               "baseline_key": baseline_key}
+    if metric is not None:
+        finding["metric"] = metric
+    return finding
 
 
 def _touches(touched: set[int] | None, start: int, end: int) -> bool:
@@ -76,17 +102,24 @@ def _touches(touched: set[int] | None, start: int, end: int) -> bool:
 
 
 def layer_of_path(name: str) -> str | None:
-    for part in Path(name).parts[:-1]:
+    lang = language_of(name)
+    if lang == "TS" and Path(name).name == "main.ts":
+        return "entrypoint"
+    aliases = {**_LAYER_ALIASES, **(_TS_LAYER_ALIASES if lang == "TS" else {})}
+    for part in reversed(Path(name).parts[:-1]):
         key = part.lower()
-        key = _LAYER_ALIASES.get(key, key)
+        key = aliases.get(key, key)
         if key in _LAYERS:
             return key
     return None
 
 
-def _layer_of_import(module: str) -> str | None:
+def _layer_of_import(module: str, lang: str) -> str | None:
+    if lang == "TS" and (module.startswith("@angular/") or module.startswith("rxjs")):
+        return None
+    aliases = {**_LAYER_ALIASES, **(_TS_LAYER_ALIASES if lang == "TS" else {})}
     for part in re.split(r"[./]", module):
-        key = _LAYER_ALIASES.get(part.lower(), part.lower())
+        key = aliases.get(part.lower(), part.lower())
         if key in _LAYERS:
             return key
     return None
@@ -240,13 +273,18 @@ def _brace_functions(text: str, lang: str) -> list[dict[str, Any]]:
     functions: list[dict[str, Any]] = []
     for match in _FUNC_RE[lang].finditer(text):
         name = match.group(1)
-        if lang == "JV" and name in _JAVA_NOT_METHODS:
+        if ((lang == "JV" and name in _JAVA_NOT_METHODS)
+                or (lang == "TS" and name in _TS_NOT_FUNCTIONS)):
             continue
         paren = match.end() - 1
         close = _match_close(text, paren, "(", ")")
         if close < 0:
             continue
-        brace = re.match(r"\s*(?:->|:)?\s*[\w<>?,.\[\] ]*?\s*(?:throws\s+[\w., ]+)?\s*\{", text[close + 1:])
+        if lang == "TS":
+            brace = re.match(r"\s*(?::\s*[^={;\n]+)?\s*\{", text[close + 1:])
+        else:
+            brace = re.match(r"\s*(?:->|:)?\s*[\w<>?,.\[\] ]*?\s*(?:throws\s+[\w., ]+)?\s*\{",
+                             text[close + 1:])
         if not brace:
             continue
         open_index = close + brace.end()
@@ -264,26 +302,29 @@ def _brace_clean_code(raw: str, name: str, lang: str, touched: set[int] | None, 
     text = _sanitize(raw)
     out: list[dict[str, Any]] = []
     function_length_rule = {"KT": ("CC-KT-008", "LOW"), "JV": ("CC-JV-009", "LOW"),
-                            "SW": ("CC-SW-008", "LOW")}[lang]
-    parameter_rule = {"KT": "CC-KT-011", "JV": "CC-JV-012", "SW": "CC-SW-011"}[lang]
-    nesting_rule = {"KT": "CC-KT-091", "JV": "CC-JV-053"}.get(lang)
-    magic_rule = {"KT": "CC-KT-010", "JV": "CC-JV-011", "SW": "CC-SW-010"}[lang]
+                            "SW": ("CC-SW-008", "LOW"), "TS": ("CC-TS-002", "MEDIUM")}[lang]
+    parameter_rule = {"KT": "CC-KT-011", "JV": "CC-JV-012", "SW": "CC-SW-011", "TS": "CC-TS-009"}[lang]
+    nesting_rule = {"KT": "CC-KT-091", "JV": "CC-JV-053", "TS": "CC-TS-003"}.get(lang)
+    magic_rule = {"KT": "CC-KT-010", "JV": "CC-JV-011", "SW": "CC-SW-010", "TS": "CC-TS-008"}[lang]
     for fn in _brace_functions(text, lang):
         if not _touches(touched, fn["start"], fn["end"]):
             continue
         length = fn["end"] - fn["start"] + 1
         if length > MAX_FUNCTION_LINES:
             out.append(_finding("clean_code", name, fn["start"], function_length_rule[0], function_length_rule[1],
-                                f"función {fn['name']} excede {MAX_FUNCTION_LINES} líneas ({length})", "function_length"))
+                                f"función {fn['name']} excede {MAX_FUNCTION_LINES} líneas ({length})",
+                                "function_length", fn["name"], length))
         if test:
             continue
         if fn["params"] > MAX_PARAMS:
             out.append(_finding("clean_code", name, fn["start"], parameter_rule, "MEDIUM",
-                                f"función {fn['name']} tiene {fn['params']} parámetros (máximo {MAX_PARAMS})", "params"))
+                                f"función {fn['name']} tiene {fn['params']} parámetros (máximo {MAX_PARAMS})",
+                                "params", fn["name"], fn["params"]))
         depth = _brace_nesting(fn["body"])
         if depth > MAX_NESTING and nesting_rule:
             out.append(_finding("clean_code", name, fn["start"], nesting_rule, "MEDIUM",
-                                f"función {fn['name']} anida {depth} niveles (máximo {MAX_NESTING})", "nesting"))
+                                f"función {fn['name']} anida {depth} niveles (máximo {MAX_NESTING})",
+                                "nesting", fn["name"], depth))
         numbers: set[str] = set()
         for offset, line in enumerate(fn["body"].splitlines()):
             if _CONST_LINE_RE.search(line):
@@ -291,14 +332,20 @@ def _brace_clean_code(raw: str, name: str, lang: str, touched: set[int] | None, 
             numbers.update(m.group(0) for m in _NUMBER_RE.finditer(line)
                            if m.group(0).rstrip("LlFfUu") not in ALLOWED_NUMBERS)
         if numbers:
-            out.append(_finding("clean_code", name, fn["start"], magic_rule, "MEDIUM",
+            severity = "LOW" if lang == "TS" else "MEDIUM"
+            out.append(_finding("clean_code", name, fn["start"], magic_rule, severity,
                                 f"función {fn['name']} usa números mágicos: {', '.join(sorted(numbers)[:5])}",
-                                "magic_numbers"))
+                                "magic_numbers", fn["name"], len(numbers)))
     return out
 
 
-def _brace_imports(raw: str) -> Iterable[tuple[int, str]]:
+def _brace_imports(raw: str, lang: str) -> Iterable[tuple[int, str]]:
     for number, line in enumerate(raw.splitlines(), start=1):
+        if lang == "TS":
+            found = re.match(r"""\s*import\s+(?:type\s+)?(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]""", line)
+            if found:
+                yield number, found.group(1)
+            continue
         found = re.match(r"\s*import\s+(?:static\s+)?([\w.]+)", line)
         if found:
             yield number, found.group(1)
@@ -312,7 +359,8 @@ def _commented_code(raw: str, name: str, touched: set[int] | None) -> list[dict[
     if not lines:
         return []
     language = LANGUAGES.get(Path(name).suffix, "")
-    rule = {"PY": "CC-PY-013", "KT": "CC-KT-005", "JV": "CC-JV-005", "SW": "CC-SW-005"}.get(language, "")
+    rule = {"PY": "CC-PY-013", "KT": "CC-KT-005", "JV": "CC-JV-005",
+            "SW": "CC-SW-005", "TS": "CC-TS-010"}.get(language, "")
     severity = "LOW" if language == "PY" else "MEDIUM"
     return [_finding("clean_code", name, lines[0], rule, severity,
                      f"código comentado ({len(lines)} líneas)", "commented_code")]
@@ -327,14 +375,16 @@ def _architecture(imports: Iterable[tuple[int, str]], name: str, lang: str,
     for line, module in imports:
         if touched is not None and line not in touched:
             continue
-        target = _layer_of_import(module)
+        target = _layer_of_import(module, lang)
         if target and target in _FORBIDDEN.get(layer, set()):
             out.append(_finding("architecture", name, line, "CA-DEP-001", "HIGH",
-                                f"la capa {layer} importa de la capa {target}: {module}", "dependency_rule"))
-        elif layer in ("domain", "application") and any(module == f or module.startswith(f)
-                                                       for f in _FRAMEWORKS_IN_CORE[lang]):
+                                f"la capa {layer} importa de la capa {target}: {module}", "dependency_rule", module))
+        elif (layer in ("domain", "application")
+              and not (lang in ("KT", "JV") and layer == "application"
+                       and module in ("android.content.Context", "android.app.Application"))
+              and any(module == f or module.startswith(f) for f in _FRAMEWORKS_IN_CORE[lang])):
             out.append(_finding("architecture", name, line, "CA-FWK-001", "HIGH",
-                                f"la capa {layer} depende del framework {module}", "framework_in_core"))
+                                f"la capa {layer} depende del framework {module}", "framework_in_core", module))
     return out
 
 
@@ -358,7 +408,7 @@ def analyze_file(path: Path, name: str, source: str, touched: set[int] | None) -
         return _architecture(_python_imports(tree), name, lang, touched)
     if source == "clean_code":
         return [*_brace_clean_code(raw, name, lang, touched, test), *_commented_code(raw, name, touched)]
-    return _architecture(_brace_imports(raw), name, lang, touched)
+    return _architecture(_brace_imports(raw, lang), name, lang, touched)
 
 
 def analyze_diff_report(cwd: Path, base: str, source: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -372,11 +422,42 @@ def analyze_diff_report(cwd: Path, base: str, source: str) -> tuple[list[dict[st
         path = Path(cwd) / name
         if language_of(name) and path.is_file():
             analyzed_files.append(name)
-            if source == "architecture" and layer_of_path(name) is None:
+            if source == "architecture" and layer_of_path(name) is None and not _is_test(name):
                 unclassified_files.append(name)
             touched = {n for n, _ in diff.get(name, {"added": []})["added"]}
             findings.extend(analyze_file(path, name, source, touched))
     return findings, {"analyzed_files": analyzed_files, "unclassified_files": unclassified_files}
+
+
+def analyze_base_report(cwd: Path, base: str, files: list[str], source: str) -> list[dict[str, Any]]:
+    """Analiza la versión base de los ficheros tocados, para identificar deuda preexistente."""
+    findings: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="devtools-quality-baseline-") as temporary:
+        for index, name in enumerate(files):
+            if not language_of(name):
+                continue
+            result = subprocess.run(["git", "show", f"{base}:{name}"], cwd=cwd, capture_output=True)
+            if result.returncode:
+                continue
+            snapshot = Path(temporary) / f"{index}{Path(name).suffix}"
+            snapshot.write_bytes(result.stdout)
+            findings.extend(analyze_file(snapshot, name, source, None))
+    return findings
+
+
+def mark_baseline_findings(findings: list[dict[str, Any]], baseline: list[dict[str, Any]]) -> None:
+    """Grandfather exact preexisting findings only when their measured value did not worsen."""
+    by_key = {finding["baseline_key"]: finding for finding in baseline if finding.get("baseline_key")}
+    for finding in findings:
+        previous = by_key.get(finding.get("baseline_key"))
+        if previous is None:
+            continue
+        old_metric, new_metric = previous.get("metric"), finding.get("metric")
+        if old_metric is None or new_metric is None or new_metric <= old_metric:
+            finding["legacy_baseline"] = True
+        else:
+            finding["baseline_metric"] = old_metric
+            finding["baseline_regression"] = True
 
 
 def analyze_diff(cwd: Path, base: str, source: str) -> list[dict[str, Any]]:

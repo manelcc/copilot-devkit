@@ -331,10 +331,16 @@ def sync(manifest_path: str | None, dry_run: bool, force: bool, add_new: bool) -
                         click.echo(f"  [SKIP] Conservando '{dest_path}'")
                         continue
 
+            if dest_path.is_symlink() and dest_path.resolve() == source_path.resolve():
+                click.echo(f"  [OK] '{dest_path}' ya enlaza a la fuente (symlink): siempre actualizado")
+                continue
+
             if dry_run:
                 click.echo(f"  [DRY-RUN] Copiaría: '{source_path}' → '{dest_path}'")
             else:
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
+                if dest_path.is_symlink():
+                    dest_path.unlink()
                 if source_path.is_dir():
                     if dest_path.exists():
                         shutil.rmtree(dest_path)

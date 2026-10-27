@@ -5,7 +5,7 @@
 | Rama | `<branch>` |
 | Scope | `<working-tree|commits|paths>` |
 | Fecha | `<YYYY-MM-DD>` |
-| Lenguaje | `<Kotlin|Java|Swift|Python|Mixed>` |
+| Lenguaje | `<Kotlin|Java|Swift|Python|TypeScript|Mixed>` |
 | Ficheros analizados | `<N>` |
 | Hallazgos totales | `<N>` |
 
@@ -132,6 +132,14 @@ Campos obligatorios por hallazgo:
 | LEGACY HIGH | `<DEUDA|PASS>` | `<detail>` |
 
 **Veredicto Legacy Gate:** `<no bloquea por si solo / bloquea por riesgo critico justificado>`
+
+## Baseline legacy y excepciones aprobadas (obligatorio en runs)
+
+| Finding ID | Severidad | Estado | Justificacion | Aprobador | Approval ID | Caduca | Baseline -> actual |
+|---|---|---|---|---|---|---|---|
+| `<F-id|n/a>` | `<HIGH|MEDIUM|n/a>` | `<legacy sin regresion|excepcion aprobada|n/a>` | `<justification|n/a>` | `<user|n/a>` | `<ap-id|n/a>` | `<timestamp|n/a>` | `<metricas base -> actual|n/a>` |
+
+Los findings aceptados permanecen abiertos y visibles. No presentar una excepción como resolución ni omitirla del veredicto.
 
 ---
 

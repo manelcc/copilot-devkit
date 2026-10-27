@@ -1,7 +1,7 @@
 ---
 name: devkit-clean-architecture-quality
 description: >
-  Auditoria de calidad de arquitectura limpia y codigo para Java, Kotlin, Swift y Python
+  Auditoria de calidad de arquitectura limpia y codigo para Java, Kotlin, Swift, Python y TypeScript
   con hallazgos basados en evidencia, priorizados por severidad y plan de remediacion accionable.
 triggers:
   - "audita clean architecture"
@@ -25,7 +25,7 @@ See [references/overview.md](references/overview.md) for the full workflow.
 Generar un informe de calidad auditable con evidencia verificable, impacto y remediacion priorizada.
 
 ## When to use
-- El usuario pide auditoria de arquitectura y calidad en Java, Kotlin, Swift o Python.
+- El usuario pide auditoria de arquitectura y calidad en Java, Kotlin, Swift, Python o TypeScript.
 - Se necesita priorizar hallazgos por severidad con evidencia objetiva.
 - El equipo requiere quick wins y plan de remediacion 7/30 dias.
 
@@ -58,7 +58,7 @@ Generar un informe de calidad auditable con evidencia verificable, impacto y rem
 
 ## Steps
 1. Definir scope y focus.
-2. Detectar lenguajes presentes en el scope (Java/Kotlin/Swift/Python).
+2. Detectar lenguajes presentes en el scope (Java/Kotlin/Swift/Python/TypeScript).
 3. Validar ficheros de reglas obligatorios de cada lenguaje detectado.
 4. Cargar solo las reglas del lenguaje del fichero analizado.
 5. Delimitar alcance obligatorio al diff de branch contra `origin/develop` (working tree + commits de rama).
@@ -114,6 +114,10 @@ Generar un informe de calidad auditable con evidencia verificable, impacto y rem
 - `skills/global/devkit-clean-architecture-quality/references/rules/python-rules-high.md`
 - `skills/global/devkit-clean-architecture-quality/references/rules/python-rules-medium.md`
 - `skills/global/devkit-clean-architecture-quality/references/rules/python-rules-low.md`
+- `skills/global/devkit-clean-architecture-quality/references/rules/typescript-rules-critical.md`
+- `skills/global/devkit-clean-architecture-quality/references/rules/typescript-rules-high.md`
+- `skills/global/devkit-clean-architecture-quality/references/rules/typescript-rules-medium.md`
+- `skills/global/devkit-clean-architecture-quality/references/rules/typescript-rules-low.md`
 
 Si falta algun fichero obligatorio, detener y devolver exactamente:
 `No existen los ficheros obligatorios de reglas en skills/global/devkit-clean-architecture-quality/references/rules. Contacten con el equipo de Bankinter DevTools.`
@@ -127,6 +131,7 @@ Si falta algun fichero obligatorio, detener y devolver exactamente:
 - Map CRITICAL to HIGH. Do not include code snippets containing secrets.
 - The runtime analyzes the diff again during `findings check`; it reports analyzed files and static findings, but this semantic architecture review remains mandatory. Each check appends a snapshot to `.devkit/runs/<run>/artifacts/quality/architecture-iterations.json` and a readable timeline to `architecture-iterations.md`. Do not overwrite or delete these history artifacts. The project report may be updated, but this run history must retain every iteration.
 - The runtime consumes this file with `devtools findings check <run> .devkit/runs/<run>/artifacts/quality/architecture-findings.json --source architecture --evidence`; it stores gate evidence under `.devkit/runs/<run>/artifacts/gates/`.
+- In an agentic run, reflect the gate artifact's `legacy_baseline` and `approved_exceptions` in the Markdown report. Keep accepted findings visible and open; include exception justification, approver, approval ID, and expiry. Never infer approval from report text or mark a waived finding `resolved`.
 - For standalone audits without an agentic run, write the Markdown report only.
 
 ## Expected outputs

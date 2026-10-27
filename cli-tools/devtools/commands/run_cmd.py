@@ -283,6 +283,29 @@ def checkpoint_cmd(ctx: click.Context, run_id: str, result_path: str, as_json: b
     _emit(data, as_json, f"Checkpoint {data['checkpoint']} aceptado. Run {state.status}; ahora en {state.current_state}")
 
 
+@run.command("rework")
+@click.argument("run_id", required=False)
+@click.option("--reason", required=True, help="Defectos o fixes que hay que resolver en DEV (sin secretos).")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def rework_cmd(ctx: click.Context, run_id: str | None, reason: str, as_json: bool) -> None:
+    """Devuelve el run de QA a DEV.IMPLEMENT para corregir fallos; después se repiten DEV.GATES y QA."""
+    service = _service(ctx)
+    try:
+        target = _resolve_run_id(service, run_id)
+        state = service.get(target)
+        if state.current_state not in machine.REWORK_SOURCES:
+            raise click.ClickException(
+                f"solo se vuelve a DEV desde {', '.join(machine.REWORK_SOURCES)} (el run está en {state.current_state})")
+        payload = {"run_id": target, "state": state.current_state, "status": "failed", "summary": reason,
+                   "next_state": machine.REWORK_TARGET, "resume_hint": "corrige en DEV y repite DEV.GATES"}
+        state = service.checkpoint(target, payload, load_settings(ctx.obj["project_dir"]).protected_branches)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    _emit({"run_id": state.run_id, "status": state.status, "current_state": state.current_state}, as_json,
+          f"Run {state.run_id} devuelto a {state.current_state}; repite DEV.GATES y vuelve a QA tras corregir.")
+
+
 def _cleanup_workspace(ctx: click.Context, run_id: str) -> None:
     from devtools.runtime.workspace import Workspace
     from devtools.runtime.devicerunner import cleanup_pending

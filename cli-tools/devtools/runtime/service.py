@@ -300,6 +300,38 @@ class RunService:
             self.store.append_event(run_id, self._event(state, "backlog_transition_verified", transition=transition))
             return state
 
+    def record_local_backlog_transition(
+        self, run_id: str, work_item_id: str, source_file: str, validated_by: str, content_hash: str,
+    ) -> RunState:
+        """Persists a local Markdown backlog status verified from its front matter."""
+        normalized_id = work_item_id.removeprefix("US-").lstrip("#")
+        if not source_file.strip() or not validated_by.strip() or not content_hash.strip():
+            raise ValidationError(["el respaldo del backlog local está incompleto"])
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            expected_id = state.work_item_id.removeprefix("US-").lstrip("#")
+            if state.status != RUN_ACTIVE or state.current_state != "INIT.WORK_ITEM":
+                raise TransitionError(["la US solo se registra como IN-PROGRESS durante INIT.WORK_ITEM"])
+            if normalized_id != expected_id:
+                raise ValidationError(["la US del backlog local no coincide con la US del run"])
+            transition = {
+                "provider": "local",
+                "work_item_id": normalized_id,
+                "state": "IN-PROGRESS",
+                "verification": "local_file",
+                "source_file": source_file,
+                "validated_by": validated_by,
+                "content_hash": content_hash,
+                "verified": True,
+                "verified_at": self._now(),
+            }
+            state.backlog_transition = transition
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(run_id, self._event(state, "backlog_transition_verified", transition=transition))
+            return state
+
     def record_backlog_user_confirmation(self, run_id: str, work_item_id: str) -> RunState:
         """Persists an explicit user attestation when GitLab cannot be reached."""
         normalized_id = work_item_id.removeprefix("US-").lstrip("#")
@@ -463,11 +495,24 @@ class RunService:
             state.loops[target] = loops + 1
             state.current_state = target
             state.attempt = 0
+            if origin in machine.REWORK_SOURCES and target == machine.REWORK_TARGET:
+                self._invalidate_dev_gates(state, result.summary)
             return
         state.attempt += 1
         if state.attempt >= state.max_attempts:
             self._block(state, origin, now, "max_attempts_exceeded",
                         f"se alcanzó el máximo de {state.max_attempts} intentos en {origin}")
+
+    @staticmethod
+    def _invalidate_dev_gates(state: RunState, reason: str) -> None:
+        """Los gates de DEV dejan de valer tras el fix: hay que repetirlos antes de volver a QA."""
+        stale = sorted(g for g, info in state.gates.items() if str(info.get("state", "")).startswith("DEV."))
+        for gate_id in stale:
+            state.gates[gate_id]["stale"] = True
+        state.stale_gates = sorted(set(state.stale_gates) | set(stale))
+        current = state.requirements.get(DEV_GATES, [])
+        state.requirements[DEV_GATES] = list(dict.fromkeys([*current, *machine.DEFAULT_REQUIREMENTS[DEV_GATES]]))
+        state.pending_items = [f"corregir en DEV los defectos hallados en QA: {reason}", *state.pending_items]
 
     @staticmethod
     def _block(state: RunState, origin: str, now: str, code: str, description: str) -> None:

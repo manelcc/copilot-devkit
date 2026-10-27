@@ -70,6 +70,37 @@ def test_dependency_names_containing_secret_keywords_are_not_flagged(text):
     assert find_secrets(text) == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "val password = request.password",
+        "password = getPasswordFromVault()",
+        "token = tokenProvider.currentToken",
+        "const passwordError = 'login.password.error'",
+        "password_error_message = invalid_password_message",
+        'passwordField = "inputPassword"',
+        'password: "changeme123"',
+        "api_key_header = X-Api-Key-Header",
+        "if (password == confirmPassword) {",
+        'val secret = "aaaaaaaaaaaa"',
+        'tokenUrl = "https://example.com/oauth/token"',
+    ],
+)
+def test_code_expressions_and_metadata_are_not_flagged(text):
+    assert find_secrets(text, "src/Login.kt") == []
+
+
+def test_unquoted_values_count_only_in_config_files():
+    assert find_secrets("storePassword=Abc12345!", "gradle.properties")
+    assert find_secrets("val storePassword = Abc12345!", "Build.kt") == []
+    assert find_secrets('val storePassword = "Abc12345!"', "Build.kt")
+
+
+def test_generic_credentials_are_ignored_in_tests_but_provider_formats_are_not():
+    assert find_secrets('password = "hunter2hunter2"', "src/test/LoginTest.kt") == []
+    assert find_secrets(f"key={AWS}", "src/test/LoginTest.kt")
+
+
 def test_findings_report_the_line_but_never_the_value():
     findings = find_secrets(f"uno\ndos\nkey={AWS}\n")
     assert findings and findings[0].line == 3

@@ -40,7 +40,11 @@ Implementar el plan aprobado con diff mínimo, tests en la capa adecuada y gates
 | clean_code | `devkit-clean-code-guardian` | `findings.json` con severidad |
 | diff_review | Revisión de riesgos, dead code, accesibilidad | Hallazgos clasificados |
 
-Reglas heredadas: HIGH y MEDIUM bloquean; LOW/smell → decisión del desarrollador (D.5) registrada en estado (`fix|accept_debt|ignore+justificación`).
+Política de findings: HIGH/MEDIUM nuevos o agravados bloquean; LOW/smell requieren decisión D.5 (`fix|accept_debt|ignore+justificación`). El analizador puede grandfather findings estáticos del `base` del run solo si el mismo hallazgo continúa sin empeorar. Esta clasificación no rebaja severidad y no se puede declarar desde el informe.
+
+Una excepción aprobada puede desbloquear un HIGH/MEDIUM exacto durante un máximo de 168 horas. Solicitarla con `devtools decision request-exception <run> <finding-id> --justification "..."`; una persona debe concederla interactivamente con `devtools run approve <run> <approval-id>` y luego registrarla con `devtools decision apply-exception <run> <finding-id> <approval-id>`. La excepción queda en `decisions.json`, el artefacto del gate y el historial Markdown junto con justificación, aprobador, ID de aprobación y caducidad. El finding sigue abierto; al caducar vuelve a bloquear. El `no_quality_relaxation` no cambia y sigue prohibiendo reducir severidades/umbrales, desactivar checks o introducir supresiones.
+
+`secrets_scan` admite excepciones independientes solo para falsos positivos verificados, nunca para secretos reales (que deben rotarse). Se identifican como `SEC-<hash>` ligado al contenido del fichero; `devtools secrets request-exception <run> <SEC-id> <rutas> --justification "..."` solicita aprobación humana, `devtools run grant` la concede y `devtools secrets apply-exception <run> <SEC-id> <approval-id> <rutas>` la registra con caducidad máxima de 168 horas. Repetir `devtools secrets scan --run-id <run> --evidence` genera evidencia nueva; solo se exceptúan los hallazgos exactos vigentes y la evidencia identifica cada excepción y su caducidad. Si cambia el fichero, el ID cambia y vuelve a bloquear.
 
 **Contrato de informes**: las skills de calidad escriben el informe Markdown con la plantilla oficial en `docs/quality/`. Durante un run, el JSON de hallazgos se guarda en `.devkit/runs/<run>/artifacts/quality/`; la evaluación/evidencia generada por `findings check` queda en `.devkit/runs/<run>/artifacts/gates/`. No se guardan JSON en `docs/quality/`. El parser de compatibilidad para informes Markdown antiguos se mantiene (ver 02 §7).
 
@@ -91,7 +95,7 @@ de DEV.GATES es solo diagnóstico/arranque rápido, no sustituye la verificació
 | WP-05.6 | Gate runner KMP/CMP por target | Idem |
 | WP-05.6b | Gate runner Python (pytest, lint/formato, cobertura) | Idem; mismo esquema de evidencia |
 | WP-05.7 | Gate `scope` y `no_quality_relaxation` | Test: relajar Detekt/umbral → denegado |
-| WP-05.8 | Flujo D.5 persistido en estado | Decisiones LOW/smell recuperables al reanudar |
+| WP-05.8 | Decisiones D.5 y excepciones aprobadas por finding | LOW/smell recuperables; HIGH/MEDIUM solo con aprobación ligada al run/finding y caducidad |
 | WP-05.9 | Bucle de corrección con diario de decisiones | Límite respetado; escalado con resumen |
 | WP-05.10 | Agente + skill; modo `runtime` en `devkit-development-lifecycle` | Evaluaciones 08 de DEV pasan |
 | WP-05.12 | Gate `device_smoke` y verificación en emulador por unidad de UI (Android, CLI `android`) | Evidencia con comandos y capturas; sin CLI se degrada y queda registrado |

@@ -25,7 +25,7 @@
     },
     "language": {
       "type": "string",
-      "enum": ["kotlin", "java", "python"]
+      "enum": ["kotlin", "java", "swift", "python", "typescript"]
     },
     "rule_count": {
       "type": "integer",
@@ -54,11 +54,11 @@
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^(CC-KT|CC-JV|CC-PY)-[0-9]{3}$"
+          "pattern": "^(CC-KT|CC-JV|CC-SW|CC-PY|CC-TS)-[0-9]{3}$"
         },
         "language": {
           "type": "string",
-          "enum": ["kotlin", "java", "python"]
+          "enum": ["kotlin", "java", "swift", "python", "typescript"]
         },
         "category": {
           "type": "string",

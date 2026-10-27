@@ -80,11 +80,20 @@ def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[st
             and transition.get("verification") == "user_confirmed"
             and transition.get("confirmed") is True
         )
-        if not (provider_verified or user_confirmed):
+        local_verified = (
+            transition.get("provider") == "local"
+            and transition.get("work_item_id") == expected_id
+            and transition.get("state") == "IN-PROGRESS"
+            and transition.get("verification") == "local_file"
+            and transition.get("verified") is True
+            and bool(transition.get("source_file"))
+            and bool(transition.get("validated_by"))
+            and bool(transition.get("content_hash"))
+        )
+        if not (provider_verified or user_confirmed or local_verified):
             problems.append(
                 "falta confirmación válida de que esta US está en IN-PROGRESS; "
-                "verifica con `devtools backlog start` o solicita confirmación explícita al usuario "
-                "y registra `devtools backlog confirm`"
+                "verifica el estado en el proveedor configurado o registra la evidencia del backlog local"
             )
     if state.current_state == "INT.MERGE":
         merge = state.merge_result or {}
@@ -98,7 +107,8 @@ def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[st
                 "falta evidencia remota de que la MR/PR de esta rama quedó fusionada tras aprobación del usuario"
             )
         transition = state.backlog_transition or {}
-        if transition.get("verified") is True and (state.backlog_testing or {}).get("verified") is not True:
+        if (transition.get("provider") == "gitlab" and transition.get("verified") is True
+                and (state.backlog_testing or {}).get("verified") is not True):
             problems.append(
                 "la MR/PR está fusionada pero la US sigue en IN-PROGRESS en GitLab: "
                 "ejecuta `devtools backlog testing <US> --run-id <run>` para moverla a TESTING"

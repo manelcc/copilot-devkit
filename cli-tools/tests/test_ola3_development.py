@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -152,6 +154,45 @@ def test_decisions_require_justification_and_unblock(tmp_path: Path) -> None:
         store.record("F-1", "ignore", "corto")
     store.record("F-1", "accept_debt", "deuda aceptada por el equipo")
     assert evaluate_findings(data, store.load())["passed"]
+
+
+def test_high_medium_exception_requires_valid_expiring_approval(tmp_path: Path) -> None:
+    finding = {"id": "F-HIGH", "severity": "HIGH", "status": "open"}
+    data = {"findings": [finding]}
+    store = DecisionStore(tmp_path)
+    exception = {"justification": "SDK heredado requiere Context global", "approved_by": "reviewer",
+                 "approval_id": "ap-0001", "approved_at": datetime.now(timezone.utc).isoformat(),
+                 "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+    store.record_exception("F-HIGH", exception)
+
+    active = evaluate_findings(data, {}, store.load_exceptions())
+    assert active["passed"] and active["approved_exceptions"][0]["approved_by"] == "reviewer"
+
+    expired = evaluate_findings(data, {}, store.load_exceptions(),
+                                now=datetime.now(timezone.utc) + timedelta(hours=2))
+    assert not expired["passed"]
+    assert expired["blocking"] == ["F-HIGH"]
+    assert expired["expired_exceptions"] == ["F-HIGH"]
+
+
+def test_preexisting_high_finding_does_not_block_without_closing_it() -> None:
+    data = {"findings": [{"id": "F-LEGACY", "severity": "HIGH", "status": "open",
+                          "origin": "analyzer", "legacy_baseline": True}]}
+
+    outcome = evaluate_findings(data, {})
+
+    assert outcome["passed"]
+    assert outcome["legacy_baseline"] == ["F-LEGACY"]
+
+
+def test_manual_finding_cannot_claim_legacy_baseline() -> None:
+    data = {"findings": [{"id": "F-MANUAL", "severity": "HIGH", "status": "open",
+                          "origin": "manual", "legacy_baseline": True}]}
+
+    outcome = evaluate_findings(data, {})
+
+    assert not outcome["passed"]
+    assert outcome["blocking"] == ["F-MANUAL"]
 
 
 def test_finding_key_is_line_independent() -> None:
@@ -348,6 +389,35 @@ def test_cli_findings_check(repo: Path) -> None:
     assert_valid_evidence(result.output)
 
 
+def test_high_finding_exception_requires_run_approval_and_is_persisted(repo: Path) -> None:
+    from devtools.runtime.git import GitPort
+    from devtools.runtime.service import RunService
+    from devtools.runtime.store import FileStateStore
+
+    started = CliRunner().invoke(main, ["run", "--project-dir", str(repo), "start", "--us", "US-88", "--json"])
+    assert started.exit_code == 0, started.output
+    run_id = json.loads(started.output)["run_id"]
+    finding = {"id": "F-ARCH-HIGH", "severity": "HIGH", "status": "open", "file": "app/usecase/X.kt",
+               "rule": "CA-FWK-001", "message": "framework dependency"}
+    history_path = repo / ".devkit" / "runs" / run_id / "artifacts" / "quality" / "architecture-iterations.json"
+    history_path.parent.mkdir(parents=True)
+    history_path.write_text(json.dumps({"schema_version": 1, "source": "architecture", "iterations": [
+        {"findings": [finding]}]}))
+
+    requested = cli(repo, "decision", "request-exception", run_id, "F-ARCH-HIGH", "--justification",
+                    "SDK legacy contract cannot be migrated in this story")
+    assert requested.exit_code == 0, requested.output
+    approval_id = re.search(r"Aprobación (ap-\d+)", requested.output).group(1)
+    service = RunService(FileStateStore(repo / ".devkit" / "runs"), git=GitPort(repo))
+    service.decide_approval(run_id, approval_id, True, {"user": "quality-reviewer", "interactive": True})
+
+    applied = cli(repo, "decision", "apply-exception", run_id, "F-ARCH-HIGH", approval_id)
+    assert applied.exit_code == 0, applied.output
+    stored = DecisionStore(repo / ".devkit" / "runs" / run_id).load_exceptions()["F-ARCH-HIGH"]
+    assert stored["approved_by"] == "quality-reviewer"
+    assert stored["approval_id"] == approval_id
+
+
 def test_cli_workspace_roundtrip(repo: Path) -> None:
     assert cli(repo, "workspace", "create", "run-one").exit_code == 0
     assert (repo / ".devkit/runs/run-one/worktree").is_dir()
@@ -428,3 +498,76 @@ def test_secrets_and_devkit_policy_are_never_unlockable(repo: Path) -> None:
     assert report["unlockable"] == [] and not report["passed"]
     everything = frozenset({protected_write_hash("r1", [".env", ".devkit/policies/access.rules"])})
     assert not check_scope(repo, "HEAD", ["**", "*"], AccessRules(repo, ""), run_id="r1", approved_hashes=everything)["passed"]
+
+
+def _secrets(repo: Path, *args: str):
+    return CliRunner().invoke(main, ["secrets", "--project-dir", str(repo), *args])
+
+
+def _secret_setup(repo: Path):
+    from devtools.runtime.git import GitPort
+    from devtools.runtime.service import RunService
+    from devtools.runtime.store import FileStateStore
+
+    started = CliRunner().invoke(main, ["run", "--project-dir", str(repo), "start", "--us", "US-89", "--json"])
+    run_id = json.loads(started.output)["run_id"]
+    secret = "AKIA" + "ABCDEFGHIJKLMNOP"
+    (repo / "legacy.txt").write_text(f"key={secret}\n")
+    failed = _secrets(repo, "scan", "legacy.txt", "--run-id", run_id)
+    assert failed.exit_code == 1 and secret not in failed.output
+    finding_id = re.search(r"\[(SEC-[0-9a-f]+)\]", failed.output).group(1)
+    service = RunService(FileStateStore(repo / ".devkit" / "runs"), git=GitPort(repo))
+    return run_id, finding_id, service, secret
+
+
+def _request(repo: Path, run_id: str, finding_id: str):
+    requested = _secrets(repo, "request-exception", run_id, finding_id, "legacy.txt",
+                         "--justification", "verified fixture, not a real credential")
+    assert requested.exit_code == 0, requested.output
+    return re.search(r"Aprobación (ap-\d+)", requested.output).group(1)
+
+
+def test_secrets_exception_needs_human_grant_and_passes_scan(repo: Path) -> None:
+    run_id, finding_id, service, secret = _secret_setup(repo)
+    approval_id = _request(repo, run_id, finding_id)
+    pending = _secrets(repo, "apply-exception", run_id, finding_id, approval_id, "legacy.txt")
+    assert pending.exit_code != 0 and not (repo / ".devkit/runs" / run_id / "secrets-exceptions.json").exists()
+    service.decide_approval(run_id, approval_id, True, {"user": "sec-reviewer", "interactive": True})
+    applied = _secrets(repo, "apply-exception", run_id, finding_id, approval_id, "legacy.txt")
+    assert applied.exit_code == 0, applied.output
+    assert _secrets(repo, "scan", "legacy.txt").exit_code == 1  # sin --run-id no se aplica
+    ok = _secrets(repo, "scan", "legacy.txt", "--run-id", run_id, "--evidence")
+    evidence = json.loads(ok.output)
+    assert ok.exit_code == 0 and evidence["status"] == "passed" and secret not in ok.output
+    assert "1 con excepción aprobada" in evidence["summary"]
+    assert finding_id in evidence["summary"]
+
+
+def test_secrets_exception_does_not_survive_file_change_or_cover_new_findings(repo: Path) -> None:
+    run_id, finding_id, service, _ = _secret_setup(repo)
+    approval_id = _request(repo, run_id, finding_id)
+    service.decide_approval(run_id, approval_id, True, {"user": "sec-reviewer", "interactive": True})
+    assert _secrets(repo, "apply-exception", run_id, finding_id, approval_id, "legacy.txt").exit_code == 0
+    (repo / "legacy.txt").write_text("# edited\nkey=" + "AKIA" + "ABCDEFGHIJKLMNOP\n")
+    assert _secrets(repo, "scan", "legacy.txt", "--run-id", run_id).exit_code == 1
+    (repo / "legacy.txt").write_text("key=" + "AKIA" + "ABCDEFGHIJKLMNOP\n")
+    (repo / "other.txt").write_text("t=" + "glpat-" + "a1B2c3D4e5F6g7H8i9J0\n")
+    assert _secrets(repo, "scan", "legacy.txt", "other.txt", "--run-id", run_id).exit_code == 1
+
+
+def test_secrets_exception_expires_and_rejects_other_actions(repo: Path) -> None:
+    run_id, finding_id, service, _ = _secret_setup(repo)
+    approval_id = _request(repo, run_id, finding_id)
+    service.decide_approval(run_id, approval_id, True, {"user": "sec-reviewer", "interactive": True})
+    assert _secrets(repo, "apply-exception", run_id, finding_id, approval_id, "legacy.txt").exit_code == 0
+    path = repo / ".devkit/runs" / run_id / "secrets-exceptions.json"
+    data = json.loads(path.read_text())
+    data[finding_id]["expires_at"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    path.write_text(json.dumps(data))
+    assert _secrets(repo, "scan", "legacy.txt", "--run-id", run_id).exit_code == 1
+    other = service.request_approval(run_id, "plan_approval", "sha256:" + "0" * 64, "x")
+    service.decide_approval(run_id, other["id"], True, {"user": "u", "interactive": True})
+    assert _secrets(repo, "apply-exception", run_id, finding_id, other["id"], "legacy.txt").exit_code != 0
+    too_long = _secrets(repo, "request-exception", run_id, finding_id, "legacy.txt",
+                        "--justification", "verified fixture, not real", "--ttl-hours", "169")
+    assert too_long.exit_code != 0

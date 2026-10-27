@@ -1,7 +1,7 @@
 ---
 name: devkit-clean-code-guardian
 description: >
-  Review and remediate Clean Code violations across Kotlin, Java, Swift and Python files.
+  Review and remediate Clean Code violations across Kotlin, Java, Swift, Python and TypeScript files.
   Detect oversized classes, long functions, deep nesting, magic numbers,
   weak naming and SRP violations. Can optionally run a static checker script.
 triggers:
@@ -20,12 +20,14 @@ applyTo:
   - "**/*.java"
   - "**/*.swift"
   - "**/*.py"
+  - "**/*.ts"
+  - "**/*.tsx"
 ---
 
 # Clean Code Guardian
 
 ## Purpose
-Apply hybrid Clean Code rules (base + language-specific catalog) to detect and fix maintainability issues in Kotlin, Java, Swift and Python code.
+Apply hybrid Clean Code rules (base + language-specific catalog) to detect and fix maintainability issues in Kotlin, Java, Swift, Python and TypeScript code.
 
 ## When to use
 - User asks for a Clean Code review or refactor.
@@ -40,7 +42,7 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
 - Security-only audits.
 
 ## Inputs
-- Target source file(s): `.kt`, `.java`, `.swift`, `.py`.
+- Target source file(s): `.kt`, `.java`, `.swift`, `.py`, `.ts`, `.tsx`.
 - Optional domain context and expected class responsibility.
 
 ## Scope policy (mandatory)
@@ -67,6 +69,7 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
    - `references/catalog/clean-code-java-rules.json`
    - `references/catalog/clean-code-swift-rules.json`
    - `references/catalog/clean-code-python-rules.json`
+   - `references/catalog/clean-code-typescript-rules.json`
 3. Restrict analysis scope to branch diff against `origin/develop` (working tree + branch commits).
 4. Load mandatory clean code template from COPILOT path.
 5. Run static script when useful (especially Kotlin):
@@ -112,6 +115,7 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
 - Map CRITICAL to HIGH. Do not include code snippets containing secrets.
 - The runtime analyzes the diff again during `findings check`; it reports analyzed files and static findings, but the semantic review above remains mandatory. Each check appends a snapshot to `.devkit/runs/<run>/artifacts/quality/clean_code-iterations.json` and a readable timeline to `clean_code-iterations.md`. Do not overwrite or delete these history artifacts. The daily report may be updated, but this run history must retain every iteration.
 - The runtime consumes this file with `devtools findings check <run> .devkit/runs/<run>/artifacts/quality/clean-code-findings.json --source clean_code --evidence`; it stores gate evidence under `.devkit/runs/<run>/artifacts/gates/`.
+- In an agentic run, reflect the gate artifact's `legacy_baseline` and `approved_exceptions` in the Markdown report. Keep accepted findings visible and open; include exception justification, approver, approval ID, and expiry. Never infer approval from report text or mark a waived finding `resolved`.
 - For standalone audits without an agentic run, write the Markdown report only.
 
 ## Expected outputs
@@ -122,7 +126,8 @@ Apply hybrid Clean Code rules (base + language-specific catalog) to detect and f
 - File `docs/quality/clean-code-<YYYY-MM-DD>.md` written in the analyzed project.
 
 ## Validation
-- Confirm catalogs exist for Kotlin, Java, Swift and Python.
+- Confirm catalogs exist for Kotlin, Java, Swift, Python and TypeScript.
+- Confirm the TypeScript catalog validates against `clean-code-rule.schema.json`.
 - Confirm script is executable on macOS bash 3.2+.
 - Re-run local build/tests for touched modules.
 

@@ -9,6 +9,7 @@ flowchart TD
     C --> C1{Lenguaje del fichero}
     C1 -- Kotlin --> C2[Activa rules.md +\nclean-code-kotlin-rules.json]
     C1 -- Java --> C3[Activa rules.md +\nclean-code-java-rules.json]
+    C1 -- TypeScript --> C4[Activa rules.md +\nclean-code-typescript-rules.json]
     C2 --> D[Valida y carga template oficial de COPILOT]
     C3 --> D
     D --> D1{Template accesible}
@@ -34,6 +35,7 @@ flowchart TD
 | Deteccion de lenguaje | Se selecciona catalogo JSON por extension del fichero. |
 | Reglas | Se aplican siempre rules.md + catalogo del lenguaje activo. |
 | No mezcla | Un fichero Kotlin no usa reglas Java y viceversa. |
+| TypeScript | `.ts` y `.tsx` usan exclusivamente el catálogo TypeScript. |
 | Reporte | Cada hallazgo se informa con id de regla, linea y sugerencia. |
 | Template | Se usa obligatoriamente `assets/report-template-clean-code.md`. |
 | Validacion | Se recomienda validar con build/test del modulo afectado. |

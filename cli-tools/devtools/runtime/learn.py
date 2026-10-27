@@ -270,12 +270,44 @@ def validate_skill_draft(skill_dir: Path, kind: str) -> list[str]:
     return problems
 
 
-def check_skill_drafts(proposals_dir: Path, items: list[dict[str, Any]]) -> list[str]:
-    """Toda clasificación de skill aceptable tiene su borrador validado en `skill-proposals/`."""
+PROJECT_SKILLS_DIR = ".github/skills"
+
+
+def project_skill_path(name: str) -> str:
+    return f"{PROJECT_SKILLS_DIR}/{name}"
+
+
+def install_project_skill(proposals_dir: Path, work_dir: Path, name: str) -> Path:
+    """Copia el borrador validado a `.github/skills/<name>/` del worktree para que viaje en el MR."""
+    source = Path(proposals_dir) / name
+    problems = validate_skill_draft(source, "project-skill")
+    if problems:
+        raise ValidationError(problems)
+    target = Path(work_dir) / project_skill_path(name)
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(source, target)
+    return target
+
+
+def check_skill_drafts(proposals_dir: Path, items: list[dict[str, Any]], work_dir: Path | None = None,
+                       changed: list[str] | None = None) -> list[str]:
+    """Toda skill clasificada tiene su borrador validado; las de proyecto además están instaladas en el diff del run."""
     problems: list[str] = []
+    changed_set = set(changed or [])
     for item in items:
-        if item.get("type") in SKILL_TYPES:
-            problems += validate_skill_draft(Path(proposals_dir) / str(item["target"]), str(item["type"]))
+        if item.get("type") not in SKILL_TYPES:
+            continue
+        name = str(item["target"])
+        problems += validate_skill_draft(Path(proposals_dir) / name, str(item["type"]))
+        if item["type"] != "project-skill" or work_dir is None:
+            continue
+        installed = project_skill_path(name)
+        if not (Path(work_dir) / installed / "SKILL.md").is_file():
+            problems.append(f"{name}: la project-skill no está instalada en {installed}/ "
+                            "(ejecuta `devtools learn skills-install`)")
+        elif not any(f == installed or f.startswith(installed + "/") for f in changed_set):
+            problems.append(f"{name}: la project-skill instalada no figura en el diff del run")
     return problems
 
 

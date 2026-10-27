@@ -32,9 +32,14 @@ LEARN_ENTRY = "LEARN.HARVEST"
 QA_SKIP_TARGET = LEARN_ENTRY
 QA_SKIP_TARGETS = (QA_SKIP_TARGET,)
 QA_INT_ADOPTION = "INT.COMMIT"
+# Los defectos hallados en QA vuelven a DEV (fix/bug) y de ahí se repite DEV.GATES -> DEV.READY -> QA.
+REWORK_TARGET = "DEV.IMPLEMENT"
+REWORK_SOURCES = ("QA.EXECUTE", "QA.REGRESSION", "QA.READY")
 _OVERRIDES: dict[str, dict[str, tuple[str, ...]]] = {
     "DEV.READY": {"passed": ("QA.PLAN", QA_SKIP_TARGET)},
-    "QA.READY": {"passed": (LEARN_ENTRY,)},
+    "QA.EXECUTE": {"failed": (REWORK_TARGET,)},
+    "QA.REGRESSION": {"failed": (REWORK_TARGET,)},
+    "QA.READY": {"passed": (LEARN_ENTRY,), "failed": (REWORK_TARGET,)},
     "LEARN.READY": {"passed": ("INT.COMMIT",)},
     "INT.CI_MONITOR": {"passed": ("INT.MERGE",), "failed": ("INT.CI_REPAIR",)},
     "INT.CI_REPAIR": {"passed": ("INT.CI_MONITOR",)},

@@ -15,7 +15,9 @@ from devtools.runtime.errors import DevkitRuntimeError, TransitionError, Validat
 from devtools.runtime.git import GitPort
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
-from devtools.runtime.workitem import WorkItemUnavailable, load_gitlab_config, load_provider_environment
+from devtools.runtime.workitem import (
+    ManualWorkItemAdapter, WorkItemUnavailable, load_gitlab_config, load_provider_environment,
+)
 
 _project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),
                                default=Path("."), show_default=True)
@@ -150,6 +152,51 @@ def confirm_cmd(us_id: str, project_dir: Path, run_id: str, confirm_in_progress:
         f"sha256:{digest}", started, datetime.now(timezone.utc),
         f"El usuario confirmó que la US #{transition['work_item_id']} está en IN-PROGRESS; "
         "no verificado automáticamente por GitLab",
+    ), indent=2, ensure_ascii=False))
+
+
+@backlog.command("local-start")
+@click.argument("us_id")
+@_project_option
+@click.option("--run-id", required=True, help="Run activo durante INIT.WORK_ITEM.")
+@click.option("--manual-file", required=True, type=click.Path(dir_okay=False, path_type=Path),
+              help="Historia Markdown local con front matter y estado IN-PROGRESS.")
+@click.option("--evidence", "emit_evidence", is_flag=True, required=True,
+              help="Imprime evidencia JSON para el checkpoint.")
+def local_start_cmd(us_id: str, project_dir: Path, run_id: str, manual_file: Path,
+                    emit_evidence: bool) -> None:
+    """Registra estado IN-PROGRESS de una historia local tras verificar su front matter."""
+    started = datetime.now(timezone.utc)
+    root = project_dir.resolve()
+    path = manual_file if manual_file.is_absolute() else root / manual_file
+    try:
+        adapter = ManualWorkItemAdapter(path)
+        item = adapter.fetch(us_id.removeprefix("US-").lstrip("#"))
+        provenance = adapter.provenance()
+        if item.state.upper() != "IN-PROGRESS":
+            raise ValidationError([f"{path.name}: el estado debe ser IN-PROGRESS"])
+        service = RunService(FileStateStore(root / ".devkit" / "runs"), git=GitPort(root))
+        state = service.get(run_id)
+        expected_id = state.work_item_id.removeprefix("US-").lstrip("#")
+        if state.current_state != "INIT.WORK_ITEM":
+            raise TransitionError(["el cambio del backlog para el run solo se admite durante INIT.WORK_ITEM"])
+        if item.id != expected_id:
+            raise ValidationError(["la historia local no coincide con la US asociada al run"])
+        service.record_local_backlog_transition(
+            run_id, item.id, str(path), provenance["validated_by"], item.content_hash,
+        )
+    except WorkItemUnavailable as exc:
+        raise click.ClickException(f"BLOCKED: {exc}") from exc
+    except (DevkitRuntimeError, ValueError) as exc:
+        raise _fail(exc) if isinstance(exc, DevkitRuntimeError) else click.ClickException(f"id no válido: {us_id}") from exc
+
+    digest = hashlib.sha256(
+        f"local\0{item.id}\0{item.state}\0{item.content_hash}\0{provenance['validated_by']}".encode()
+    ).hexdigest()
+    click.echo(json.dumps(build_evidence(
+        "backlog_in_progress", True, "devtools backlog local-start",
+        f"sha256:{digest}", started, datetime.now(timezone.utc),
+        f"El backlog local confirma US-{item.id} en IN-PROGRESS; validado por {provenance['validated_by']}",
     ), indent=2, ensure_ascii=False))
 
 

@@ -5,7 +5,7 @@ description: >
   user stories, plans and prioritizes a full backlog with dependency awareness, and proposes
   smoke-test and E2E test suites once the backlog scope is known. Invoked by any devkit agent
   when User Story scope, backlog sequencing, or release test strategy needs expert attention.
-model: auto
+model: Claude Sonnet 5.5
 tools: vscode, execute, read, agent, edit, search, web, browser, todo
 handoffs:
   - label: "devkit-qa-testcase-agent"

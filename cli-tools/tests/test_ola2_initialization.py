@@ -55,17 +55,27 @@ def test_parse_acceptance_criteria() -> None:
 @pytest.mark.parametrize("explicit, branch, expected", [
     ("US-123", None, "123"), ("#45", None, "45"), ("7", "feature/us-7-login", "7"),
     (None, "feature/us-042-login", "042"), (None, "feat/123-algo", "123"),
+    ("4", "feature/us-001-web-bootstrap-angular", "4"),
 ])
 def test_resolve_work_item_id(explicit: str | None, branch: str | None, expected: str) -> None:
     assert resolve_work_item_id(explicit, branch)[0] == expected
 
 
 @pytest.mark.parametrize("explicit, branch", [
-    (None, None), (None, "develop"), ("US-1", "feature/us-2-x"), ("abc", None), (None, "feature/us-1-y-2-z"),
+    (None, None), (None, "develop"), ("abc", None), (None, "feature/us-1-y-2-z"),
 ])
 def test_resolve_work_item_id_rejects_ambiguity(explicit: str | None, branch: str | None) -> None:
     with pytest.raises(ValidationError):
         resolve_work_item_id(explicit, branch)
+
+
+def test_resolve_work_item_id_explicit_id_overrides_branch_key() -> None:
+    assert resolve_work_item_id("US-1", "feature/us-2-x") == ("1", "argumento")
+
+
+def test_resolve_work_item_id_rejects_conflicting_explicit_and_configured_ids() -> None:
+    with pytest.raises(ValidationError, match="fuentes de US en conflicto"):
+        resolve_work_item_id("US-1", None, "2")
 
 
 def write_env(root: Path, body: str, name: str = "default") -> None:

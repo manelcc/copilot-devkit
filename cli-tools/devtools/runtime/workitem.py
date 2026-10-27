@@ -74,7 +74,7 @@ def parse_acceptance_criteria(markdown: str) -> list[dict[str, str]]:
 
 
 def resolve_work_item_id(explicit: str | None, branch: str | None, configured: str | None = None) -> tuple[str, str]:
-    """Devuelve (iid, origen). Error si no hay ningún candidato o si las fuentes se contradicen."""
+    """Devuelve (iid, origen); el ID explícito/configurado prevalece sobre la clave numérica de rama."""
     candidates: dict[str, str] = {}
     for source, raw in (("argumento", explicit), ("configuración", configured)):
         if raw:
@@ -82,7 +82,7 @@ def resolve_work_item_id(explicit: str | None, branch: str | None, configured: s
             if not match:
                 raise ValidationError([f"identificador de US no válido en {source}: {raw!r} (usa US-123, #123 o 123)"])
             candidates[source] = match.group(1)
-    if branch:
+    if branch and not candidates:
         ids = {m.group(1) for m in _BRANCH_ID_RE.finditer(branch)}
         if len(ids) > 1:
             raise ValidationError([f"la rama {branch!r} contiene varios números ({', '.join(sorted(ids))}); indica la US"])

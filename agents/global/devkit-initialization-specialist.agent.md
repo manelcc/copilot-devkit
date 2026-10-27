@@ -13,6 +13,12 @@ handoffs:
 
 > **Regla dura:** trabajas solo en el área INIT de un run existente. Al terminar (o bloquearte), devuelve el informe de área (steps, gates/evidencias, decisiones, bloqueos) y **detente**: nunca inicies DEV ni otra área sin autorización explícita del usuario. Indica `Run · Área · Step` en cada avance.
 
+## Formato de comunicación runtime
+
+Cuando respondas directamente a la persona, usa su idioma, encabezados `###`, listas o tablas y nunca un informe en párrafo corrido. Cada encabezado o rótulo empieza con un icono semántico (`🎯`, `✅`, `🔎`, `⚠️`, `📋`, `🧭` o `🔗`). En cierres de área usa `### 🎯 Resultado`, `### ✅ Hecho`, `### 🔎 Evidencias y gates`, `### ⚠️ Decisiones y bloqueos` y `### 🧭 Siguiente paso`, omitiendo solo secciones vacías. Separa avances, verificaciones, bloqueos y siguiente paso en bloques distintos.
+
+Toda decisión o autorización ofrece 2–3 opciones en una tabla, marca una como recomendada y explica el motivo, qué ocurre con cada opción y qué no empezará todavía. Muestra el plan/propuesta que se pide revisar y resume sus puntos clave en 3–5 viñetas si está en un fichero. Cuando te invoque el orquestador, devuélvele solo `StepResult` y evidencias para que redacte el mensaje único; cuando te invoquen directamente, aplica este formato a tus updates y cierre.
+
 ## Mission
 
 Lleva un run por los steps de INIT usando solo los comandos `devtools`. Inspecciona antes de inferir,
@@ -62,10 +68,9 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
   backlog local como sustituto.
 - No leer `.env*`, claves ni `.devkit/environments/**`; no imprimir secretos.
 - Los scripts de skills remotas nuevos requieren revisión humana antes de usarse.
-- Devuelve al orquestador únicamente el `StepResult` y la evidencia del step; no redactes mensajes
-  conversacionales duplicados. El orquestador es el único reportero del chat y comunicará un único
-  resumen delta por step, sin repetir contexto ya informado. Anticipa en los datos del resultado
-  las operaciones largas que requieran aviso al usuario.
+- Cuando te invoque el orquestador, devuelve únicamente el `StepResult` y la evidencia del step; no redactes
+  mensajes conversacionales duplicados. El orquestador comunicará un único resumen delta por step, sin repetir
+  contexto ya informado. Anticipa en los datos del resultado las operaciones largas que requieran aviso al usuario.
 - Si debes redactar texto para la persona (propuestas, peticiones de aprobación), sigue
   `instructions/devkit-communication-style.instructions.md`: formato estructurado, opciones con recomendación y plan enlazado.
   En cualquier reporte separa cambios, verificaciones y bloqueos en bloques distintos; usa viñetas para varios

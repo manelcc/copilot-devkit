@@ -46,6 +46,16 @@ def test_learn_steps_require_their_evidence(svc, at_qa_ready):
         svc.checkpoint(at_qa_ready, result(at_qa_ready, "LEARN.HARVEST", gates=[]))
 
 
+def test_qa_failures_return_to_dev_and_invalidate_its_gates(svc, at_qa_ready):
+    assert machine.allowed_next("QA.READY", "failed") == ("DEV.IMPLEMENT",)
+    assert machine.allowed_next("QA.EXECUTE", "failed") == ("DEV.IMPLEMENT",)
+    state = svc.checkpoint(at_qa_ready, result(at_qa_ready, "QA.READY", status="failed", summary="bug en login"))
+    assert state.current_state == "DEV.IMPLEMENT" and state.status == "active"
+    assert "unit_tests" in state.stale_gates and "bug en login" in state.pending_items[0]
+    walk_to(svc, at_qa_ready, "DEV.READY")
+    assert svc.get(at_qa_ready).current_state == "DEV.READY"
+
+
 def test_qa_cannot_jump_over_learn(svc, at_qa_ready):
     assert machine.allowed_next("QA.READY", "passed") == ("LEARN.HARVEST",)
     assert machine.area_transition_hash("r", "QA.READY") == machine.area_transition_hash("r", "QA.READY", "LEARN.HARVEST")
@@ -162,6 +172,18 @@ def test_skill_draft_rejects_missing_sections_and_user_paths(tmp_path):
         "## Validation\nx\n", "ver /Users/alguien/f\n"))
     problems = learn.validate_skill_draft(folder, "platform-skill")
     assert any("Validation" in p for p in problems) and any("rutas absolutas" in p for p in problems)
+
+
+def test_project_skill_must_be_installed_in_the_run_diff(tmp_path):
+    proposals, work = tmp_path / "proposals", tmp_path / "work"
+    write_skill(proposals / "devkit-retry-backoff")
+    items = [{"type": "project-skill", "target": "devkit-retry-backoff"}]
+    assert any("no está instalada" in p for p in learn.check_skill_drafts(proposals, items, work, []))
+    installed = learn.install_project_skill(proposals, work, "devkit-retry-backoff")
+    assert (installed / "SKILL.md").is_file()
+    assert any("no figura en el diff" in p for p in learn.check_skill_drafts(proposals, items, work, []))
+    changed = [".github/skills/devkit-retry-backoff/SKILL.md"]
+    assert learn.check_skill_drafts(proposals, items, work, changed) == []
 
 
 def test_signals_group_changed_files():

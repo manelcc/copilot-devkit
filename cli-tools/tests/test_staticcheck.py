@@ -10,7 +10,7 @@ from click.testing import CliRunner
 
 from devtools.cli import main
 from devtools.runtime.findings import finding_key
-from devtools.runtime.staticcheck import analyze_diff
+from devtools.runtime.staticcheck import analyze_base_report, analyze_diff, mark_baseline_findings
 
 LONG_PY = "def validate_template(a, b, c, d, e):\n" + "".join(
     f"    x{i} = a + {i + 40}\n" for i in range(25)) + "    return x0\n"
@@ -31,6 +31,38 @@ LONG_KT = "class A {\n    fun big(a: Int, b: Int, c: Int, d: Int): Int {\n" + ""
 DOMAIN_PY = "from app.infrastructure.db import Session\nimport sqlalchemy\n\n\ndef f():\n    return Session\n"
 DOMAIN_KT = "package app.domain\n\nimport app.infrastructure.Repo\nimport io.ktor.server.Application\n\nclass U\n"
 DOMAIN_SW = "import UIKit\n\nstruct M {}\n"
+LONG_TS = """export function validateTemplate(value: string, mode: string, locale: string, retries: number): number {
+    const result = value.length + 42;
+    const first = value.length;
+    const second = first + value.length;
+    const third = second + value.length;
+    const fourth = third + value.length;
+    const fifth = fourth + value.length;
+    const sixth = fifth + value.length;
+    const seventh = sixth + value.length;
+    const eighth = seventh + value.length;
+    const ninth = eighth + value.length;
+    const tenth = ninth + value.length;
+    for (const item of value) {
+        if (item) {
+            while (retries > 0) {
+                if (mode) {
+                    retries -= 1;
+                }
+            }
+        }
+    }
+    return result;
+}
+"""
+DOMAIN_TS = """import { Injectable } from '@angular/core';
+import { Repository } from '../infrastructure/repository';
+import type { paths } from '../../shared/api/generated/middleware-api';
+
+export function loadUser(repository: Repository): void {
+    repository.load();
+}
+"""
 
 
 def git(repo: Path, *args: str) -> None:
@@ -61,7 +93,7 @@ def review(repo: Path, source: str, files: list[str]) -> dict[str, object]:
     }[source]
     if files:
         text = (repo / files[0]).read_text()
-        symbol_match = re.search(r"(?:def|class|fun|func)\s+(\w+)", text)
+        symbol_match = re.search(r"(?:def|class|fun|func|function)\s+(\w+)", text)
         symbol = symbol_match.group(1) if symbol_match else "f"
         anchor = f" {files[0]}:1 `{symbol}`"
     else:
@@ -85,6 +117,34 @@ def test_python_clean_code_violations_detected(repo: Path) -> None:
 def test_kotlin_clean_code_violations_detected(repo: Path) -> None:
     (repo / "A.kt").write_text(LONG_KT)
     assert {"CC-KT-008", "CC-KT-011", "CC-KT-010"} <= rules(repo, "clean_code")
+
+
+def test_typescript_clean_code_violations_detected(repo: Path) -> None:
+    (repo / "validate.ts").write_text(LONG_TS)
+    found = analyze_diff(repo, "HEAD", "clean_code")
+    assert {"CC-TS-002", "CC-TS-003", "CC-TS-008", "CC-TS-009"} <= {f["rule"] for f in found}
+
+
+def test_typescript_architecture_violations_detected(repo: Path) -> None:
+    path = repo / "src" / "domain" / "load-user.ts"
+    path.parent.mkdir(parents=True)
+    path.write_text(DOMAIN_TS)
+    found = analyze_diff(repo, "HEAD", "architecture")
+    assert {f["rule"] for f in found} == {"CA-DEP-001", "CA-FWK-001"}
+
+
+def test_typescript_file_extensions_are_classified(repo: Path) -> None:
+    from devtools.runtime.staticcheck import language_of
+
+    assert {language_of(name) for name in ("app.ts", "component.tsx", "worker.mts", "module.cts")} == {"TS"}
+
+
+def test_typescript_test_and_bootstrap_files_are_mapped(repo: Path) -> None:
+    from devtools.runtime.staticcheck import _is_test, layer_of_path
+
+    assert _is_test("e2e/smoke.spec.ts")
+    assert _is_test("playwright.config.ts")
+    assert layer_of_path("src/main.ts") == "entrypoint"
 
 
 def test_clean_code_is_quiet_on_clean_code(repo: Path) -> None:
@@ -112,6 +172,56 @@ def test_architecture_violations_detected(repo: Path) -> None:
     assert {f["rule"] for f in found} == {"CA-DEP-001", "CA-FWK-001"}
     for needle in ("app.infrastructure.db", "sqlalchemy", "app.infrastructure.Repo", "io.ktor", "UIKit"):
         assert needle in messages
+
+
+def test_android_application_context_is_allowed_but_ui_framework_imports_are_flagged(repo: Path) -> None:
+    path = repo / "app" / "usecase" / "RequestInfo.kt"
+    path.parent.mkdir(parents=True)
+    path.write_text("""package app.usecase
+import android.content.Context
+import android.app.Application
+import android.app.Activity
+import androidx.fragment.app.Fragment
+import android.view.View
+import android.text.TextUtils
+class RequestInfo
+""")
+
+    findings = analyze_diff(repo, "HEAD", "architecture")
+    framework_imports = {finding["message"].rsplit("framework ", 1)[-1] for finding in findings
+                         if finding["rule"] == "CA-FWK-001"}
+
+    assert framework_imports == {
+        "android.app.Activity", "androidx.fragment.app.Fragment", "android.view.View", "android.text.TextUtils"
+    }
+
+
+def test_legacy_finding_is_grandfathered_only_when_metric_does_not_worsen(repo: Path) -> None:
+    path = repo / "app" / "usecase" / "Interactor.kt"
+    path.parent.mkdir(parents=True)
+    original = """package app.usecase
+class Interactor {
+    fun provide(a: Int, b: Int, c: Int, d: Int) { val result = a }
+}
+"""
+    path.write_text(original)
+    git(repo, "add", "app/usecase/Interactor.kt")
+    git(repo, "commit", "-q", "-m", "legacy interactor")
+
+    path.write_text(original.replace("val result = a", "val result = a + b"))
+    baseline = analyze_base_report(repo, "HEAD", ["app/usecase/Interactor.kt"], "clean_code")
+    detected = analyze_diff(repo, "HEAD", "clean_code")
+    mark_baseline_findings(detected, baseline)
+    parameter_finding = next(f for f in detected if f["rule"] == "CC-KT-011")
+    assert parameter_finding["legacy_baseline"]
+
+    path.write_text(original.replace("d: Int)", "d: Int, e: Int)").replace("val result = a", "val result = a + b"))
+    baseline = analyze_base_report(repo, "HEAD", ["app/usecase/Interactor.kt"], "clean_code")
+    detected = analyze_diff(repo, "HEAD", "clean_code")
+    mark_baseline_findings(detected, baseline)
+    parameter_finding = next(f for f in detected if f["rule"] == "CC-KT-011")
+    assert parameter_finding["baseline_regression"]
+    assert "legacy_baseline" not in parameter_finding
 
 
 def test_check_fails_with_empty_declared_findings(repo: Path) -> None:

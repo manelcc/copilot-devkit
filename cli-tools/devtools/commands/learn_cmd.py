@@ -144,17 +144,39 @@ def docs_check_cmd(run_id: str, project_dir: Path, cwd: Path | None, base: str |
           None, evidence, problems)
 
 
+@learn_group.command("skills-install")
+@click.argument("run_id")
+@click.option("--skill", required=True, help="project-skill clasificada con borrador en knowledge/skill-proposals/.")
+@_project_option
+@_cwd_option
+def skills_install_cmd(run_id: str, skill: str, project_dir: Path, cwd: Path | None) -> None:
+    """Instala en `.github/skills/` del worktree el borrador validado de una project-skill (viaja en el MR)."""
+    root = project_dir.resolve()
+    try:
+        items = _classification(root, run_id)
+        if not any(i.get("type") == "project-skill" and i.get("target") == skill for i in items):
+            raise click.ClickException(f"'{skill}' no está clasificada como project-skill en este run")
+        target = learn.install_project_skill(_kdir(root, run_id) / "skill-proposals", _workdir(root, run_id, cwd), skill)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"Skill instalada: {learn.project_skill_path(skill)} ({target})")
+
+
 @learn_group.command("skills-check")
 @click.argument("run_id")
 @_project_option
+@_cwd_option
+@_base_option
 @_evidence_option
-def skills_check_cmd(run_id: str, project_dir: Path, evidence: bool) -> None:
-    """Valida los borradores de `knowledge/skill-proposals/`; gate skill_validated."""
+def skills_check_cmd(run_id: str, project_dir: Path, cwd: Path | None, base: str | None, evidence: bool) -> None:
+    """Valida los borradores y que las project-skill estén instaladas en el diff; gate skill_validated."""
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
     try:
+        work = _workdir(root, run_id, cwd)
         items = _classification(root, run_id)
-        problems = learn.check_skill_drafts(_kdir(root, run_id) / "skill-proposals", items)
+        problems = learn.check_skill_drafts(_kdir(root, run_id) / "skill-proposals", items, work,
+                                            changed_files(work, _base(root, run_id, base)))
     except DevkitRuntimeError as exc:
         items, problems = [], [str(exc)]
     drafts = [i for i in items if i.get("type") in learn.SKILL_TYPES]

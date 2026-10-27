@@ -34,7 +34,8 @@ class QualityHistory:
         return data
 
     def record(self, declared: list[dict[str, Any]], detected: list[dict[str, Any]], decisions: dict[str, Any],
-               base: str, analyzed_files: list[str], review_problems: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+               base: str, analyzed_files: list[str], review_problems: list[str],
+               exceptions: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
         history = self._load()
         previous = history["iterations"][-1] if history["iterations"] else None
         known: dict[str, dict[str, Any]] = {}
@@ -57,6 +58,13 @@ class QualityHistory:
                 known[finding_id] = {**old, **current, "status": "open"}
             elif old.get("origin") == "analyzer" and finding_id not in detected_ids:
                 known[finding_id] = {**old, "status": "resolved", "resolution": "not_reproduced"}
+        detected_by_baseline = {f.get("baseline_key"): f for f in detected if f.get("baseline_key")}
+        for finding_id, old in list(known.items()):
+            replacement = detected_by_baseline.get(old.get("baseline_key"))
+            if (old.get("origin") == "analyzer" and old.get("status") == "open"
+                    and finding_id not in detected_ids and replacement):
+                known[finding_id] = {**old, "status": "resolved", "resolution": "superseded",
+                                     "superseded_by": replacement["id"]}
         for finding_id, finding in incoming.items():
             if finding_id not in known:
                 known[finding_id] = finding
@@ -66,7 +74,7 @@ class QualityHistory:
         after = {finding["id"] for finding in ordered if finding["status"] == "open"}
         new_ids = after - before
         resolved_ids = before - after
-        evaluation = evaluate_findings({"findings": ordered}, decisions)
+        evaluation = evaluate_findings({"findings": ordered}, decisions, exceptions)
         evaluation["review_problems"] = review_problems
         evaluation["passed"] = evaluation["passed"] and not review_problems
         iteration_number = len(history["iterations"]) + 1
@@ -114,6 +122,16 @@ class QualityHistory:
         for item in history["iterations"]:
             lines.extend(["", f"## Iteración {item['iteration']} ({item['recorded_at']})", "",
                           f"Base: `{item['base']}`. Ficheros analizados: {len(item['analyzed_files'])}.", ""])
+            legacy = item["evaluation"].get("legacy_baseline", [])
+            if legacy:
+                lines.extend(["### Deuda legacy sin regresión", "", *[f"- `{finding_id}`" for finding_id in legacy], ""])
+            exceptions = item["evaluation"].get("approved_exceptions", [])
+            if exceptions:
+                lines.extend(["### Excepciones aprobadas", ""])
+                lines.extend([f"- `{exception['id']}`: {exception['justification']} (aprobado por "
+                              f"{exception['approved_by']}; caduca {exception['expires_at']}; "
+                              f"aprobación `{exception['approval_id']}`)." for exception in exceptions])
+                lines.append("")
             if item["new_findings"]:
                 lines.extend(["### Nuevos", ""])
                 lines.extend(self._finding_lines(item["new_findings"]))

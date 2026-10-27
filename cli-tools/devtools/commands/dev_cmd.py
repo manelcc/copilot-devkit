@@ -22,7 +22,9 @@ from devtools.runtime.git import GitPort
 from devtools.runtime.plan import plan_hash, validate_plan
 from devtools.runtime.redact import redact
 from devtools.runtime.scope import changed_files, check_no_relaxation, check_scope
-from devtools.runtime.staticcheck import REQUIRED_REVIEW_CHECKS, analyze_diff_report, validate_review
+from devtools.runtime.service import RunService
+from devtools.runtime.staticcheck import (REQUIRED_REVIEW_CHECKS, analyze_base_report, analyze_diff_report,
+                                          mark_baseline_findings, validate_review)
 from devtools.runtime.qualityhistory import QualityHistory
 from devtools.runtime.stacks import PROFILES
 from devtools.runtime.stackdetect import detect_stacks
@@ -46,6 +48,15 @@ def _workdir(root: Path, run_id: str, cwd: Path | None) -> Path:
         return cwd.resolve()
     workspace = Workspace(root, run_id)
     return workspace.path if workspace.exists() else root
+
+
+def _run_service(root: Path) -> RunService:
+    return RunService(FileStateStore(runs_root(root)), git=GitPort(root))
+
+
+def _finding_exception_hash(finding_id: str, justification: str) -> str:
+    digest = hashlib.sha256(f"{finding_id}\0{justification}".encode()).hexdigest()
+    return f"sha256:{digest}"
 
 
 def _base(root: Path, run_id: str, base: str | None) -> str:
@@ -463,8 +474,8 @@ def findings_check(project_dir: Path, run_id: str, report: Path, source: str, ba
                    cwd: Path | None, evidence: bool) -> None:
     """Gate por fuente: analiza el código tocado, lo fusiona con lo declarado y evalúa.
 
-    HIGH/MEDIUM abiertos bloquean; LOW/smell necesitan decisión registrada. Un informe vacío no puede
-    ocultar lo que el analizador detecta en el diff.
+    HIGH/MEDIUM nuevos o agravados bloquean; legacy sin regresión no bloquea. Las excepciones requieren
+    aprobación humana vigente. LOW/smell necesitan decisión registrada.
     """
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
@@ -474,11 +485,13 @@ def findings_check(project_dir: Path, run_id: str, report: Path, source: str, ba
         workdir = _workdir(root, run_id, cwd)
         base_ref = _base(root, run_id, base)
         detected, analysis = analyze_diff_report(workdir, base_ref, source)
+        baseline = analyze_base_report(workdir, base_ref, analysis["analyzed_files"], source)
+        mark_baseline_findings(detected, baseline)
         review_problems = validate_review(declared, source, analysis["analyzed_files"], workdir)
         history = QualityHistory(run_dir, source)
-        decisions = DecisionStore(run_dir).load()
-        data, snapshot = history.record(declared["findings"], detected, decisions, base_ref,
-                        analysis["analyzed_files"], review_problems)
+        decision_store = DecisionStore(run_dir)
+        data, snapshot = history.record(declared["findings"], detected, decision_store.load(), base_ref,
+                analysis["analyzed_files"], review_problems, decision_store.load_exceptions())
         data["review"] = declared.get("review")
         data["analysis"] = analysis
         outcome = snapshot["evaluation"]
@@ -503,7 +516,7 @@ def findings_check(project_dir: Path, run_id: str, report: Path, source: str, ba
 
 @click.group(name="decision")
 def decision() -> None:
-    """Decisiones D.5 sobre hallazgos LOW/smell (WP-05.8)."""
+    """Decisiones D.5 y excepciones aprobadas sobre hallazgos de calidad."""
 
 
 @decision.command("record")
@@ -520,12 +533,87 @@ def decision_record(project_dir: Path, run_id: str, finding_id: str, choice: str
     click.echo(f"{finding_id}: {saved['decision']}")
 
 
+def _open_blocking_finding(run_dir: Path, finding_id: str) -> dict[str, Any]:
+    for source in ("architecture", "clean_code", "diff_review"):
+        path = run_dir / "artifacts" / "quality" / f"{source}-iterations.json"
+        if not path.is_file():
+            continue
+        try:
+            history = json.loads(path.read_text(encoding="utf-8"))
+            latest = history["iterations"][-1]
+        except (OSError, json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+            raise click.ClickException(f"historial {source} ilegible: {exc}") from exc
+        finding = next((item for item in latest["findings"] if item.get("id") == finding_id), None)
+        if finding and finding.get("status") == "open" and finding.get("severity") in ("HIGH", "MEDIUM"):
+            return finding
+    raise click.ClickException(f"{finding_id} no es un finding HIGH/MEDIUM abierto del último análisis")
+
+
+@decision.command("request-exception")
+@_project_option
+@click.argument("run_id")
+@click.argument("finding_id")
+@click.option("--justification", required=True)
+@click.option("--ttl-hours", default=72, show_default=True, type=click.IntRange(1, 168))
+def decision_request_exception(project_dir: Path, run_id: str, finding_id: str, justification: str,
+                               ttl_hours: int) -> None:
+    """Solicita aprobación humana temporal para aceptar deuda HIGH/MEDIUM de un finding exacto."""
+    run_dir = _run_dir(project_dir, run_id)
+    _open_blocking_finding(run_dir, finding_id)
+    reason = justification.strip()
+    if len(reason) < 10:
+        raise click.ClickException("la justificación debe tener al menos 10 caracteres")
+    try:
+        approval = _run_service(project_dir).request_approval(
+            run_id, "finding_exception", _finding_exception_hash(finding_id, reason), reason, ttl_hours)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"Aprobación {approval['id']} solicitada; caduca {approval['expires_at']}. "
+               f"Una persona debe ejecutar `devtools run approve {run_id} {approval['id']}`; "
+               f"después aplica con `devtools decision apply-exception {run_id} {finding_id} {approval['id']}`.")
+
+
+@decision.command("apply-exception")
+@_project_option
+@click.argument("run_id")
+@click.argument("finding_id")
+@click.argument("approval_id")
+def decision_apply_exception(project_dir: Path, run_id: str, finding_id: str, approval_id: str) -> None:
+    """Registra una excepción solo después de la aprobación interactiva del mismo finding."""
+    run_dir = _run_dir(project_dir, run_id)
+    _open_blocking_finding(run_dir, finding_id)
+    service = _run_service(project_dir)
+    try:
+        approval = next((item for item in service.list_approvals(run_id) if item.get("id") == approval_id), None)
+        state = service.get(run_id)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if (approval is None or approval.get("action") != "finding_exception"
+            or approval.get("status") != "granted" or is_expired(approval, datetime.now(timezone.utc))):
+        raise click.ClickException("la aprobación no existe, no está concedida o ha caducado")
+    reason = approval.get("reason", "")
+    approver = (approval.get("decided_by") or {}).get("user")
+    if (approval.get("state") != state.current_state
+            or approval.get("params_hash") != _finding_exception_hash(finding_id, reason)
+            or not approver or not approval.get("decided_at")):
+        raise click.ClickException("la aprobación no corresponde al finding/run actual o no identifica al aprobador")
+    exception = {"justification": reason, "approved_by": str(approver), "approval_id": approval_id,
+                 "approved_at": approval["decided_at"], "expires_at": approval["expires_at"]}
+    try:
+        DecisionStore(run_dir).record_exception(finding_id, exception)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(f"Excepción aprobada registrada para {finding_id}; caduca {exception['expires_at']}.")
+
+
 @decision.command("list")
 @_project_option
 @click.argument("run_id")
 def decision_list(project_dir: Path, run_id: str) -> None:
     try:
-        click.echo(json.dumps(DecisionStore(_run_dir(project_dir, run_id)).load(), indent=2, ensure_ascii=False))
+        store = DecisionStore(_run_dir(project_dir, run_id))
+        click.echo(json.dumps({"decisions": store.load(), "exceptions": store.load_exceptions()},
+                              indent=2, ensure_ascii=False))
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
 
