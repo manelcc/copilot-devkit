@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
 from devtools.runtime.access import OP_READ, RULES_RELATIVE_PATH, AccessRules
+from devtools.runtime.conventions import load_ui_conventions
 from devtools.runtime.redact import redact
 
 SCHEMA_VERSION = 1
@@ -41,7 +43,9 @@ def build_context(project_dir: Path, inventory: dict[str, Any], detection: dict[
     sources: list[dict[str, Any]] = []
     excluded: list[dict[str, str]] = []
     used = 0
-    for rel, reason in candidate_sources(inventory, extra or []):
+    ui = load_ui_conventions(root)
+    skill_paths = [f".github/skills/{ui.skill}/SKILL.md"] if ui and ui.skill else []
+    for rel, reason in candidate_sources(inventory, [*skill_paths, *(extra or [])]):
         path = root / rel
         if not path.is_file():
             if reason == "solicitado explícitamente":
@@ -64,8 +68,13 @@ def build_context(project_dir: Path, inventory: dict[str, Any], detection: dict[
             "truncated": take < len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
             "redactions": redactions, "excerpt": text,
         })
+    conventions = {"android_ui": {
+        "preferred_root": ui.preferred_root, "discouraged": list(ui.discouraged), "allow_in": list(ui.allow_in),
+        "widget_map": dict(ui.widget_map), "severity": ui.severity, "skill": ui.skill,
+    }} if ui else None
     return {
         "schema_version": SCHEMA_VERSION,
+        **({"conventions": conventions} if conventions else {}),
         "modules": [
             {"path": m["path"], "profile": m["profile"], "languages": m["languages"], "confidence": m["confidence"]}
             for m in detection["modules"]
@@ -80,4 +89,6 @@ def context_hash(context: dict[str, Any]) -> str:
     digest = hashlib.sha256()
     for source in context["sources"]:
         digest.update(f"{source['path']}\0{source['sha256']}\0{source['bytes_read']}\n".encode())
+    if context.get("conventions"):
+        digest.update(json.dumps(context["conventions"], sort_keys=True).encode())
     return "sha256:" + digest.hexdigest()

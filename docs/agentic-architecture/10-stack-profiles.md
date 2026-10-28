@@ -89,6 +89,7 @@ No hay un repositorio de skills oficial equivalente a `android/skills` en lo con
 | WP-10.7 | Inventariar activos oficiales equivalentes de iOS | **Hecho** (§2.3 y `01b` §4.2) |
 | WP-10.9 | Skill `devkit-android-gradle-modularization`: Gradle Kotlin DSL, version catalogs, convention plugins y módulos por capas (Android Compose y Legacy) | **Hecho**; skill en `skills/android/compose/`, registrado en DEV de ambos perfiles |
 | WP-10.8 | Reducir `devkit-migrate-xml-to-compose` a un delta de convenciones sobre el skill oficial (ADR-010) | Sin pasos duplicados; el manifiesto carga ambos |
+| WP-10.10 | Convenciones de UI por proyecto: `conventions.android.ui` en `project.yaml`, skill `devkit-android-xml-conventions` y `devtools gate conventions` (evidencia `ui_conventions`) | **Hecho**; `runtime/conventions.py`; `context build` las incluye; revisa solo líneas añadidas de `res/layout*/**.xml`; el gate pasa a requisito de `DEV.GATES` cuando el proyecto declara las convenciones; guía en [17](17-convenciones-ui-proyecto.md) |
 
 ## 6. Dependencias
 

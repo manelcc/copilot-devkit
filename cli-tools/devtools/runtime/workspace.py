@@ -63,8 +63,10 @@ class Workspace:
     def checkpoint_commit(self, message: str) -> str:
         """Confirma el estado actual del worktree en su rama temporal (no en la rama de feature)."""
         run_git(self.path, "add", "-A")
-        _git(self.path, "-c", "user.name=devtools", "-c", "user.email=devtools@localhost", "commit", "-q",
-             "--allow-empty", "-m", message)
+        name = _git(self.path, "config", "user.name").stdout.strip()
+        email = _git(self.path, "config", "user.email").stdout.strip()
+        ident = () if name and email else ("-c", "user.name=devtools", "-c", "user.email=devtools@localhost")
+        _git(self.path, *ident, "commit", "-q", "--allow-empty", "-m", message)
         return run_git(self.path, "rev-parse", "HEAD").strip()
 
 

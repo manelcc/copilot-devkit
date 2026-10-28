@@ -18,6 +18,13 @@ _BINARY_EXT = (".jar", ".aar", ".apk", ".ipa", ".keystore", ".jks", ".p12", ".so
 _IDENT = ("-c", "user.name=devtools", "-c", "user.email=devtools@localhost")
 
 
+def _commit_ident(cwd: Path) -> tuple[str, ...]:
+    """Usa la identidad git configurada; `devtools` solo como respaldo."""
+    name = _git(cwd, "config", "user.name").stdout.strip()
+    email = _git(cwd, "config", "user.email").stdout.strip()
+    return () if name and email else _IDENT
+
+
 def _porcelain_files(cwd: Path) -> list[str]:
     files = []
     for line in run_git(cwd, "status", "--porcelain", "-uall").splitlines():
@@ -72,7 +79,7 @@ def commit_group(cwd: Path, group: dict[str, Any], message: str) -> dict[str, st
     staged = run_git(cwd, "diff", "--cached", "--name-only").split()
     if not staged:
         raise PolicyViolation("nada que confirmar para este grupo")
-    done = _git(cwd, *_IDENT, "commit", "-q", "-m", message)
+    done = _git(cwd, *_commit_ident(cwd), "commit", "-q", "-m", message)
     if done.returncode != 0:
         raise PolicyViolation(f"git commit falló: {done.stderr.strip()[:200]}")
     sha = run_git(cwd, "rev-parse", "HEAD").strip()

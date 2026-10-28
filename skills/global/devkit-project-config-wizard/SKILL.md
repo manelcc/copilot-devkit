@@ -146,6 +146,9 @@ Bloque 5 / 5 — Documentación del proyecto
     Si wiki remota: ¿URL de navegación y nombre exacto de la página índice?
     (No URL de clone Git; ejemplo: https://gitlab.example.com/group/project/-/wikis/home)
 19. ¿Es obligatorio detenerse si la documentación configurada no está accesible? [sí]
+20. (Solo Android Legacy) ¿Convenciones de UI del proyecto? Estructura preferida (p. ej. ConstraintLayout),
+    contenedores desaconsejados, sustituciones de vistas (p. ej. TextView → BKTextView) y severidad.
+    Se guardan en `conventions.android.ui` de `.devkit/project.yaml` (ver `devkit-android-xml-conventions`).
 ```
 
 ---

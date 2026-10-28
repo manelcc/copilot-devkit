@@ -9,6 +9,7 @@ Para cualquier desarrollador que use el ciclo en un proyecto consumidor. Resumen
 4. `.devkit/environments/dev.yaml` con `provider: gitlab|github`, proyecto o repo, `token_ref` y `token_env_file` (por ejemplo `.env.dev`). El runtime lee únicamente esa variable del fichero indicado; nunca imprime ni copia el token.
 5. Configura la fuente documental oficial en `documentation` de `.devkit/project.yaml` (repositorio o wiki, ubicación e índice). INIT y las áreas posteriores deben leer la documentación relevante; consulta [Configuración de la documentación del proyecto](15-configuracion-documentacion-proyecto.md).
 6. Añade `.devkit/runs/` al `.gitignore` si el proyecto no lo tiene.
+7. Opcional (Android Legacy): reglas de UI del proyecto en `conventions.android.ui`; consulta [Convenciones de UI por proyecto](17-convenciones-ui-proyecto.md).
 
 ## 2. Modos
 | Modo | Quién manda | Cuándo |

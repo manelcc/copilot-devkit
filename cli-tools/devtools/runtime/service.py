@@ -34,6 +34,7 @@ _KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _APPROVAL_ACTION_RE = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,79}$")
 DEFAULT_APPROVAL_TTL_HOURS = 24
 DEV_GATES = "DEV.GATES"
+UI_CONVENTIONS_GATE = "ui_conventions"
 
 
 def _utc_now() -> datetime:
@@ -96,6 +97,9 @@ class RunService:
         now = self._now()
         slug = re.sub(r"[^a-z0-9]+", "-", work_item_id.lower()).strip("-") or "run"
         run_id = f"{slug}-{self._clock().strftime('%Y%m%d')}-{secrets.token_hex(3)}"
+        requirements = machine.default_requirements()
+        if settings.ui_conventions_gate:
+            requirements[DEV_GATES].append(UI_CONVENTIONS_GATE)
         state = RunState(
             run_id=run_id,
             work_item_id=work_item_id,
@@ -104,7 +108,7 @@ class RunService:
             current_state=machine.FIRST_STATE,
             created_at=now,
             updated_at=now,
-            requirements=machine.default_requirements(),
+            requirements=requirements,
             approval_requirements=machine.default_approval_requirements(),
             recovery={"last_safe_checkpoint": None, "resume_hint": None},
             head_sha=self._head(),

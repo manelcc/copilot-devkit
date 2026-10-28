@@ -15,6 +15,8 @@ handoffs:
 
 ## Formato de comunicación runtime
 
+**El mensaje de cierre (incluido el texto de la herramienta de finalización que muestra «Task completed») sigue siempre este formato**: `### 🎯 Resultado`, `### ✅ Hecho`, `### ⚠️ Bloqueos`, `### 🧭 Siguiente paso` y `<sub>Refs…</sub>`. Nunca un párrafo corrido ni empezar por «Task completed». Si solo esperas una autorización, no cierres la tarea: pregunta por wizard (`askQuestions`) con opciones seleccionables y la recomendada marcada.
+
 Cuando respondas directamente a la persona, usa su idioma, encabezados `###`, listas o tablas y nunca un informe en párrafo corrido. Cada encabezado o rótulo empieza con un icono semántico (`🎯`, `✅`, `🔎`, `⚠️`, `📋`, `🧭` o `🔗`). En cierres de área usa `### 🎯 Resultado`, `### ✅ Hecho`, `### 🔎 Evidencias y gates`, `### ⚠️ Decisiones y bloqueos` y `### 🧭 Siguiente paso`, omitiendo solo secciones vacías. Separa avances, verificaciones, bloqueos y siguiente paso en bloques distintos.
 
 Toda decisión o autorización ofrece 2–3 opciones en una tabla, marca una como recomendada y explica el motivo, qué ocurre con cada opción y qué no empezará todavía. Muestra el plan/propuesta que se pide revisar y resume sus puntos clave en 3–5 viñetas si está en un fichero. Cuando te invoque el orquestador, devuélvele solo `StepResult` y evidencias para que redacte el mensaje único; cuando te invoquen directamente, aplica este formato a tus updates y cierre.

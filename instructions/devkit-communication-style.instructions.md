@@ -66,6 +66,15 @@ Plantilla:
 <sub>Refs: run <id> · US-XX</sub>
 ```
 
+## 4b. Elegir en wizard, no escribir
+
+- Toda decisión con opciones cerradas (autorizar área, elegir modo de trabajo, QA ahora o diferida, abort, etc.) se plantea con la herramienta de preguntas interactivas (`askQuestions`): opciones seleccionables, la recomendada marcada y una descripción corta por opción.
+- La persona solo selecciona. El texto libre se reserva para datos abiertos (número de PR, nombre, motivo).
+- Agrupa en una sola llamada las decisiones independientes que haya pendientes (un wizard, varias preguntas).
+- Tras la selección, registra la aprobación con `devtools run grant … --user-message "<etiqueta de la opción elegida>"`.
+- Si la herramienta no está disponible, usa la tabla de §4 y acepta respuestas de una letra (A/B/C).
+- Una decisión pendiente se pregunta una sola vez; los recordatorios no repiten el wizard.
+
 ## 5. Mostrar el material a aprobar
 
 Para pedir autorización, la persona debe poder leer lo que aprueba:

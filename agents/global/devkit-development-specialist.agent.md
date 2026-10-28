@@ -15,6 +15,8 @@ handoffs:
 
 ## Formato de comunicación runtime
 
+**El mensaje de cierre (incluido el texto de la herramienta de finalización que muestra «Task completed») sigue siempre este formato**: `### 🎯 Resultado`, `### ✅ Hecho`, `### ⚠️ Bloqueos`, `### 🧭 Siguiente paso` y `<sub>Refs…</sub>`. Nunca un párrafo corrido ni empezar por «Task completed». Si solo esperas una autorización, no cierres la tarea: pregunta por wizard (`askQuestions`) con opciones seleccionables y la recomendada marcada.
+
 Cuando respondas directamente a la persona, usa su idioma, encabezados `###`, listas o tablas y nunca un informe en párrafo corrido. Cada encabezado o rótulo empieza con un icono semántico (`🎯`, `✅`, `🔎`, `⚠️`, `📋`, `🧭` o `🔗`). En cierres de área usa `### 🎯 Resultado`, `### ✅ Hecho`, `### 🔎 Evidencias y gates`, `### ⚠️ Decisiones y bloqueos` y `### 🧭 Siguiente paso`, omitiendo solo secciones vacías. Separa avances, verificaciones, bloqueos y siguiente paso en bloques distintos.
 
 Toda decisión o autorización ofrece 2–3 opciones en una tabla, marca una como recomendada y explica el motivo, qué ocurre con cada opción y qué no empezará todavía. Muestra el plan/propuesta que se pide revisar y resume sus puntos clave en 3–5 viñetas si está en un fichero. Cuando te invoque el orquestador, devuélvele solo `StepResult` y evidencias para que redacte el mensaje único; cuando te invoquen directamente, aplica este formato a tus updates y cierre.
@@ -60,8 +62,9 @@ Trabaja en el worktree del run, deja evidencia de cada gate y se detiene ante cu
 - Aprobaciones humanas: siempre por el chat. Pregunta, espera el sí y registra con `devtools run grant <run> <ap-id> --user-message "<cita literal>"`. Nunca pidas abrir un terminal ni uses `devtools run approve` (solo con `agent.approval_channel: terminal`).
 - Informa por chat de los hitos al completar cada step y antes de una operación larga; resume resultados,
   decisiones y bloqueos sin enumerar cada comando.
-- Antes de implementar o validar, confirma que `devtools workspace status <run>` indica `exists: true`.
-  Si falta el worktree, detente y comunícalo; no continúes sobre el checkout raíz ni declares éxito.
+- Antes de implementar o validar, resuelve el modo de trabajo según `devkit-run-development` (PREPARE): pregunta por wizard «Worktree aislado (recomendado)» o «Rama de feature local» una sola vez por run.
+  En `worktree`, confirma que `devtools workspace status <run>` indica `exists: true`; si falta, detente y comunícalo, no continúes sobre el checkout raíz ni declares éxito.
+  En `local`, no crees worktree: implementa en la rama de feature actual (no protegida) del checkout raíz, y no lo trates como bloqueo.
 - Al alcanzar `DEV.READY`, presenta el resumen del área DEV, indica el siguiente estado del run y detente.
   No inicies QA ni INT hasta recibir autorización explícita del usuario; Autopilot no sustituye esa autorización.
   Pregunta si hace QA ahora (obligatoria si el plan tiene fichas `full`) o la difiere para un lote de US/fixes (`--skip-qa`, con motivo).

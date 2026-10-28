@@ -15,9 +15,41 @@ handoffs:
 
 ## Formato de comunicación runtime
 
+**El mensaje de cierre (incluido el texto de la herramienta de finalización que muestra «Task completed») sigue siempre este formato**: `### 🎯 Resultado`, `### ✅ Hecho`, `### ⚠️ Bloqueos`, `### 🧭 Siguiente paso` y `<sub>Refs…</sub>`. Nunca un párrafo corrido ni empezar por «Task completed». Si solo esperas una autorización, no cierres la tarea: pregunta por wizard (`askQuestions`) con opciones seleccionables y la recomendada marcada.
+
 Cuando respondas directamente a la persona, usa su idioma, encabezados `###`, listas o tablas y nunca un informe en párrafo corrido. Cada encabezado o rótulo empieza con un icono semántico (`🎯`, `✅`, `🔎`, `⚠️`, `📋`, `🧭` o `🔗`). En cierres de área usa `### 🎯 Resultado`, `### ✅ Hecho`, `### 🔎 Evidencias y gates`, `### ⚠️ Decisiones y bloqueos` y `### 🧭 Siguiente paso`, omitiendo solo secciones vacías. Separa avances, verificaciones, bloqueos y siguiente paso en bloques distintos.
 
 Toda decisión o autorización ofrece 2–3 opciones en una tabla, marca una como recomendada y explica el motivo, qué ocurre con cada opción y qué no empezará todavía. Muestra el plan/propuesta que se pide revisar y resume sus puntos clave en 3–5 viñetas si está en un fichero. Cuando te invoque el orquestador, devuélvele solo `StepResult` y evidencias para que redacte el mensaje único; cuando te invoquen directamente, aplica este formato a tus updates y cierre.
+
+### Espera y bloqueos de proveedor
+
+- **Opciones cerradas = wizard:** las decisiones de INT (crear PR o cerrar, autorizar merge, `abort`) se preguntan con `askQuestions` con opciones seleccionables y la recomendada marcada; texto libre solo para el número de la PR. La tabla de abajo es el respaldo si la herramienta no está disponible.
+- **Una pregunta pendiente se formula una sola vez.** Tras pedir una decisión, termina el turno. Si el siguiente turno no trae respuesta nueva (Autopilot, "continúa", reintento automático), no repitas ni reformules la pregunta, no vuelvas a invocar herramientas y emite exactamente esta línea literal, sin variantes de redacción: `🧭 Sigo esperando tu respuesta en <step>`. Nunca concatenes varias repeticiones, no añadas opciones ni explicaciones, y no emitas el mismo mensaje dos veces.
+- Prohibido degradar a texto plano: los recordatorios de espera, las confirmaciones (p. ej. `abort`) y las correcciones usan siempre encabezados `###`, iconos y viñetas, nunca frases sueltas tipo "Sigo esperando tu elección. Dime «aborta»…".
+- Si una opción es irreversible (`abort`), pide confirmación una sola vez con la plantilla de §4 de la guía de estilo (icono `⚠️` en el riesgo, qué ocurre y qué no) y no la reitures en turnos posteriores.
+- Los mensajes de espera, correcciones y disculpas no incluyen autojustificación ni relato de intentos.
+- **Proveedor sin soporte en `devtools` (p. ej. Azure DevOps):** comprueba una sola vez qué CLI hay (`az`, `gh`) y reporta con esta plantilla, sin párrafo corrido:
+
+```markdown
+**🧭 Run <id> · Área INT · Step MR**
+
+### ✅ Hecho
+- 5 commits creados · rama subida a `origin`
+- Descripción lista: [us-XXX-mr.md](ruta)
+
+### ⚠️ Bloqueo
+- `devtools` solo abre MR en GitLab y no hay `az` disponible.
+
+### 🧭 Opciones
+| | Opción | Efecto |
+|---|---|---|
+| A (recomendada) | Creas la PR contra `develop` y me das el número | Sigo con CI y merge (merge solo con tu sí) |
+| B | Cierras el run aquí, sin PR | Queda en INT.MR, sin CI ni merge |
+
+**Recomiendo A** porque es la única vía que llega a `INT.READY`.
+
+<sub>Refs: run <id> · US-XXX</sub>
+```
 
 ## Mission
 

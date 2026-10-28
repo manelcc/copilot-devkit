@@ -12,6 +12,7 @@ from devtools.commands.init_cmd import _evidence_option, _project_option, _read_
 from devtools.commands.run_cmd import _fail, runs_root
 from devtools.runtime.access import PROTECTED_WRITE_ACTION, RULES_RELATIVE_PATH, AccessRules
 from devtools.runtime.gates import is_expired
+from devtools.runtime.conventions import check_ui_conventions, load_ui_conventions
 from devtools.runtime.devloop import DEFAULT_MAX_ITERATIONS, CorrectionJournal
 from devtools.runtime.devsmoke import load_smoke_steps, run_device_smoke, touches_ui
 from devtools.runtime.errors import DevkitRuntimeError, ValidationError
@@ -318,6 +319,31 @@ def gate_relaxation(project_dir: Path, run_id: str, base: str | None, cwd: Path 
     artifact = _store_artifact(root, run_dir, "gates/no_quality_relaxation.json", report)
     summary = f"no_quality_relaxation: {len(report['findings'])} intentos de relajar la calidad"
     _emit("no_quality_relaxation", report["passed"], "devtools gate relaxation", _hash_of(report, base_ref),
+          started, summary, artifact, evidence, detail=report["findings"] or None)
+
+
+@gate.command("conventions")
+@_project_option
+@click.argument("run_id")
+@click.option("--base", default=None)
+@click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
+@_evidence_option
+def gate_conventions(project_dir: Path, run_id: str, base: str | None, cwd: Path | None, evidence: bool) -> None:
+    """Gate `ui_conventions`: layouts XML nuevos o modificados cumplen `conventions.android.ui` del proyecto."""
+    root = project_dir.resolve()
+    started = datetime.now(timezone.utc)
+    try:
+        run_dir = _run_dir(root, run_id)
+        conventions = load_ui_conventions(root)
+        workdir, base_ref = _workdir(root, run_id, cwd), _base(root, run_id, base)
+        report = (check_ui_conventions(workdir, base_ref, conventions) if conventions
+                  else {"schema_version": 1, "findings": [], "blocking": False, "passed": True})
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    artifact = _store_artifact(root, run_dir, "gates/ui_conventions.json", report)
+    summary = ("ui_conventions: " + (f"{len(report['findings'])} incumplimientos" if conventions
+                                     else "sin convenciones declaradas en project.yaml"))
+    _emit("ui_conventions", report["passed"], "devtools gate conventions", _hash_of(report, base_ref),
           started, summary, artifact, evidence, detail=report["findings"] or None)
 
 

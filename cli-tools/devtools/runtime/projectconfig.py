@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 import yaml
 
+from .conventions import parse_ui_conventions
 from .errors import ValidationError
 
 DEFAULT_PROTECTED_BRANCHES = ("develop", "main", "master", "release/*")
@@ -39,7 +40,7 @@ class ProjectSettings:
     lifecycle_mode: str = "runtime"
     retention_days: int = 30
     documentation: DocumentationSettings | None = None
-
+    ui_conventions_gate: bool = False
 
 def config_path(project_dir: Path) -> Path:
     return Path(project_dir) / ".devkit" / "project.yaml"
@@ -143,4 +144,5 @@ def load_settings(project_dir: Path) -> ProjectSettings:
             problems.append("retention.days: debe ser un entero >= 1")
     if problems:
         raise ValidationError(problems)
-    return ProjectSettings(AgentSettings(enabled, policy, channel), branches, mode, days, documentation)
+    ui_gate = parse_ui_conventions(data) is not None
+    return ProjectSettings(AgentSettings(enabled, policy, channel), branches, mode, days, documentation, ui_gate)
