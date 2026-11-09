@@ -170,6 +170,19 @@ documentation:
 ```
 
 For a wiki, set `source: wiki`, use its HTTP(S) URL as `location`, and set `index` to its landing page.
+
+Persist the unit-test answer (question 5) in the same file so the runtime does not block `unit_tests` in
+DEV.GATES or QA. Omit it when the project has unit tests (default `required`). If it has none, ask for a
+reason and write it only after the user confirms; never choose `not_applicable` on their behalf:
+
+```yaml
+testing:
+  unit_tests:
+    policy: not_applicable # required | not_applicable
+    reason: "El proyecto no dispone de suite de tests unitarios"
+```
+
+The runtime freezes this policy per run; existing blocked runs need `devtools run apply-unit-tests-policy`.
 Never embed credentials in the URL. If a separate docs repository is used by a coordinator, register it in
 `repository.repos` and set `location` relative to the coordinator workspace.
 

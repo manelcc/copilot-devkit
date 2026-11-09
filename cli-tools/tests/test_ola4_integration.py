@@ -110,6 +110,30 @@ def test_precheck_allows_creating_new_ci_config(env: dict[str, Any]) -> None:
     assert scm_git.precheck_files(repo, [".gitlab-ci.yml"]) == []
 
 
+def test_plan_commits_expands_directories_and_globs(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    (repo / "src/main/kotlin").mkdir(parents=True)
+    (repo / "src/main/kotlin/A.kt").write_text("a\n")
+    (repo / "src/main/kotlin/EnvB.kt").write_text("b\n")
+    units = [{"id": "CH-01", "files": ["src/main/"], "ac_refs": ["AC-1"]},
+             {"id": "CH-02", "files": ["src/**/Env*.kt"], "ac_refs": ["AC-2"]}]
+    plan = scm_git.plan_commits(repo, units)
+    assert plan["unexpected"] == []
+    assert plan["groups"][0]["files"] == ["src/main/kotlin/A.kt", "src/main/kotlin/EnvB.kt"]
+
+
+def test_gradle_wrapper_is_the_only_allowed_binary(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    (repo / "gradle/wrapper").mkdir(parents=True)
+    (repo / "gradle/wrapper/gradle-wrapper.jar").write_bytes(b"PK\x00")
+    (repo / "other.jar").write_bytes(b"PK\x00")
+    plan = scm_git.plan_commits(repo, [])
+    assert [g["unit"] for g in plan["groups"]] == [scm_git.GRADLE_WRAPPER_UNIT]
+    assert plan["unexpected"] == ["other.jar"]
+    assert scm_git.precheck_files(repo, ["gradle/wrapper/gradle-wrapper.jar"]) == []
+    assert {p["rule"] for p in scm_git.precheck_files(repo, ["other.jar"])} == {"binary"}
+
+
 def test_push_is_guarded_and_idempotent(env: dict[str, Any]) -> None:
     repo, run = env["repo"], env["run"]
     (repo / "b.py").write_text("b = 1\n")

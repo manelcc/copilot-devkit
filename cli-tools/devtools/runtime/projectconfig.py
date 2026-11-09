@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from pathlib import PurePosixPath
@@ -16,6 +17,7 @@ DATA_POLICIES = ("standard", "restricted")
 APPROVAL_CHANNELS = ("chat", "terminal")
 LIFECYCLE_MODES = ("legacy", "shadow", "runtime")
 DOCUMENTATION_SOURCES = ("repository", "wiki")
+UNIT_TESTS_POLICIES = ("required", "not_applicable")
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,12 @@ class DocumentationSettings:
 
 
 @dataclass(frozen=True)
+class UnitTestsSettings:
+    policy: str = "required"
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class ProjectSettings:
     agent: AgentSettings = AgentSettings()
     protected_branches: tuple[str, ...] = DEFAULT_PROTECTED_BRANCHES
@@ -41,9 +49,38 @@ class ProjectSettings:
     retention_days: int = 30
     documentation: DocumentationSettings | None = None
     ui_conventions_gate: bool = False
+    unit_tests: UnitTestsSettings = UnitTestsSettings()
+    config_hash: str | None = None
 
 def config_path(project_dir: Path) -> Path:
     return Path(project_dir) / ".devkit" / "project.yaml"
+
+
+def _parse_unit_tests(data: dict[str, Any], problems: list[str]) -> UnitTestsSettings:
+    testing = data.get("testing")
+    if testing is None:
+        return UnitTestsSettings()
+    if not isinstance(testing, dict):
+        problems.append("testing: debe ser un mapa")
+        return UnitTestsSettings()
+    raw = testing.get("unit_tests")
+    if raw is None:
+        return UnitTestsSettings()
+    if not isinstance(raw, dict):
+        problems.append("testing.unit_tests: debe ser un mapa")
+        return UnitTestsSettings()
+    policy = raw.get("policy", "required")
+    reason = raw.get("reason", "")
+    if policy not in UNIT_TESTS_POLICIES:
+        problems.append(f"testing.unit_tests.policy: debe ser uno de {list(UNIT_TESTS_POLICIES)}")
+        return UnitTestsSettings()
+    if not isinstance(reason, str):
+        problems.append("testing.unit_tests.reason: debe ser una cadena")
+        return UnitTestsSettings()
+    if policy == "not_applicable" and not reason.strip():
+        problems.append("testing.unit_tests.reason: obligatorio y no vacío con policy: not_applicable")
+        return UnitTestsSettings()
+    return UnitTestsSettings(policy, " ".join(reason.split()))
 
 
 def load_settings(project_dir: Path) -> ProjectSettings:
@@ -51,8 +88,9 @@ def load_settings(project_dir: Path) -> ProjectSettings:
     path = config_path(project_dir)
     if not path.exists():
         return ProjectSettings()
+    raw_text = path.read_text(encoding="utf-8")
     try:
-        data: Any = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data: Any = yaml.safe_load(raw_text) or {}
     except yaml.YAMLError as exc:
         raise ValidationError([f"{path} no es YAML válido: {exc}"]) from exc
     if not isinstance(data, dict):
@@ -142,7 +180,10 @@ def load_settings(project_dir: Path) -> ProjectSettings:
         days = retention_raw.get("days", 30)
         if isinstance(days, bool) or not isinstance(days, int) or days < 1:
             problems.append("retention.days: debe ser un entero >= 1")
+    unit_tests = _parse_unit_tests(data, problems)
     if problems:
         raise ValidationError(problems)
     ui_gate = parse_ui_conventions(data) is not None
-    return ProjectSettings(AgentSettings(enabled, policy, channel), branches, mode, days, documentation, ui_gate)
+    config_hash = "sha256:" + hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+    return ProjectSettings(AgentSettings(enabled, policy, channel), branches, mode, days, documentation, ui_gate,
+                           unit_tests, config_hash)

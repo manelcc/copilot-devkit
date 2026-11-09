@@ -54,6 +54,7 @@ desplegada. El resultado de `unit_tests` incluye el informe nativo del runner (p
 JUnit XML o `xcresult`), su ubicación y hash, versión del runner, árbol de código probado,
 conteos de tests y exit code. La evidencia resumida del gate enlaza ese artefacto persistido.
 QA consume la evidencia de DEV para confirmar la precondición; no vuelve a ejecutar esos tests.
+**Aplicabilidad**: si `.devkit/project.yaml` declara `testing.unit_tests.policy: not_applicable` (con motivo; ver 03 §2.1), el run congela esa política y `unit_tests` se registra como `not_applicable`, sin ejecución, sin informe nativo ni JUnit ficticio y nunca como `passed`. La misma política resuelve DEV.GATES, adopción y rework; un fallo real, un comando ausente bajo `required`, un informe vacío o un hash alterado siguen bloqueando, y el resto de gates no se relajan.
 Las pruebas entre componentes/servicios y los recorridos E2E pertenecen a QA (07). El smoke local
 de DEV.GATES es solo diagnóstico/arranque rápido, no sustituye la verificación de aceptación QA.
 

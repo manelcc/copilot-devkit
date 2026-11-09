@@ -4,11 +4,12 @@ from datetime import datetime
 
 
 def build_evidence(gate_id: str, passed: bool, tool: str, inputs_hash: str, started: datetime,
-                   finished: datetime, summary: str, artifact_uri: str | None = None) -> dict:
-    """Evidencia con el esquema común del runtime (`Evidence` en models.py)."""
+                   finished: datetime, summary: str, artifact_uri: str | None = None,
+                   status: str | None = None) -> dict:
+    """Evidencia con el esquema común del runtime (`Evidence` en models.py); `status` fuerza p. ej. `not_applicable`."""
     evidence = {
         "gate_id": gate_id,
-        "status": "passed" if passed else "failed",
+        "status": status or ("passed" if passed else "failed"),
         "tool": tool,
         "inputs_hash": inputs_hash,
         "started_at": started.isoformat(timespec="seconds"),

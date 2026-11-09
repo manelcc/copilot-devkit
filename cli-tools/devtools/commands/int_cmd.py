@@ -98,6 +98,8 @@ def commit_run(run_id: str, project_dir: Path, cwd: Path | None, evidence: bool)
                 qa.assert_report_current(_run_dir(root, run_id), diff_hash(work, "HEAD"))
             if group["unit"] == scm_git.QUALITY_REPORTS_UNIT:
                 message = f"docs(quality): {group['title']}"
+            elif group["unit"] == scm_git.GRADLE_WRAPPER_UNIT:
+                message = f"build(gradle): {group['title']}"
             else:
                 message = f"feat({group['unit']}): {group['title'] or group['unit']}\n\nAC: {', '.join(group['ac_refs'])}"
             result = scm_git.commit_group(work, group, message)
@@ -117,15 +119,21 @@ def commit_run(run_id: str, project_dir: Path, cwd: Path | None, evidence: bool)
 @click.option("--branch", required=True)
 @click.option("--remote", default="origin", show_default=True)
 @click.option("--expected-remote-head", default=None, help="SHA esperado en el remoto (vacío = rama nueva).")
+@_env_option
 @_project_option
 @_cwd_option
 @_evidence_option
-def push_cmd(run_id: str, branch: str, remote: str, expected_remote_head: str | None, project_dir: Path,
+def push_cmd(run_id: str, branch: str, remote: str, expected_remote_head: str | None, env: str,
+             project_dir: Path,
              cwd: Path | None, evidence: bool) -> None:
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
     work = _workdir(root, run_id, cwd)
     service = _service(root)
+    if env_provider(root, env) == "local":
+        _emit("push_recorded", True, "devtools-int-push", _hash_of(branch, "local"), started,
+              "proyecto local: sin remoto, push no aplica", None, evidence)
+        return
     try:
         head = scm_git.run_git(work, "rev-parse", "HEAD").strip()
         key = f"push:{branch}:{head}"
@@ -159,6 +167,10 @@ def mr_cmd(run_id: str, branch: str, target: str, title: str, description_file: 
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
     service = _service(root)
+    if env_provider(root, env) == "local":
+        _emit("mr_recorded", True, "devtools-int-mr", _hash_of(branch, "local"), started,
+              "proyecto local: sin MR/PR; la integración se verifica con git en INT.MERGE", None, evidence)
+        return
     try:
         scm, _ = _adapters(root, env)
         if protection != "off":
@@ -203,6 +215,16 @@ def merge_cmd(run_id: str, branch: str, target: str, approved_sha: str, user_app
         if branch != state.branch:
             raise PolicyViolation("la rama indicada no coincide con la rama del run")
         provider = env_provider(root, env)
+        if provider == "local":
+            result = scm_git.merge_local(_workdir(root, run_id, None), branch, target, approved_sha)
+            service.record_merge_result(run_id, "local", f"local-{approved_sha[:12]}", f"local:{target}",
+                                       branch, target, approved_sha, user_approved)
+            service.record_action(run_id, "merge", f"merge:{branch}:{approved_sha}", approved_sha,
+                                  f"user-approved-in-chat; local; {branch}->{target}; sha={approved_sha}")
+            _emit("merge_verified", True, "devtools-int-merge",
+                  _hash_of("local", branch, target, approved_sha, "user-approved"), started,
+                  f"{branch} integrada en {target} (local, verificado con git; {result['sha'][:12]})", None, evidence)
+            return
         if provider not in ("gitlab", "github"):
             raise PolicyViolation(f"proveedor SCM no soportado para merge: {provider}")
         mr_action = service.find_action(run_id, f"mr:{branch}")
@@ -287,6 +309,10 @@ def _pipeline(root: Path, env: str, branch: str, sha: str):
 def ci_status(branch: str, sha: str, wait_seconds: int, env: str, project_dir: Path, evidence: bool) -> None:
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
+    if env_provider(root, env) == "local":
+        _emit("ci_green", True, "devtools-int-ci", _hash_of(branch, sha, "local"), started,
+              "proyecto local: sin CI remota; rigen los gates de DEV", None, evidence)
+        return
     deadline = time.monotonic() + wait_seconds
     try:
         while True:

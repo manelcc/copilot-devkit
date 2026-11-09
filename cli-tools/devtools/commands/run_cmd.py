@@ -82,6 +82,9 @@ def _status_text(s: dict[str, Any]) -> str:
                      f"{', '.join(a['required_evidence'])}")
     if s.get("stale_gates"):
         lines.append(f"Gates obsoletos (hay que repetirlos): {', '.join(s['stale_gates'])}")
+    policy = s.get("unit_tests_policy") or {}
+    if policy.get("policy") == "not_applicable":
+        lines.append(f"Unit tests: NO APLICA (política {policy.get('source')}): {policy.get('reason')}")
     if s.get("pending_approvals"):
         lines.append(f"Aprobaciones pendientes: {', '.join(s['pending_approvals'])}")
     if s["pending_items"]:
@@ -304,6 +307,39 @@ def rework_cmd(ctx: click.Context, run_id: str | None, reason: str, as_json: boo
         raise _fail(exc) from exc
     _emit({"run_id": state.run_id, "status": state.status, "current_state": state.current_state}, as_json,
           f"Run {state.run_id} devuelto a {state.current_state}; repite DEV.GATES y vuelve a QA tras corregir.")
+
+
+@run.command("apply-unit-tests-policy")
+@click.argument("run_id", required=False)
+@click.option("--request", "request_only", is_flag=True,
+              help="Solicita la aprobación humana sin aplicar; después `run grant` y repetir sin --request.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def apply_unit_tests_policy_cmd(ctx: click.Context, run_id: str | None, request_only: bool, as_json: bool) -> None:
+    """Aplica a un run ANTIGUO (sin política congelada) el `testing.unit_tests: not_applicable` de project.yaml.
+
+    Exige aprobación humana ligada al run, a la política y a la configuración. No reescribe checkpoints,
+    eventos ni evidencias, y no relaja ningún otro gate. Un run con política congelada no se modifica.
+    """
+    service = _service(ctx)
+    try:
+        target = _resolve_run_id(service, run_id)
+        settings = load_settings(ctx.obj["project_dir"])
+        if request_only:
+            approval = service.request_unit_tests_policy_approval(target, settings)
+            _emit(approval, as_json,
+                  f"Aprobación {approval['id']} ({approval['action']}) {approval['status']}; caduca {approval['expires_at']}\n"
+                  f"Motivo de la política: {settings.unit_tests.reason}\n"
+                  f"Pregunta a la persona en el chat; si responde que sí: devtools run grant {target} {approval['id']} "
+                  f"--user-message \"<su mensaje>\" y luego devtools run apply-unit-tests-policy {target}")
+            return
+        state = service.apply_unit_tests_policy(target, settings)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    snapshot = state.unit_tests_policy or {}
+    _emit({"run_id": state.run_id, "current_state": state.current_state, "unit_tests_policy": snapshot}, as_json,
+          f"Run {state.run_id}: unit_tests {snapshot.get('policy')} ({snapshot.get('reason')}); "
+          f"aprobación {snapshot.get('approval_id')}. Repite `devtools gate run {state.run_id} unit_tests --evidence`.")
 
 
 def _cleanup_workspace(ctx: click.Context, run_id: str) -> None:

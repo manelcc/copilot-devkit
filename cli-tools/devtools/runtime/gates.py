@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from . import machine
+from . import machine, unitpolicy
 from .models import RUN_ACTIVE, RunState, StepResult
 
 APPROVAL_PENDING = "pending"
@@ -48,6 +48,7 @@ def evaluate(state: RunState, result: StepResult, now: datetime) -> list[str]:
         )
     if problems:
         return problems
+    problems.extend(unitpolicy.not_applicable_problems(state, result.evidence))
 
     pending = [a for a in state.approvals if a.get("status") == APPROVAL_PENDING]
     if result.status == "passed" and pending:
@@ -118,6 +119,8 @@ def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[st
         evidence = by_gate.get(gate_id)
         if evidence is None:
             problems.append(f"falta la evidencia del gate '{gate_id}'")
+        elif gate_id == unitpolicy.GATE_ID:
+            problems.extend(unitpolicy.status_problems(state, evidence))
         elif evidence.status != "passed":
             problems.append(f"el gate '{gate_id}' no está superado")
     for evidence in result.evidence:

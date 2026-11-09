@@ -27,6 +27,7 @@ Orden de áreas: **INIT → DEV → QA → INT**. QA verifica el código ya impl
 - **Sin unit tests en QA**: la matriz rechaza `unit`; la evidencia `unit_tests` de DEV se referencia como precondición. Cada AC se cubre mediante integración o E2E, automática o humana. Si no puede ejecutarse, queda bloqueado/pendiente o se difiere con aprobación; nunca se degrada a unit.
 - **Ejecución desatendida y manual**: los casos automáticos corren con runner por perfil, incluidos servicios Docker cuando el contrato lo requiera; readiness, logs y estado de contenedores son evidencia técnica. Casos manuales/asistidos muestran instrucciones, entorno, build y tiempos; recogen resultado por paso, ejecutor, nota y adjuntos (capturas, vídeo o logs pertinentes). Se identifica explícitamente evidencia humana, que no se atribuye al runner.
 - **Adopción**: `--area qa --adopt` exige build, unit tests, clean code y arquitectura (ya no MR/CI verde).
+- **Unit tests no aplicables**: el preflight de `qa plan` consulta la política congelada del run. Con `required` exige evidencia `passed` e informe nativo íntegro; con `not_applicable` admite solo el registro autorizado (estado `not_applicable`, hash de política coincidente, aceptado por el run en DEV.GATES) y no exige JUnit. Una afirmación manual o una ficha QA nunca cuenta como evidencia unitaria.
 - Pendiente: QA por lote como run propio (hoy se difiere la QA de cada run con waiver; no hay comando de lote).
 
 ## 3. Steps

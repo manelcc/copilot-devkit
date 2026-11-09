@@ -147,6 +147,7 @@ Fuente única de seguimiento. El detalle por WP vive en la sección "Estado de i
 | 6 | 08 | Cerrada con excepciones (en `develop` local) | `feature/agentic-ola6-observability` | Ver 08 §6: sin exportación OTel, sin CI en el repo, WP-08.7 pendiente, dataset parcial |
 | 7 | 09 | Cerrada con excepciones (en `develop` local) | `feature/agentic-ola7-migration` | Ver 09 §9 |
 | Cierre | 08, 09 | Hecho (rama `feature/agentic-closeout`) | `feature/agentic-closeout` | Solo lo que exige uso real: 2 US en `runtime` para retirar `legacy`, emulador/Xcode/Gradle reales, Azure DevOps. Piloto: `13-guia-piloto-mycardiochef.md` |
+| Extensión | 03, 05, 07 | Implementada (sin commit): aplicabilidad de unit tests `required \| not_applicable` con política congelada por run y migración aprobada de runs existentes (`devkit-plan-unit-tests-applicability.md`) | rama de trabajo actual | QA manual/`qa_waiver` y smoke quedan en US separada |
 
 Dependencias: 02 → todo · 03 → 05, 06 · 04 → 05 · 05 → 06 · 06 → 07 (QA puede arrancar con `--adopt-mr`). 08 es incremental: cada ola aporta sus escenarios de evaluación.
 

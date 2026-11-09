@@ -21,7 +21,8 @@ RUN_STATUSES = frozenset({RUN_ACTIVE, RUN_PAUSED, RUN_BLOCKED, RUN_COMPLETED, RU
 TERMINAL_RUN_STATUSES = frozenset({RUN_COMPLETED, RUN_ABORTED})
 
 STEP_STATUSES = frozenset({"passed", "failed", "blocked", "paused"})
-EVIDENCE_STATUSES = frozenset({"passed", "failed"})
+EVIDENCE_NOT_APPLICABLE = "not_applicable"
+EVIDENCE_STATUSES = frozenset({"passed", "failed", EVIDENCE_NOT_APPLICABLE})
 
 
 def _parse_ts(value: Any) -> datetime | None:
@@ -203,6 +204,7 @@ class RunState:
     merge_result: dict[str, Any] | None = None
     backlog_testing: dict[str, Any] | None = None
     qa_policy: dict[str, Any] | None = None
+    unit_tests_policy: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

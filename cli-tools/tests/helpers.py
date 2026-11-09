@@ -27,7 +27,7 @@ def approve(service: Any, run_id: str, action: str, params_hash: str = HASH) -> 
     return service.decide_approval(run_id, pending["id"], True, {"user": "tester", "interactive": True})
 
 
-def walk_to(service: Any, run_id: str, target: str) -> None:
+def walk_to(service: Any, run_id: str, target: str, gate_overrides: dict[str, dict[str, Any]] | None = None) -> None:
     """Supera steps con evidencia válida y las aprobaciones que haga falta hasta llegar a `target`."""
     while service.get(run_id).current_state != target:
         state = service.get(run_id)
@@ -54,17 +54,18 @@ def walk_to(service: Any, run_id: str, target: str) -> None:
             service.record_backlog_testing(
                 run_id, state.work_item_id, ["TESTING"], "IN-PROGRESS", "TESTING",
             )
-        service.checkpoint(run_id, result(run_id, state.current_state, **extra))
+        service.checkpoint(run_id, result(run_id, state.current_state, gate_overrides=gate_overrides, **extra))
 
 
-def result(run_id: str, state: str, status: str = "passed", gates: list[str] | None = None, **extra: Any) -> dict[str, Any]:
+def result(run_id: str, state: str, status: str = "passed", gates: list[str] | None = None,
+           gate_overrides: dict[str, dict[str, Any]] | None = None, **extra: Any) -> dict[str, Any]:
     gate_ids = machine.DEFAULT_REQUIREMENTS.get(state, ()) if gates is None else gates
     payload: dict[str, Any] = {
         "run_id": run_id,
         "state": state,
         "status": status,
         "summary": f"{state} {status}",
-        "evidence": [evidence(g) for g in gate_ids],
+        "evidence": [evidence(g, **(gate_overrides or {}).get(g, {})) for g in gate_ids],
     }
     payload.update(extra)
     return payload

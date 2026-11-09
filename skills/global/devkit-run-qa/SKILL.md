@@ -45,7 +45,7 @@ runs; ese waiver no convierte los casos omitidos en aprobados.
 **Contexto requerido:**
 - `run_id`, criterios de aceptación (`ac.json`: lista de `{id, text}`) y el plan aprobado con `test_cards`.
 - Hash del código bajo prueba: `devtools qa tree-hash <run>` (úsalo como `--build-sha`).
-- Gate `unit_tests` de DEV en PASS y sus informes nativos guardados con hashes en los artefactos del run.
+- Gate `unit_tests` de DEV en PASS y sus informes nativos guardados con hashes en los artefactos del run; solo si la política congelada del run es `not_applicable` basta el registro `not_applicable` de DEV (sin informe). Una ficha o afirmación manual no sustituye esa evidencia.
 - `qa.approved_frameworks` (solo capas `integration` y `e2e`) en `.devkit/project.yaml`.
 - Para el runner genérico, entorno y versión del target identificables, comandos `qa.commands` por caso automático
   y, cuando aplique, contenedores ya iniciados declarados en `qa.services`.

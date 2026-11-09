@@ -10,6 +10,7 @@ import click
 
 from devtools.commands.init_cmd import _evidence_option, _project_option, _read_json
 from devtools.commands.run_cmd import _fail, runs_root
+from devtools.runtime import unitpolicy
 from devtools.runtime.access import PROTECTED_WRITE_ACTION, RULES_RELATIVE_PATH, AccessRules
 from devtools.runtime.gates import is_expired
 from devtools.runtime.conventions import check_ui_conventions, load_ui_conventions
@@ -86,10 +87,10 @@ def _store_artifact(root: Path, run_dir: Path, name: str, payload: Any) -> str:
 
 
 def _emit(gate_id: str, passed: bool, tool: str, inputs_hash: str, started: datetime, summary: str,
-          artifact: str | None, evidence: bool, detail: Any = None) -> None:
+          artifact: str | None, evidence: bool, detail: Any = None, status: str | None = None) -> None:
     if evidence:
         click.echo(json.dumps(build_evidence(gate_id, passed, tool, inputs_hash, started,
-                                             datetime.now(timezone.utc), summary, artifact), indent=2))
+                                             datetime.now(timezone.utc), summary, artifact, status), indent=2))
     else:
         click.echo(summary)
         if detail:
@@ -203,6 +204,33 @@ def gate() -> None:
     """Gates de calidad del área Development con evidencia (WP-05.4 a 05.7, 05.12)."""
 
 
+def _unit_tests_not_applicable(root: Path, run_id: str) -> dict[str, Any] | None:
+    """Instantánea congelada del run si declara unit_tests `not_applicable`; un estado ilegible implica `required`."""
+    try:
+        state = FileStateStore(runs_root(root)).load(run_id)
+    except DevkitRuntimeError:
+        return None
+    return unitpolicy.effective(state) if unitpolicy.is_not_applicable(state) else None
+
+
+def _record_unit_tests_not_applicable(root: Path, run_dir: Path, snapshot: dict[str, Any], evidence: bool) -> None:
+    """Registra la omisión autorizada sin ejecutar comandos ni fabricar un informe de tests."""
+    started = datetime.now(timezone.utc)
+    report = {
+        "schema_version": 1, "gate": unitpolicy.GATE_ID, "source": "policy", "status": "not_applicable",
+        "reasons": [], "reason": snapshot["reason"], "policy": snapshot["policy"],
+        "policy_hash": snapshot["policy_hash"], "config_hash": snapshot["config_hash"],
+        "policy_source": snapshot["source"], "tool": "devtools-policy", "results": [], "details": {},
+        "report_artifacts": [], "inputs_hash": snapshot["policy_hash"],
+        "started_at": started.isoformat(timespec="seconds"),
+        "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    artifact = _store_artifact(root, run_dir, f"gates/{unitpolicy.GATE_ID}.json", report)
+    summary = f"{unitpolicy.GATE_ID}: no aplica (política not_applicable): {snapshot['reason']}"
+    _emit(unitpolicy.GATE_ID, True, "devtools-policy", snapshot["policy_hash"], started, summary, artifact,
+          evidence, status=unitpolicy.NOT_APPLICABLE)
+
+
 @gate.command("run")
 @_project_option
 @click.argument("run_id")
@@ -217,6 +245,11 @@ def gate_run(project_dir: Path, run_id: str, gate_id: str, profile: str | None, 
     root = project_dir.resolve()
     try:
         run_dir = _run_dir(root, run_id)
+        if gate_id == unitpolicy.GATE_ID:
+            snapshot = _unit_tests_not_applicable(root, run_id)
+            if snapshot is not None:
+                _record_unit_tests_not_applicable(root, run_dir, snapshot, evidence)
+                return
         spec = load_gate_spec(root, gate_id, _profile(root, profile))
         if spec is None:
             raise click.ClickException(

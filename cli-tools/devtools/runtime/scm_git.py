@@ -12,6 +12,11 @@ from devtools.runtime.workspace import _git, diff_hash, run_git
 
 QUALITY_REPORTS_DIR = "docs/quality/"
 QUALITY_REPORTS_UNIT = "quality-reports"
+GRADLE_WRAPPER_UNIT = "gradle-wrapper"
+# Único binario admitido: el wrapper de Gradle, que permite compilar desde un clon limpio.
+GRADLE_WRAPPER_FILES = (
+    "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties", "gradlew", "gradlew.bat",
+)
 PROTECTED_BRANCHES = ("main", "master", "develop")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,120}$")
 _BINARY_EXT = (".jar", ".aar", ".apk", ".ipa", ".keystore", ".jks", ".p12", ".so", ".dylib", ".class", ".zip")
@@ -34,22 +39,39 @@ def _porcelain_files(cwd: Path) -> list[str]:
     return sorted(set(files))
 
 
+def _claims(entries: set[str], path: str) -> bool:
+    """Una entrada del plan puede ser una ruta exacta, un directorio (termina en `/`) o un glob."""
+    for entry in entries:
+        if path == entry:
+            return True
+        if entry.endswith("/") and path.startswith(entry):
+            return True
+        if any(ch in entry for ch in "*?[") and _matches(path, [entry]):
+            return True
+    return False
+
+
 def plan_commits(cwd: Path, units: list[dict[str, Any]]) -> dict[str, Any]:
     """Agrupa los cambios pendientes por unidad; lo que no pertenece a ninguna unidad es inesperado."""
     pending = _porcelain_files(cwd)
     groups, claimed = [], set()
     for unit in units:
-        files = [f for f in pending if f in set(unit.get("files", [])) | set(unit.get("tests", [])) and f not in claimed]
+        entries = set(unit.get("files", [])) | set(unit.get("tests", []))
+        files = [f for f in pending if f not in claimed and _claims(entries, f)]
         if files:
             claimed.update(files)
             groups.append({"unit": unit["id"], "title": unit.get("title", ""), "ac_refs": unit.get("ac_refs", []),
                            "files": files})
     rest = [f for f in pending if f not in claimed]
+    wrapper = [f for f in rest if f in GRADLE_WRAPPER_FILES]
+    if wrapper:
+        groups.append({"unit": GRADLE_WRAPPER_UNIT, "title": "Gradle Wrapper para compilar desde un clon limpio",
+                       "ac_refs": [], "files": wrapper})
     reports = [f for f in rest if f.startswith(QUALITY_REPORTS_DIR)]
     if reports:
         groups.append({"unit": QUALITY_REPORTS_UNIT, "title": "informes de auditoría de calidad", "ac_refs": [],
                        "files": reports})
-    return {"groups": groups, "unexpected": [f for f in rest if f not in reports]}
+    return {"groups": groups, "unexpected": [f for f in rest if f not in reports and f not in wrapper]}
 
 
 def _is_additive_ci_change(cwd: Path, name: str) -> bool:
@@ -62,7 +84,8 @@ def _is_additive_ci_change(cwd: Path, name: str) -> bool:
 
 def precheck_files(cwd: Path, files: list[str]) -> list[dict[str, str]]:
     """Secretos, binarios y configuración de CI/calidad: bloquean el commit."""
-    problems = [{"file": f, "rule": "binary"} for f in files if f.lower().endswith(_BINARY_EXT)]
+    problems = [{"file": f, "rule": "binary"} for f in files
+                if f.lower().endswith(_BINARY_EXT) and f not in GRADLE_WRAPPER_FILES]
     problems += [{"file": f, "rule": "quality_or_ci_config"} for f in files
                  if _matches(f, QUALITY_CONFIG_GLOBS) and _exists_in_base(cwd, "HEAD", f)
                  and not _is_additive_ci_change(cwd, f)]
@@ -84,6 +107,28 @@ def commit_group(cwd: Path, group: dict[str, Any], message: str) -> dict[str, st
         raise PolicyViolation(f"git commit falló: {done.stderr.strip()[:200]}")
     sha = run_git(cwd, "rev-parse", "HEAD").strip()
     return {"sha": sha, "diff_hash": diff_hash(cwd, f"{sha}~1", group["files"])}
+
+
+def merge_local(cwd: Path, branch: str, target: str, approved_sha: str) -> dict[str, str]:
+    """Integra `branch` en `target` sin remoto y verifica con git que el SHA aprobado quedó dentro."""
+    for name in (branch, target):
+        if not _BRANCH_RE.match(name) or ".." in name:
+            raise PolicyViolation(f"rama no válida: {name!r}")
+    head = run_git(cwd, "rev-parse", branch).strip()
+    if head != approved_sha:
+        raise PolicyViolation("el SHA actual de la rama no coincide con el SHA aprobado")
+    if _git(cwd, "merge-base", "--is-ancestor", approved_sha, target).returncode != 0:
+        if run_git(cwd, "rev-parse", "--abbrev-ref", "HEAD").strip() != target:
+            raise PolicyViolation(f"sitúate en {target} (árbol limpio) para integrar {branch} en local")
+        if run_git(cwd, "status", "--porcelain", "-uno").strip():
+            raise PolicyViolation("el árbol tiene cambios sin confirmar; no se integra")
+        done = _git(cwd, *_commit_ident(cwd), "merge", "--no-ff", "-m", f"Merge {branch} into {target}", branch)
+        if done.returncode != 0:
+            _git(cwd, "merge", "--abort")
+            raise PolicyViolation(f"git merge falló: {done.stderr.strip()[:200]}")
+    if _git(cwd, "merge-base", "--is-ancestor", approved_sha, target).returncode != 0:
+        raise PolicyViolation(f"git no confirma que {approved_sha[:12]} esté en {target}")
+    return {"sha": run_git(cwd, "rev-parse", target).strip()}
 
 
 def remote_head(cwd: Path, remote: str, branch: str) -> str | None:

@@ -7,8 +7,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from devtools.runtime.errors import PolicyViolation, ValidationError
+from devtools.runtime import unitpolicy
+from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation, ValidationError
 from devtools.runtime.redact import redact
+from devtools.runtime.store import FileStateStore
 
 SCHEMA_VERSION = 1
 LAYERS = ("integration", "e2e")
@@ -174,8 +176,31 @@ def _validate_artifacts(case: dict[str, Any], where: str, evidence_root: Path | 
     return problems
 
 
+def _unit_policy_state(run_dir: Path) -> Any:
+    try:
+        return FileStateStore(Path(run_dir).parent).load(Path(run_dir).name)
+    except DevkitRuntimeError:
+        return None  # sin estado legible se aplica el comportamiento conservador (required)
+
+
+def _not_applicable_problems(state: Any, gate: Any) -> list[str]:
+    snapshot = unitpolicy.effective(state)
+    problems = []
+    if not isinstance(gate, dict) or gate.get("status") != unitpolicy.NOT_APPLICABLE:
+        problems.append("la política del run es unit_tests not_applicable pero DEV no registró ese estado")
+    elif gate.get("policy_hash") != snapshot["policy_hash"] or gate.get("inputs_hash") != snapshot["policy_hash"]:
+        problems.append("la evidencia unit_tests not_applicable no corresponde a la política congelada del run")
+    if (state.gates.get(unitpolicy.GATE_ID) or {}).get("status") != unitpolicy.NOT_APPLICABLE:
+        problems.append("el run no aceptó evidencia unit_tests not_applicable en DEV.GATES")
+    return problems
+
+
 def dev_unit_evidence_problems(run_dir: Path) -> list[str]:
-    """Comprueba que DEV dejó un gate unitario verde con el informe nativo conservado e íntegro."""
+    """Comprueba la evidencia unitaria de DEV según la política congelada del run.
+
+    `required`: gate verde con el informe nativo conservado e íntegro. `not_applicable`: solo el registro
+    autorizado por la política congelada, sin informe nativo.
+    """
     gate_path = Path(run_dir) / "artifacts" / "gates" / "unit_tests.json"
     if not gate_path.is_file():
         return ["falta la evidencia DEV.GATES unit_tests; QA no repite tests unitarios"]
@@ -183,6 +208,9 @@ def dev_unit_evidence_problems(run_dir: Path) -> list[str]:
         gate = json.loads(gate_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return [f"no se pudo leer la evidencia unit_tests de DEV: {exc}"]
+    state = _unit_policy_state(run_dir)
+    if state is not None and unitpolicy.is_not_applicable(state):
+        return _not_applicable_problems(state, gate)
     if not isinstance(gate, dict) or gate.get("status") != "passed":
         return ["la evidencia unit_tests de DEV no está en estado passed"]
     reports = gate.get("report_artifacts")

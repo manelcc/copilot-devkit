@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import gates, machine, observability
+from . import gates, machine, observability, unitpolicy
 from .errors import NotFound, PolicyViolation, TransitionError, ValidationError
 from .git import GitPort
 from .models import (
@@ -112,6 +112,7 @@ class RunService:
             approval_requirements=machine.default_approval_requirements(),
             recovery={"last_safe_checkpoint": None, "resume_hint": None},
             head_sha=self._head(),
+            unit_tests_policy=unitpolicy.build_snapshot(settings.unit_tests, settings.config_hash, now),
         )
         if adopt:
             self._adopt(state, area, reason, mr, now)
@@ -396,7 +397,7 @@ class RunService:
         target_branch: str, head_sha: str, user_approved: bool,
     ) -> RunState:
         """Stores provider-verified merge state for the INT.MERGE gate."""
-        if provider not in ("gitlab", "github"):
+        if provider not in ("gitlab", "github", "local"):
             raise ValidationError([f"proveedor SCM no soportado: {provider!r}"])
         with self.store.lock(run_id):
             state = self.store.load(run_id)
@@ -446,7 +447,7 @@ class RunService:
                 "checkpoint": checkpoint_id,
                 "finished_at": evidence.finished_at,
             }
-            if evidence.gate_id in state.stale_gates and evidence.status == "passed":
+            if evidence.gate_id in state.stale_gates and evidence.status in ("passed", "not_applicable"):
                 state.stale_gates.remove(evidence.gate_id)
         for uri in result.artifacts:
             state.artifacts.append({"uri": uri, "state": origin, "checkpoint": checkpoint_id})
@@ -604,6 +605,69 @@ class RunService:
         def change(state: RunState) -> None:
             state.qa_policy = dict(policy)
         return self._mutate(run_id, "qa_policy_set", change, **policy)
+
+    @staticmethod
+    def _check_unit_tests_policy_applicable(state: RunState, proposed: dict[str, Any]) -> None:
+        if state.status in TERMINAL_RUN_STATUSES:
+            raise TransitionError([f"el run ya está terminado (estado: {state.status})"])
+        if state.unit_tests_policy is not None:
+            raise TransitionError([
+                "el run ya tiene una política de unit_tests congelada; no se reescribe "
+                "(los runs nuevos toman la configuración vigente)"
+            ])
+        if proposed["policy"] != unitpolicy.NOT_APPLICABLE:
+            raise ValidationError([
+                "la configuración del proyecto no declara testing.unit_tests.policy: not_applicable; "
+                "no hay nada que aplicar (el run conserva el comportamiento 'required')"
+            ])
+        if (state.gates.get(unitpolicy.GATE_ID) or {}).get("status") == "passed":
+            raise TransitionError([
+                "el run ya tiene evidencia unit_tests passed; aplicar not_applicable la contradiría"
+            ])
+
+    def request_unit_tests_policy_approval(self, run_id: str, settings: ProjectSettings) -> dict[str, Any]:
+        """Valida que la política se pueda aplicar y solicita la aprobación humana ligada a run, política y config."""
+        proposed = unitpolicy.build_snapshot(settings.unit_tests, settings.config_hash, self._now(),
+                                             unitpolicy.SOURCE_MIGRATION)
+        self._check_unit_tests_policy_applicable(self.store.load(run_id), proposed)
+        reason = f"aplicar unit_tests not_applicable al run existente: {proposed['reason']}"
+        return self.request_approval(run_id, unitpolicy.MIGRATION_ACTION,
+                                     unitpolicy.migration_hash(run_id, proposed), reason)
+
+    def apply_unit_tests_policy(self, run_id: str, settings: ProjectSettings) -> RunState:
+        """Congela en un run antiguo la política `not_applicable` declarada en la configuración del proyecto.
+
+        Solo para runs sin instantánea (comportamiento `required` heredado), con una aprobación humana vigente
+        ligada al run, la política y la configuración. No toca checkpoints, pasos, evidencias ni artefactos.
+        """
+        proposed = unitpolicy.build_snapshot(settings.unit_tests, settings.config_hash, self._now(),
+                                             unitpolicy.SOURCE_MIGRATION)
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            self._check_unit_tests_policy_applicable(state, proposed)
+            wanted = unitpolicy.migration_hash(run_id, proposed)
+            approval = gates.find_approval(state, unitpolicy.MIGRATION_ACTION, wanted, self._clock())
+            if approval is None:
+                raise PolicyViolation(
+                    f"falta una aprobación concedida y vigente para '{unitpolicy.MIGRATION_ACTION}' en "
+                    f"{state.current_state} con parámetros {wanted} "
+                    "(solicítala con `run apply-unit-tests-policy`)"
+                )
+            now = self._now()
+            approval["status"] = gates.APPROVAL_CONSUMED
+            approval["consumed_at"] = now
+            proposed["approval_id"] = approval["id"]
+            state.unit_tests_policy = proposed
+            state.updated_at = now
+            self.store.save(state, expected)
+            self.store.append_event(
+                run_id,
+                self._event(state, "unit_tests_policy_applied", policy=proposed["policy"], reason=proposed["reason"],
+                            policy_hash=proposed["policy_hash"], config_hash=proposed["config_hash"],
+                            approval_id=approval["id"], previous="required (sin instantánea)"),
+            )
+            return state
 
     def abort(self, run_id: str, reason: str) -> RunState:
         def change(state: RunState) -> None:
@@ -784,6 +848,7 @@ class RunService:
             "pending_approvals": [a["id"] for a in state.approvals if a["status"] == "pending"],
             "head_sha": state.head_sha,
             "last_reconciliation": state.recovery.get("last_reconciliation", []),
+            "unit_tests_policy": unitpolicy.effective(state),
         }
 
     def next_info(self, run_id: str) -> dict[str, Any]:

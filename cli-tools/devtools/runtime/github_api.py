@@ -68,7 +68,7 @@ def load_github_config(project_dir: Path, env: str) -> GitHubConfig:
 
 
 def env_provider(project_dir: Path, env: str) -> str:
-    """Proveedor declarado en `.devkit/environments/<env>.yaml` (gitlab por defecto)."""
+    """Proveedor declarado en `.devkit/environments/<env>.yaml` (gitlab por defecto; `local` = sin remoto)."""
     path = Path(project_dir) / ".devkit" / "environments" / f"{env}.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
