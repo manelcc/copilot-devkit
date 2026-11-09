@@ -68,6 +68,7 @@ def _cases_from_cards(cards: list[dict[str, Any]], approved: dict[str, str],
         cases.append({"id": card["id"], "ac_refs": list(card["ac_refs"]), "title": str(card["title"])[:120],
                       "layer": layer, "framework": approved[layer], "critical": layer == "e2e",
                       "automation": card["automation"], "device": card["device"], "card": True,
+                      "evidence": list(card.get("evidence", [])),
                       "units": sorted({u for ac in card["ac_refs"] for u in units_by_ac.get(ac, [])})})
     return cases
 

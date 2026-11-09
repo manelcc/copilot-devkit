@@ -77,6 +77,13 @@ def test_plan_never_introduces_unapproved_framework(env: dict[str, Any]) -> None
         qa.build_plan(ACS, [], {"unit": "junit"}, False, SHA)
 
 
+def test_qa_matrix_preserves_required_card_evidence() -> None:
+    card = {"id": "TC-MANUAL", "ac_refs": ["AC-1"], "title": "Cleanup", "layer": "e2e",
+            "automation": "manual", "device": "ios", "evidence": ["screenshot", "trace"]}
+    matrix = qa.build_plan(ACS, [], APPROVED, False, SHA, [card])
+    assert matrix["cases"][0]["evidence"] == ["screenshot", "trace"]
+
+
 def test_qa_plan_requires_passed_dev_unit_gate_with_intact_report(env: dict[str, Any]) -> None:
     missing = invoke("qa", "plan", env["run"], "--acceptance", str(env["ac"]), "--build-sha", SHA,
                      "--project-dir", str(env["root"]), *FW)
@@ -205,6 +212,96 @@ def test_manual_execution_requires_attestation_and_captured_evidence(env: dict[s
     saved = json.loads((run_dir / "execution-report.json").read_text())
     assert saved["cases"][0]["execution_mode"] == "manual"
     assert saved["cases"][0]["attestation"]["actor"] == "tester@example"
+
+
+@pytest.mark.parametrize("mutation", [None, "pending", "missing_approval", "wrong_case", "build", "artifact",
+                                      "checkpoint_artifact", "failed"])
+@pytest.mark.parametrize("channel", ["chat", "terminal"])
+def test_chat_manual_qa_records_exact_case_and_validates_build(env: dict[str, Any], mutation: str | None,
+                                                             channel: str) -> None:
+    from devtools.runtime.workspace import diff_hash
+    from tests.helpers import manual_package, result, walk_to
+
+    root = env["root"]
+    service = env["service"]
+    state = service.start("US-QA", "feature/us-1", ProjectSettings(), area="QA", adopt=True, reason="test fixture")
+    service.checkpoint(state.run_id, result(state.run_id, state.current_state,
+                                          gates=state.requirements[state.current_state]))
+    walk_to(service, state.run_id, "QA.EXECUTE")
+    state = service.get(state.run_id)
+    qdir = root / ".devkit/runs" / state.run_id / "qa"
+    qdir.mkdir(parents=True, exist_ok=True)
+    build_sha = diff_hash(root, "HEAD")
+    ids = ["TC-MANUAL", "TC-PENDING"] if mutation == "pending" else ["TC-MANUAL"]
+    matrix = {"build_sha": build_sha, "cases": [
+        {"id": case_id, "automation": "manual", "ac_refs": ["AC-1"], "layer": "e2e",
+         "framework": "manual-checklist"} for case_id in ids]}
+    (qdir / "traceability-matrix.json").write_text(json.dumps(matrix))
+    import yaml
+    (root / ".devkit/project.yaml").write_text(yaml.safe_dump({
+        "agent": {"approval_channel": "chat"}, "qa": {"target": "https://stage.example", "commands": []}}))
+    prepared = invoke("qa", "run-configured", state.run_id, "--build-sha", build_sha,
+                      "--environment-id", "stage", "--target-version", "app:1.2.3", "--os", "iOS 18.0",
+                      "--device", "simulator-1", "--project-dir", str(root))
+    assert prepared.exit_code == 1, prepared.output
+    raw_path = qdir / "raw-report.json"
+    path = manual_package(root, state, matrix, "qa", ["TC-MANUAL"])
+    if mutation == "failed":
+        report = json.loads(path.read_text())
+        report["cases"][0]["result"] = "failed"
+        path.write_text(json.dumps(report))
+    args = ("qa", "attest", state.run_id, "--case", "TC-MANUAL", "--manual-report", str(path),
+            "--project-dir", str(root))
+    requested = invoke(*args, "--request-approval")
+    assert requested.exit_code == 0, requested.output
+    approval_id = json.loads(requested.output)["approval"]["id"]
+    if mutation == "missing_approval":
+        rejected = invoke(*args, "--approval-id", approval_id)
+        assert rejected.exit_code != 0
+        assert json.loads(raw_path.read_text())["cases"][0]["status"] == "pending_human"
+        return
+    if channel == "chat":
+        granted = invoke("run", "--project-dir", str(root), "grant", state.run_id, approval_id,
+                         "--user-message", "Confirmo el caso manual y su resultado observado")
+        assert granted.exit_code == 0, granted.output
+    else:
+        service.decide_approval(state.run_id, approval_id, True, {"user": "human-tester", "interactive": True})
+    if mutation == "wrong_case":
+        changed = json.loads(path.read_text())
+        changed["cases"][0]["actual"] = "A different observed result"
+        path.write_text(json.dumps(changed))
+    if mutation == "build":
+        environment = json.loads((qdir / "environment.json").read_text())
+        environment["target_version"] = "another-build"
+        (qdir / "environment.json").write_text(json.dumps(environment))
+    attested = invoke(*args, "--approval-id", approval_id)
+    if mutation in ("wrong_case", "build"):
+        assert attested.exit_code != 0, attested.output
+        assert json.loads(raw_path.read_text())["cases"][0]["status"] == "pending_human"
+        return
+    assert attested.exit_code == 0, attested.output
+    saved = json.loads(raw_path.read_text())
+    assert saved["cases"][0]["attestation"]["decided_by"].get("channel", "terminal") == channel
+    if mutation == "pending":
+        assert saved["cases"][1]["status"] == "pending_human"
+    if mutation == "artifact":
+        (qdir / saved["cases"][0]["artifacts"][0]).write_bytes(b"altered capture")
+    executed = invoke("qa", "execute", state.run_id, "--report", str(raw_path), "--project-dir", str(root), "--evidence")
+    if mutation in ("pending", "artifact", "failed"):
+        assert executed.exit_code != 0, executed.output
+        if mutation == "failed":
+            assert json.loads((qdir / "execution-report.json").read_text())["cases"][0]["status"] == "failed"
+    else:
+        assert executed.exit_code == 0, executed.output
+        payload = result(state.run_id, "QA.EXECUTE")
+        payload["evidence"] = [json.loads(executed.output)]
+        if mutation == "checkpoint_artifact":
+            (qdir / saved["cases"][0]["artifacts"][0]).write_bytes(b"altered after execute")
+            from devtools.runtime.errors import TransitionError
+            with pytest.raises(TransitionError, match="manual"):
+                service.checkpoint(state.run_id, payload)
+        else:
+            assert service.checkpoint(state.run_id, payload).current_state == "QA.REGRESSION"
 
 
 def test_configured_integration_runner_captures_command_and_docker_evidence(env: dict[str, Any],

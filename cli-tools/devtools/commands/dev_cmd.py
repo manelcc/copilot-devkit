@@ -10,7 +10,7 @@ import click
 
 from devtools.commands.init_cmd import _evidence_option, _project_option, _read_json
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime import unitpolicy
+from devtools.runtime import manualevidence, unitpolicy
 from devtools.runtime.access import PROTECTED_WRITE_ACTION, RULES_RELATIVE_PATH, AccessRules
 from devtools.runtime.gates import is_expired
 from devtools.runtime.conventions import check_ui_conventions, load_ui_conventions
@@ -21,6 +21,7 @@ from devtools.runtime.evidence import build_evidence
 from devtools.runtime.findings import DecisionStore, load_findings
 from devtools.runtime.gaterun import GATES, load_gate_spec, run_gate
 from devtools.runtime.git import GitPort
+from devtools.runtime.humanapproval import decision_actor, require_approval
 from devtools.runtime.plan import plan_hash, validate_plan
 from devtools.runtime.redact import redact
 from devtools.runtime.scope import changed_files, check_no_relaxation, check_scope
@@ -441,12 +442,42 @@ def _read_work_item(path: Path) -> Any:
 @click.option("--cwd", type=click.Path(file_okay=False, path_type=Path), default=None)
 @click.option("--accept-degraded", is_flag=True,
               help="Acepta la degradación (sin CLI): la evidencia lo declara y queda en el informe.")
+@click.option("--manual-report", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
+@click.option("--plan", "manual_plan", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
+@click.option("--request-approval", is_flag=True, help="Solicita aprobacion del contenido manual exacto.")
+@click.option("--approval-id", default=None, help="Aprobacion humana del informe manual exacto.")
 @_evidence_option
 def gate_smoke(project_dir: Path, run_id: str, base: str | None, cwd: Path | None, accept_degraded: bool,
-               evidence: bool) -> None:
+               evidence: bool, manual_report: Path | None, manual_plan: Path | None,
+               request_approval: bool, approval_id: str | None) -> None:
     """Gate `device_smoke`: obligatorio si el cambio toca UI; sin CLI `android` se degrada y se registra."""
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
+    if manual_report is not None:
+        if manual_plan is None or accept_degraded or request_approval == bool(approval_id):
+            raise click.ClickException("smoke manual requiere --plan y exactamente --request-approval o --approval-id")
+        try:
+            service = _run_service(root)
+            report = manualevidence.read_object(manual_report)
+            plan = manualevidence.read_object(manual_plan)
+            workdir = _workdir(root, run_id, cwd)
+            manualevidence.validate(report, manual_report.parent, service.get(run_id), workdir, plan, "smoke")
+            if request_approval:
+                approval = service.request_approval(run_id, manualevidence.ACTIONS["smoke"],
+                    manualevidence.digest(report), "Atestacion smoke manual: " + json.dumps(report, ensure_ascii=False))
+                click.echo(json.dumps({"approval": approval, "report": report}, ensure_ascii=False, indent=2))
+                return
+            record = service.attest_manual(run_id, manual_report, plan, workdir, "smoke", approval_id)
+            native = {"schema_version": 1, "execution_mode": "manual", "manual_record": record,
+                      "status": "passed" if all(case["result"] == "passed" for case in report["cases"]) else "failed"}
+            _store_artifact(root, _run_dir(root, run_id), "gates/device_smoke.json", native)
+            _emit("device_smoke", native["status"] == "passed", manualevidence.TOOL, record["inputs_hash"],
+                  started, f"device_smoke manual: {native['status']}", record["uri"], evidence)
+            return
+        except DevkitRuntimeError as exc:
+            raise _fail(exc) from exc
+    if manual_plan or request_approval or approval_id:
+        raise click.ClickException("las opciones manuales requieren --manual-report")
     try:
         run_dir = _run_dir(root, run_id)
         workdir, base_ref = _workdir(root, run_id, cwd), _base(root, run_id, base)
@@ -628,7 +659,9 @@ def decision_request_exception(project_dir: Path, run_id: str, finding_id: str, 
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     click.echo(f"Aprobación {approval['id']} solicitada; caduca {approval['expires_at']}. "
-               f"Una persona debe ejecutar `devtools run approve {run_id} {approval['id']}`; "
+               f"Si el canal es chat, pregunta a la persona y registra su respuesta con "
+               f"`devtools run grant {run_id} {approval['id']} --user-message <cita>`; "
+               f"para terminal, `devtools run approve {run_id} {approval['id']}`; "
                f"después aplica con `devtools decision apply-exception {run_id} {finding_id} {approval['id']}`.")
 
 
@@ -638,7 +671,7 @@ def decision_request_exception(project_dir: Path, run_id: str, finding_id: str, 
 @click.argument("finding_id")
 @click.argument("approval_id")
 def decision_apply_exception(project_dir: Path, run_id: str, finding_id: str, approval_id: str) -> None:
-    """Registra una excepción solo después de la aprobación interactiva del mismo finding."""
+    """Registra una excepción tras la aprobación humana del mismo finding, por terminal o chat."""
     run_dir = _run_dir(project_dir, run_id)
     _open_blocking_finding(run_dir, finding_id)
     service = _run_service(project_dir)
@@ -648,17 +681,15 @@ def decision_apply_exception(project_dir: Path, run_id: str, finding_id: str, ap
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     if (approval is None or approval.get("action") != "finding_exception"
-            or approval.get("status") != "granted" or is_expired(approval, datetime.now(timezone.utc))):
+            or approval.get("status") != "granted"):
         raise click.ClickException("la aprobación no existe, no está concedida o ha caducado")
     reason = approval.get("reason", "")
-    approver = (approval.get("decided_by") or {}).get("user")
-    if (approval.get("state") != state.current_state
-            or approval.get("params_hash") != _finding_exception_hash(finding_id, reason)
-            or not approver or not approval.get("decided_at")):
-        raise click.ClickException("la aprobación no corresponde al finding/run actual o no identifica al aprobador")
-    exception = {"justification": reason, "approved_by": str(approver), "approval_id": approval_id,
-                 "approved_at": approval["decided_at"], "expires_at": approval["expires_at"]}
     try:
+        require_approval(state, approval_id, "finding_exception", _finding_exception_hash(finding_id, reason),
+                         datetime.now(timezone.utc))
+        exception = {"justification": reason, "approved_by": decision_actor(approval), "approval_id": approval_id,
+                     "approved_at": approval["decided_at"], "expires_at": approval["expires_at"],
+                     "decided_by": approval["decided_by"]}
         DecisionStore(run_dir).record_exception(finding_id, exception)
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc

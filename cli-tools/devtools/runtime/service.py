@@ -6,9 +6,10 @@ import re
 import secrets
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
-from . import gates, machine, observability, unitpolicy
+from . import gates, machine, manualevidence, observability, unitpolicy
 from .errors import NotFound, PolicyViolation, TransitionError, ValidationError
 from .git import GitPort
 from .models import (
@@ -255,6 +256,7 @@ class RunService:
                 raise TransitionError([f"INIT no puede cerrar el plan en la rama protegida '{state.branch}': "
                                        "crea la rama de feature con `devtools run branch`"])
             problems = gates.evaluate(state, result, self._clock())
+            problems.extend(manualevidence.checkpoint_problems(self, state, result))
             if problems:
                 self.store.append_event(
                     run_id, self._event(state, "checkpoint_rejected", status=result.status, problems=problems)
@@ -769,6 +771,51 @@ class RunService:
 
     def list_approvals(self, run_id: str) -> list[dict[str, Any]]:
         return list(self.store.load(run_id).approvals)
+
+    def attest_manual(self, run_id: str, report_path: Path, plan: dict[str, Any], cwd: Path,
+                      kind: str, approval_id: str, case_id: str | None = None) -> dict[str, Any]:
+        from .humanapproval import require_approval
+
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            report = manualevidence.read_object(report_path)
+            manualevidence.validate(report, report_path.parent, state, cwd, plan, kind, case_id)
+            run_dir = self.store._dir(run_id)
+            project = self.store.root.resolve().parents[1]
+            if not cwd.resolve().is_relative_to(project):
+                raise ValidationError(["el codigo probado debe estar dentro del proyecto"])
+            if kind == "qa":
+                manualevidence.validate_qa_context(report, run_dir / "qa", plan)
+            params = manualevidence.digest(report)
+            existing = next((item for item in state.artifacts if item.get("kind") == "manual_attestation"
+                             and item.get("inputs_hash") == params and item.get("approval_id") == approval_id), None)
+            approval = require_approval(state, approval_id, manualevidence.ACTIONS[kind], params, self._clock(),
+                                        allow_consumed=existing is not None)
+            if datetime.fromisoformat(report["executed_at"]) > datetime.fromisoformat(approval["decided_at"]):
+                raise ValidationError(["la atestacion humana debe confirmar una prueba ya ejecutada"])
+            package = manualevidence.archive(run_dir, report, report_path.parent, plan)
+            if existing:
+                if kind == "qa":
+                    manualevidence.apply_qa_case(run_dir / "qa", report, existing, package, approval)
+                return existing
+            record = {"kind": "manual_attestation", "manual_kind": kind, "case_id": case_id,
+                      "inputs_hash": params, "approval_id": approval_id,
+                      "uri": (package / "report.json").resolve().relative_to(project).as_posix(),
+                      "cwd": cwd.resolve().relative_to(project).as_posix(), "recorded_at": self._now()}
+            if kind == "qa":
+                manualevidence.apply_qa_case(run_dir / "qa", report, record, package, approval)
+            state.artifacts.append(record)
+            if kind == "smoke":
+                required = state.requirements.setdefault("DEV.GATES", [])
+                if "device_smoke" not in required:
+                    required.append("device_smoke")
+            approval["status"] = gates.APPROVAL_CONSUMED
+            approval["consumed_at"] = self._now()
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(run_id, self._event(state, "manual_attestation_recorded", record=record))
+            return record
 
     # -- acciones externas (idempotencia) ------------------------------------
 

@@ -549,6 +549,38 @@ def test_cli_workitem_manual_file_requires_validator_and_criteria(repo: Path) ->
     assert result.exit_code == 1 and json.loads(result.output)["status"] == "failed"
 
 
+def test_revised_story_keeps_snapshot_and_reapproves_successor_plan(repo: Path) -> None:
+    (repo / "us.md").write_text(MANUAL_US)
+    first = run_cli("workitem", "resolve", "--project-dir", str(repo), "--manual-file", "us.md",
+                    "--output", ".devkit/wi-r1.json")
+    assert first.exit_code == 0, first.output
+    previous = repo / ".devkit/wi-r1.json"
+    original = previous.read_bytes()
+    (repo / "us.md").write_text(MANUAL_US.replace("quiero entrar con huella", "quiero autenticarme con huella"))
+    revised = run_cli("workitem", "resolve", "--project-dir", str(repo), "--manual-file", "us.md",
+                      "--previous", str(previous), "--output", ".devkit/wi-r2.json", "--evidence")
+    assert revised.exit_code == 1 and "cambió" in json.loads(revised.output)["summary"]
+    assert previous.read_bytes() == original
+    plan_path = repo / ".devkit/plan-r2.json"
+    plan_path.write_text(json.dumps({**good_plan(), "summary": "Revisado contra la nueva historia"}))
+    current = repo / ".devkit/wi-r2.json"
+    args = ["--plan", str(plan_path), "--work-item", str(current), "--project-dir", str(repo)]
+    assert run_cli("plan", "validate", *args).exit_code == 0
+    service = RunService(FileStateStore(repo / ".devkit/runs"))
+    old = service.start("US-42", "feature/us-42", ProjectSettings())
+    service.pause(old.run_id, "Historia revisada: se conserva el run anterior")
+    successor = service.start("US-42", "feature/us-42", ProjectSettings())
+    requested = run_cli("plan", "request-approval", successor.run_id, *args)
+    assert requested.exit_code == 0, requested.output
+    pending = service.list_approvals(successor.run_id)[0]
+    granted = run_cli("run", "--project-dir", str(repo), "grant", successor.run_id, pending["id"],
+                      "--user-message", "Apruebo este plan revisado y el run sucesor")
+    assert granted.exit_code == 0, granted.output
+    assert service.get(old.run_id).status == "paused"
+    assert previous.read_bytes() == original
+    assert service.list_approvals(successor.run_id)[0]["params_hash"] == plan_hash(json.loads(plan_path.read_text()))
+
+
 def test_cli_plan_validate_render_and_approval_flow(repo: Path) -> None:
     (repo / "plan.json").write_text(json.dumps(good_plan()))
     (repo / "wi.json").write_text(json.dumps(work_item()))

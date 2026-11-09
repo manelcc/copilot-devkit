@@ -16,6 +16,8 @@ CATEGORY = {
     "checkpoint_rejected": "error", "resume_rejected": "error", "unit_tests_policy_applied": "policy",
     "approval_requested": "approval", "approval_granted": "approval", "approval_denied": "approval",
     "approval_expired": "approval", "action_recorded": "external_action",
+    "qa_policy_set": "policy",
+    "manual_attestation_recorded": "gate",
 }
 # Tipos que los agentes/CLI pueden registrar a mano con `run event`.
 RECORDABLE = ("tool_call", "model_call", "gate", "policy", "handoff", "error")

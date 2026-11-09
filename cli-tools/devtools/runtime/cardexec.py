@@ -236,15 +236,21 @@ def render_markdown(report: dict[str, Any], run_id: str) -> str:
              f"· target `{report.get('target_version', 'sin versión')}` · {report['os']} · {report['device']} · seed `{report['seed']}`",
              f"- Resultado: {counts['passed']} ok, {counts['failed']} fallos, "
              f"{counts['pending_human']} pendientes de persona, {counts['skipped']} omitidas", "",
-             "| Ficha | AC | Estado | Clasificación | Acciones de usuario |", "|---|---|---|---|---|"]
+             "| Ficha | AC | Estado | Modalidad | Clasificación | Acciones de usuario |", "|---|---|---|---|---|---|"]
     for case in report["cases"]:
         actions = ", ".join(f"{a['outcome']} ({a['waited_s']} s)" for a in case.get("user_actions", [])) or "-"
         lines.append(f"| `{case['case_id']}` | {', '.join(case.get('ac_refs', []))} | {case['status']} | "
-                     f"{case.get('classification', '-')} | {actions} |")
+                     f"{case.get('execution_mode', '-')} | {case.get('classification', '-')} | {actions} |")
     for case in report["cases"]:
         details = [f"- Motivo: {case['reason']}"] if case.get("reason") else []
         if case.get("error"):
             details.append(f"- Error: {case['error']}")
+        attestation = case.get("attestation")
+        if attestation:
+            channel = attestation.get("decided_by", {}).get("channel", "terminal")
+            details.append(f"- Atestacion manual: {attestation.get('actor', '-')} "
+                           f"({channel}, {attestation.get('timestamp', '-')}); "
+                           f"aprobacion {attestation.get('approval_id', 'confirmacion interactiva')}")
         details += [f"- Evidencia: `{a}` (SHA-256 `{case.get('artifact_hashes', {}).get(a, 'sin hash')}`)"
                     for a in case.get("artifacts", [])]
         details += [f"- Evidencia no capturada: {e}" for e in case.get("evidence_errors", [])]

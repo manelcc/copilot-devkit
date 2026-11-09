@@ -10,14 +10,15 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 
 import click
 import yaml
 
-from devtools.commands.dev_cmd import _emit, _run_dir, _workdir
+from devtools.commands.dev_cmd import _emit, _run_dir, _run_service, _workdir
 from devtools.commands.init_cmd import _evidence_option, _project_option
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime import cardexec, catalog, gates, journey as journeys, qa, testcards
+from devtools.runtime import cardexec, catalog, gates, journey as journeys, manualevidence, qa, testcards
 from devtools.runtime.baseline import _resolve_executable, parse_commands, scrubbed_environment
 from devtools.runtime.devicerunner import runner_for
 from devtools.runtime.errors import DevkitRuntimeError
@@ -325,10 +326,12 @@ def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build
 @click.option("--environment-id", required=True)
 @click.option("--target-version", required=True)
 @click.option("--os", "os_name", default=platform.platform, show_default="current host")
+@click.option("--device", "device_name", default="none", show_default=True,
+              help="Target de una campana solo manual; no ejecuta pruebas ni conecta un dispositivo.")
 @click.option("--seed", default="0", show_default=True)
 @_project_option
 def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_version: str, os_name: str,
-                       seed: str, project_dir: Path) -> None:
+                       device_name: str, seed: str, project_dir: Path) -> None:
     """Ejecuta comandos QA shell-free configurados y captura salida y evidencia Docker."""
     root = project_dir.resolve()
     run_dir = _run_dir(root, run_id)
@@ -336,6 +339,9 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
     matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz de trazabilidad")
     if build_sha != matrix.get("build_sha"):
         raise click.ClickException("build-sha distinto del árbol fijado en el plan de QA")
+    if device_name != "none" and (not device_name.strip() or any(
+            case.get("automation") != "manual" for case in matrix.get("cases", []))):
+        raise click.ClickException("--device en run-configured solo identifica targets de campanas totalmente manuales")
     config_path = root / ".devkit" / "project.yaml"
     config = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
     if config is not None and not isinstance(config, dict):
@@ -447,13 +453,13 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
                          else "product_defect", "error": output[-1500:] or done_outcome})
         results.append(case)
     report = {
-        "build_sha": build_sha, "os": os_name, "device": "none", "seed": seed,
+        "build_sha": build_sha, "os": os_name, "device": device_name, "seed": seed,
         "environment_id": environment_id, "target_version": target_version,
         "producer": "devkit-qa-command-runner", "runner_version": "0.1.0", "cases": results}
     qa.write_json(qdir / "raw-report.json", qa.triage_report(report))
     qa.write_json(qdir / "environment.json", {
         "environment_id": environment_id, "target_version": target_version, "target": qa_config.get("target"),
-        "os": os_name, "device": "none", "build_sha": build_sha, "seed": seed,
+        "os": os_name, "device": device_name, "build_sha": build_sha, "seed": seed,
         "services": [{"name": s["name"], "container": s["container"]} for s in services],
         "captured_at": started_report.isoformat(timespec="seconds")})
     (qdir / "report.md").write_text(cardexec.render_markdown(report, run_id), encoding="utf-8")
@@ -493,6 +499,17 @@ def execute_cmd(run_id: str, report_file: Path, project_dir: Path, evidence: boo
                 problems.append(f"environment.{key}: no coincide con el informe de ejecución")
     if report.get("build_sha") != matrix.get("build_sha"):
         problems.append("build_sha: no coincide con el árbol fijado en el plan QA")
+    service = _run_service(root)
+    state = service.get(run_id)
+    registered = {item.get("inputs_hash") for item in state.artifacts if item.get("kind") == "manual_attestation"}
+    for case in report.get("cases", []):
+        reference = (case.get("attestation") or {}).get("manual_record")
+        if reference and reference not in registered:
+            problems.append("atestacion QA sin registro del runtime")
+    if not problems:
+        verification = SimpleNamespace(status="passed", evidence=[SimpleNamespace(
+            gate_id="qa_execution", inputs_hash=qa.digest(report), tool="devtools-qa-execute")])
+        problems.extend(manualevidence.checkpoint_problems(service, state, verification, report, require_passed=False))
     blocking = [] if problems else qa.blocking_failures(report)
     if not problems:
         qa.write_json(run_dir / "qa" / "execution-report.json", report)
@@ -538,19 +555,46 @@ def execute_cmd(run_id: str, report_file: Path, project_dir: Path, evidence: boo
 @qa_group.command("attest")
 @click.argument("run_id")
 @click.option("--case", "case_id", required=True)
-@click.option("--actor", required=True, help="Nombre o identificador de quien ejecuta la prueba.")
-@click.option("--expected", required=True, help="Resultado esperado según el caso.")
-@click.option("--actual", required=True, help="Resultado observado por la persona.")
-@click.option("--result", type=click.Choice(("passed", "failed")), required=True)
+@click.option("--actor", default=None, help="Nombre o identificador de quien ejecuta la prueba.")
+@click.option("--expected", default=None, help="Resultado esperado según el caso.")
+@click.option("--actual", default=None, help="Resultado observado por la persona.")
+@click.option("--result", type=click.Choice(("passed", "failed")), default=None)
 @click.option("--artifact", "artifacts", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              required=True, help="Captura o vídeo que documenta la ejecución; repetible.")
+              help="Captura o vídeo que documenta la ejecución; repetible.")
+@click.option("--manual-report", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
+@click.option("--request-approval", is_flag=True)
+@click.option("--approval-id", default=None)
 @_project_option
-def attest_cmd(run_id: str, case_id: str, actor: str, expected: str, actual: str, result: str,
-               artifacts: tuple[Path, ...], project_dir: Path) -> None:
-    """Registra una ejecución manual después de confirmar el resultado en el terminal."""
+def attest_cmd(run_id: str, case_id: str, actor: str | None, expected: str | None, actual: str | None,
+               result: str | None, artifacts: tuple[Path, ...], project_dir: Path,
+               manual_report: Path | None, request_approval: bool, approval_id: str | None) -> None:
+    """Registra QA manual por aprobacion exacta o mediante el flujo interactivo existente."""
     root = project_dir.resolve()
     qdir = _run_dir(root, run_id) / "qa"
     matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz")
+    if manual_report is not None:
+        if request_approval == bool(approval_id) or any((actor, expected, actual, result, artifacts)):
+            raise click.ClickException("usa --manual-report con --request-approval o --approval-id, sin resultados duplicados")
+        try:
+            service = _run_service(root)
+            report = manualevidence.read_object(manual_report)
+            workdir = _workdir(root, run_id, None)
+            manualevidence.validate(report, manual_report.parent, service.get(run_id), workdir, matrix, "qa", case_id)
+            manualevidence.validate_qa_context(report, qdir, matrix)
+            if request_approval:
+                approval = service.request_approval(run_id, manualevidence.ACTIONS["qa"], manualevidence.digest(report),
+                    "Atestacion QA manual: " + json.dumps(report, ensure_ascii=False))
+                click.echo(json.dumps({"approval": approval, "report": report}, ensure_ascii=False, indent=2))
+                return
+            record = service.attest_manual(run_id, manual_report, matrix, workdir, "qa", approval_id, case_id)
+            click.echo(json.dumps({"case_id": case_id, "status": report["cases"][0]["result"], "record": record}))
+            return
+        except DevkitRuntimeError as exc:
+            raise _fail(exc) from exc
+    if request_approval or approval_id:
+        raise click.ClickException("las opciones de aprobacion requieren --manual-report")
+    if not all((actor, expected, actual, result, artifacts)):
+        raise click.ClickException("el flujo terminal exige --actor, --expected, --actual, --result y --artifact")
     planned = next((case for case in matrix.get("cases", []) if case.get("id") == case_id), None)
     if not planned or planned.get("automation") != "manual":
         raise click.ClickException(f"{case_id}: solo se puede atestiguar manualmente una ficha automation=manual")

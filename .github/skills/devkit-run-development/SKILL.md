@@ -59,6 +59,15 @@ que `devtools run checkpoint` valida. No hace push, MR ni merge.
    siguiente step nuevos, sin repetir contexto ya comunicado. Marca las operaciones largas para
    que el orquestador las anticipe al usuario.
 
+## Aprobaciones de chat y smoke manual
+
+- La referencia a aprobacion interactiva de excepciones del paso 4 solo aplica al canal terminal. Con `agent.approval_channel: chat`, mostrar la solicitud exacta, esperar el si humano y ejecutar `devtools run grant <run> <ap-id> --user-message "<cita literal>"`; despues `decision apply-exception` y repetir `findings check`. No inventar usuario ni renovar caducidades.
+- Un smoke realmente ejecutado por una persona se registra con `devtools gate smoke <run> --manual-report input.json --plan plan.json --request-approval`. Mostrar el contenido exacto, obtener confirmacion y registrar con `run grant`; repetir el smoke con `--approval-id <ap-id> --evidence`. Terminal conserva `run approve`. No usar comandos ficticios ni `--accept-degraded` para representar una prueba manual.
+- El contrato exige persona, fecha real, entorno, dispositivo/OS, build y registros de origen/instalacion, esperado/observado por cada ID de `plan.smoke`, capturas/videos anonimizados y hashes. Una captura o el hash del arbol solos no acreditan el binario. Pedir solo lo que falta; si no puede acreditarse el build historico, repetir la prueba sobre uno identificado.
+- El CLI archiva los artefactos, consume la aprobacion exacta y exige ese smoke en el checkpoint del run. Incluir la evidencia emitida junto al resto de gates; no modificar codigo/artefactos antes del checkpoint. Los datos incompletos bloquean y una prueba fallida no pasa. DEV no autoriza QA/INT automaticamente.
+- Si la historia cambia, conservar ambas instantaneas y resolver con `workitem resolve --previous ... --output <nueva-revision>`; stale es esperado. Revalidar y aprobar el plan revisado. No sobrescribir la baseline ni editar estado; si el mismo run no puede incorporar el cambio por operaciones soportadas, pausarlo y proponer INIT de un sucesor con trazabilidad.
+- Contrato completo y procedimiento: `docs/agentic-architecture/devkit-guide-manual-run-recovery.md` en el repositorio fuente DevKit. No copiar datos bancarios sensibles ni fingir entrada en terminal.
+
 ## Expected outputs
 
 - Evidencias y artefactos en `.devkit/runs/<run>/artifacts/gates/`, `units.json`, `decisions.json`, `correction-journal.json`.

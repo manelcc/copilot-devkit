@@ -4,6 +4,9 @@
 
 ## 1. Objetivo
 
+Seguimiento de DEVKIT-01 a DEVKIT-05 (2026-11-09): [plan aprobado de aprobaciones y evidencia manual](devkit-plan-manual-evidence-chat-approvals.md) y [procedimiento comun para proyectos consumidores](devkit-guide-manual-run-recovery.md). La entrega conserva gates, historial y autorizacion humana entre areas.
+
+
 Convertir el ciclo actual (`devkit-development-lifecycle`, conducido por chat) en un **workflow durable, gobernado y reanudable** que:
 
 1. Pueda **iniciarse en cualquier área** (Initialization, Development, Integration, QA) si se cumplen sus precondiciones.

@@ -47,6 +47,14 @@ def test_real_run_events_pass_schema_validation(env: dict) -> None:
     assert observability.validate_events(events) == []
 
 
+def test_qa_policy_events_are_valid_and_classified_as_policy(env: dict) -> None:
+    env["service"].set_qa_policy(env["run"], {"required": True, "plan_hash": "test-plan"})
+    events = env["service"].store.read_events(env["run"])
+    assert observability.validate_events(events) == []
+    assert observability.normalize(events[-1])["category"] == "policy"
+    assert invoke("run", "--project-dir", str(env["root"]), "events", env["run"], "--validate").exit_code == 0
+
+
 def test_validate_detects_missing_field_and_unknown_type() -> None:
     problems = observability.validate_events([{"ts": "2026-01-01T00:00:00+00:00", "type": "zzz"}])
     assert any("run_id" in p for p in problems) and any("desconocido" in p for p in problems)

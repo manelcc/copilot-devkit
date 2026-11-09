@@ -3,6 +3,9 @@
 Para cualquier desarrollador que use el ciclo en un proyecto consumidor. Resumen de qué hace el sistema, qué decides tú y qué comandos mirar.
 
 ## 1. Requisitos (una vez por proyecto)
+
+Para recuperar un run bloqueado por aprobaciones de chat o pruebas manuales en cualquier stack, consultar la [guia de recuperacion](devkit-guide-manual-run-recovery.md): incluye actualizacion del CLI, manifiesto de build/evidencia, smoke manual cuando corresponda y QA por caso. No modifica gates ni el estado a mano.
+
 1. `devtools` instalado y en el PATH.
 2. `devtools sync --dry-run` y después `devtools sync`: copia agentes, skills y prompts según `devtools.manifest.json`.
 3. Para proyecto nuevo, `devtools config init --write`; para migrar una configuración legacy, `devtools config migrate --write`. El modo predeterminado es `runtime`; no inicies nuevos proyectos en `shadow`.

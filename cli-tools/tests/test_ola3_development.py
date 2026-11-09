@@ -389,7 +389,8 @@ def test_cli_findings_check(repo: Path) -> None:
     assert_valid_evidence(result.output)
 
 
-def test_high_finding_exception_requires_run_approval_and_is_persisted(repo: Path) -> None:
+@pytest.mark.parametrize("channel", ["terminal", "chat"])
+def test_high_finding_exception_requires_run_approval_and_is_persisted(repo: Path, channel: str) -> None:
     from devtools.runtime.git import GitPort
     from devtools.runtime.service import RunService
     from devtools.runtime.store import FileStateStore
@@ -399,23 +400,68 @@ def test_high_finding_exception_requires_run_approval_and_is_persisted(repo: Pat
     run_id = json.loads(started.output)["run_id"]
     finding = {"id": "F-ARCH-HIGH", "severity": "HIGH", "status": "open", "file": "app/usecase/X.kt",
                "rule": "CA-FWK-001", "message": "framework dependency"}
-    history_path = repo / ".devkit" / "runs" / run_id / "artifacts" / "quality" / "architecture-iterations.json"
-    history_path.parent.mkdir(parents=True)
-    history_path.write_text(json.dumps({"schema_version": 1, "source": "architecture", "iterations": [
-        {"findings": [finding]}]}))
+    from devtools.runtime.qualityhistory import QualityHistory
+    QualityHistory(repo / ".devkit" / "runs" / run_id, "architecture").record(
+        [finding], [], {}, "HEAD", [], [])
 
     requested = cli(repo, "decision", "request-exception", run_id, "F-ARCH-HIGH", "--justification",
                     "SDK legacy contract cannot be migrated in this story")
     assert requested.exit_code == 0, requested.output
     approval_id = re.search(r"Aprobación (ap-\d+)", requested.output).group(1)
     service = RunService(FileStateStore(repo / ".devkit" / "runs"), git=GitPort(repo))
-    service.decide_approval(run_id, approval_id, True, {"user": "quality-reviewer", "interactive": True})
+    if channel == "chat":
+        _write_project(repo, "agent:\n  approval_channel: chat\n")
+        granted = CliRunner().invoke(main, ["run", "--project-dir", str(repo), "grant", run_id, approval_id,
+                                           "--user-message", "Autorizo esta excepcion concreta de calidad"])
+        assert granted.exit_code == 0, granted.output
+    else:
+        service.decide_approval(run_id, approval_id, True, {"user": "quality-reviewer", "interactive": True})
 
     applied = cli(repo, "decision", "apply-exception", run_id, "F-ARCH-HIGH", approval_id)
     assert applied.exit_code == 0, applied.output
     stored = DecisionStore(repo / ".devkit" / "runs" / run_id).load_exceptions()["F-ARCH-HIGH"]
-    assert stored["approved_by"] == "quality-reviewer"
+    assert stored["approved_by"] == ("chat" if channel == "chat" else "quality-reviewer")
+    if channel == "chat":
+        assert stored["decided_by"]["quote"] == "Autorizo esta excepcion concreta de calidad"
+        assert "user" not in stored["decided_by"]
     assert stored["approval_id"] == approval_id
+    from devtools.runtime.staticcheck import REQUIRED_REVIEW_CHECKS
+    report_path = repo / ".devkit" / "review.json"
+    report = {"schema_version": 1, "source": "architecture", "findings": [finding],
+              "review": {"reviewed_files": [], "checks": {key: {"status": "checked",
+                  "evidence": "a.py:1 `a`: no source changes in this fixture"}
+                  for key in REQUIRED_REVIEW_CHECKS["architecture"]}}}
+    report_path.write_text(json.dumps(report))
+    checked = cli(repo, "findings", "check", run_id, str(report_path), "--source", "architecture", "--evidence")
+    assert checked.exit_code == 0, checked.output
+    report["findings"].append({**finding, "id": "F-OTHER", "message": "another blocking finding"})
+    report_path.write_text(json.dumps(report))
+    blocked = cli(repo, "findings", "check", run_id, str(report_path), "--source", "architecture", "--evidence")
+    assert blocked.exit_code == 1, blocked.output
+
+
+@pytest.mark.parametrize("field,value", [
+    ("status", "pending"), ("status", "denied"), ("status", "consumed"),
+    ("action", "another_action"), ("state", "DEV.READY"), ("params_hash", "sha256:" + "b" * 64),
+    ("expires_at", "2020-01-01T00:00:00+00:00"), ("expires_at", "invalid"),
+    ("decided_at", None), ("decided_at", "2999-01-01T00:00:00+00:00"),
+    ("decided_by", {"channel": "chat", "interactive": False, "quote": ""}),
+    ("decided_by", {"channel": "chat", "interactive": True, "quote": "yes"}),
+    ("decided_by", {"interactive": True}),
+])
+def test_human_approval_rejects_wrong_context(field: str, value: object) -> None:
+    from types import SimpleNamespace
+    from devtools.runtime.humanapproval import require_approval
+
+    now = datetime.now(timezone.utc)
+    approval = {"id": "ap-1", "status": "granted", "action": "finding_exception", "state": "DEV.GATES",
+                "params_hash": "sha256:" + "a" * 64, "requested_at": (now - timedelta(hours=1)).isoformat(),
+                "decided_at": now.isoformat(), "expires_at": (now + timedelta(hours=1)).isoformat(),
+                "decided_by": {"channel": "chat", "interactive": False, "quote": "Autorizo esta excepcion"}}
+    approval[field] = value
+    state = SimpleNamespace(approvals=[approval], current_state="DEV.GATES")
+    with pytest.raises(ValidationError):
+        require_approval(state, "ap-1", "finding_exception", "sha256:" + "a" * 64, now)
 
 
 def test_cli_workspace_roundtrip(repo: Path) -> None:
@@ -423,6 +469,138 @@ def test_cli_workspace_roundtrip(repo: Path) -> None:
     assert (repo / ".devkit/runs/run-one/worktree").is_dir()
     assert cli(repo, "workspace", "remove", "run-one").exit_code == 0
     assert not (repo / ".devkit/runs/run-one/worktree").exists()
+
+
+def test_manual_evidence_paths_and_hashes(repo: Path) -> None:
+    from devtools.runtime.manualevidence import verify_artifact
+
+    proof = repo / "proof.png"
+    proof.write_bytes(b"sanitized capture")
+    item = {"path": "proof.png", "sha256": __import__("hashlib").sha256(proof.read_bytes()).hexdigest(),
+            "size_bytes": proof.stat().st_size}
+    assert verify_artifact(repo, item) == proof
+    for invalid in ({**item, "path": "../proof.png"}, {**item, "sha256": "0" * 64},
+                    {**item, "size_bytes": 0}, {**item, "path": "missing.png"}):
+        with pytest.raises(ValidationError):
+            verify_artifact(repo, invalid)
+    (repo / "link.png").symlink_to(proof)
+    with pytest.raises(ValidationError):
+        verify_artifact(repo, {**item, "path": "link.png"})
+
+
+@pytest.mark.parametrize("section,field", [
+    (None, "actor"), (None, "executed_at"), (None, "anonymized"), (None, "cases"),
+    ("environment", "environment_id"), ("environment", "device"), ("environment", "os"),
+    ("environment", "target_version"), ("build", "build_id"), ("build", "binary"),
+    ("build", "source_commit"), ("build", "source_hash"), ("build", "provenance"),
+    ("build", "installation"), ("build", "build_record"), ("build", "installation_record"),
+])
+def test_manual_evidence_requires_execution_and_build_data(repo: Path, section: str | None, field: str) -> None:
+    from types import SimpleNamespace
+    from devtools.runtime import manualevidence
+    from tests.helpers import manual_package
+
+    plan = {"smoke": ["SMOKE-1"]}
+    state = SimpleNamespace(run_id="r1", current_state="DEV.GATES", status="active", qa_policy={}, approvals=[
+        {"action": "plan_approval", "status": "consumed", "params_hash": manualevidence.digest(plan)}])
+    path = manual_package(repo, state, plan, "smoke", ["SMOKE-1"])
+    report = json.loads(path.read_text())
+    del (report[section] if section else report)[field]
+    with pytest.raises(ValidationError):
+        manualevidence.validate(report, path.parent, state, repo, plan, "smoke")
+
+
+def test_manual_evidence_requires_all_planned_artifact_types(repo: Path) -> None:
+    import hashlib
+    from types import SimpleNamespace
+    from devtools.runtime import manualevidence
+    from tests.helpers import manual_package
+
+    plan = {"smoke": ["SMOKE-1"], "tests": [{"id": "SMOKE-1", "evidence": ["screenshot", "trace"]}]}
+    state = SimpleNamespace(run_id="r1", current_state="DEV.GATES", status="active", qa_policy={}, approvals=[
+        {"action": "plan_approval", "status": "consumed", "params_hash": manualevidence.digest(plan)}])
+    path = manual_package(repo, state, plan, "smoke", ["SMOKE-1"])
+    report = json.loads(path.read_text())
+    with pytest.raises(ValidationError, match="exigidas"):
+        manualevidence.validate(report, path.parent, state, repo, plan, "smoke")
+    trace = b'{"event": "synthetic cleanup verified"}'
+    (path.parent / "trace.json").write_bytes(trace)
+    report["cases"][0]["artifacts"].append({"kind": "trace", "path": "trace.json",
+        "sha256": hashlib.sha256(trace).hexdigest(), "size_bytes": len(trace)})
+    manualevidence.validate(report, path.parent, state, repo, plan, "smoke")
+
+
+@pytest.mark.parametrize("mutation", [None, "capture", "binary", "code", "failed", "missing", "wrong_build", "installation"])
+def test_manual_smoke_attestation_and_checkpoint(repo: Path, mutation: str | None) -> None:
+    from devtools.runtime.git import GitPort
+    from devtools.runtime.manualevidence import digest
+    from devtools.runtime.service import RunService
+    from devtools.runtime.store import FileStateStore
+    from tests.helpers import approve, manual_package, result, walk_to
+
+    service = RunService(FileStateStore(repo / ".devkit/runs"), git=GitPort(repo))
+    from devtools.runtime.projectconfig import ProjectSettings
+    state = service.start("US-99", "feature/work", ProjectSettings())
+    walk_to(service, state.run_id, "DEV.GATES")
+    state = service.get(state.run_id)
+    plan = {"smoke": ["SMOKE-1"]}
+    approve(service, state.run_id, "plan_approval", digest(plan))
+    path = manual_package(repo, state, plan, "smoke", ["SMOKE-1"])
+    plan_path = path.parent / "approved-plan.json"
+    plan_path.write_text(json.dumps(plan))
+    if mutation in ("missing", "wrong_build", "failed", "installation"):
+        report = json.loads(path.read_text())
+        if mutation == "missing":
+            del report["actor"]
+        elif mutation == "wrong_build":
+            report["build"]["build_id"] = "other-build"
+        elif mutation == "installation":
+            installation_path = path.parent / report["build"]["installation"]["path"]
+            installation = json.loads(installation_path.read_text())
+            installation["build_id"] = "different-installed-build"
+            installation_path.write_text(json.dumps(installation))
+            report["build"]["installation"].update(
+                sha256=__import__("hashlib").sha256(installation_path.read_bytes()).hexdigest(),
+                size_bytes=installation_path.stat().st_size)
+        else:
+            report["cases"][0]["result"] = "failed"
+        path.write_text(json.dumps(report))
+    args = ("gate", "smoke", state.run_id, "--manual-report", str(path), "--plan", str(plan_path))
+    requested = cli(repo, *args, "--request-approval")
+    if mutation in ("missing", "wrong_build", "installation"):
+        assert requested.exit_code != 0, requested.output
+        return
+    assert requested.exit_code == 0, requested.output
+    approval_id = json.loads(requested.output)["approval"]["id"]
+    _write_project(repo, "agent:\n  approval_channel: chat\n")
+    granted = CliRunner().invoke(main, ["run", "--project-dir", str(repo), "grant", state.run_id, approval_id,
+                                      "--user-message", "Confirmo el smoke y sus resultados concretos"])
+    assert granted.exit_code == 0, granted.output
+    applied = cli(repo, *args, "--approval-id", approval_id, "--evidence")
+    assert applied.exit_code == (1 if mutation == "failed" else 0), applied.output
+    if mutation == "failed":
+        assert json.loads(applied.output)["status"] == "failed"
+        return
+    manual = json.loads(applied.output)
+    again = cli(repo, *args, "--approval-id", approval_id, "--evidence")
+    assert again.exit_code == 0, again.output
+    registered = [item for item in service.get(state.run_id).artifacts if item.get("kind") == "manual_attestation"]
+    assert len(registered) == 1
+    from devtools.runtime.errors import TransitionError
+    with pytest.raises(TransitionError, match="device_smoke"):
+        service.checkpoint(state.run_id, result(state.run_id, "DEV.GATES"))
+    if mutation in ("capture", "binary"):
+        package = (repo / registered[0]["uri"]).parent
+        (package / ("proof.png" if mutation == "capture" else "app.bin")).write_bytes(b"altered")
+    if mutation == "code":
+        (repo / "a.py").write_text("a = 2\n")
+    payload = result(state.run_id, "DEV.GATES")
+    payload["evidence"].append(manual)
+    if mutation:
+        with pytest.raises(TransitionError, match="manual"):
+            service.checkpoint(state.run_id, payload)
+    else:
+        assert service.checkpoint(state.run_id, payload).current_state == "DEV.READY"
 
 
 def test_cli_plan_current_requires_approved_plan_and_units(repo: Path) -> None:

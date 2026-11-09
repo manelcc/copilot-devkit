@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from typing import Any
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from devtools.runtime import machine
 
@@ -69,3 +73,44 @@ def result(run_id: str, state: str, status: str = "passed", gates: list[str] | N
     }
     payload.update(extra)
     return payload
+
+
+def manual_package(root: Path, state: Any, plan: dict[str, Any], kind: str,
+                   case_ids: list[str]) -> Path:
+    from devtools.runtime.git import GitPort
+    from devtools.runtime.manualevidence import digest
+    from devtools.runtime.workspace import diff_hash
+
+    directory = root / ".devkit" / "manual-fixture"
+    directory.mkdir(parents=True, exist_ok=True)
+
+    def artifact(name: str, content: bytes) -> dict[str, Any]:
+        (directory / name).write_bytes(content)
+        return {"path": name, "sha256": hashlib.sha256(content).hexdigest(), "size_bytes": len(content)}
+
+    executed = datetime.now(timezone.utc) - timedelta(seconds=5)
+    environment = {"environment_id": "stage", "device": "simulator-1", "os": "iOS 18.0",
+                   "target_version": "app:1.2.3"}
+    build = {"build_id": "build-123", "app_id": "org.example.app", "version": "1.2.3",
+             "configuration": "Debug", "source_commit": GitPort(root).head(),
+             "source_hash": diff_hash(root, "HEAD")}
+    build["binary"] = artifact("app.bin", b"synthetic test binary")
+    build["build_record"] = artifact("build.log", b"synthetic build record for build-123")
+    build["installation_record"] = artifact("installation.log", b"synthetic deployment record for build-123")
+    provenance = {key: build[key] for key in ("build_id", "app_id", "version", "configuration", "source_commit", "source_hash")}
+    provenance.update(binary_sha256=build["binary"]["sha256"], record_sha256=build["build_record"]["sha256"])
+    build["provenance"] = artifact("provenance.json", json.dumps(provenance).encode())
+    installation = {key: build[key] for key in ("build_id", "app_id", "version")}
+    installation.update(environment, binary_sha256=build["binary"]["sha256"],
+                        record_sha256=build["installation_record"]["sha256"],
+                        installed_at=(executed - timedelta(seconds=10)).isoformat())
+    build["installation"] = artifact("installation.json", json.dumps(installation).encode())
+    proof = artifact("proof.png", b"synthetic anonymized capture")
+    report = {"schema_version": 1, "kind": kind, "run_id": state.run_id, "state": state.current_state,
+              "actor": "manual-tester", "executed_at": executed.isoformat(), "anonymized": True,
+              "plan_hash": digest(plan), "environment": environment, "build": build,
+              "cases": [{"id": case_id, "expected": "Expected screen", "actual": "Expected screen",
+                         "result": "passed", "artifacts": [proof]} for case_id in case_ids]}
+    path = directory / "input.json"
+    path.write_text(json.dumps(report))
+    return path

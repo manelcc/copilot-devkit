@@ -69,6 +69,14 @@ runs; ese waiver no convierte los casos omitidos en aprobados.
    siguiente step nuevos, sin repetir contexto ya comunicado. Marca las operaciones largas para
    que el orquestador las anticipe al usuario.
 
+## Atestaciones manuales por chat
+
+- Con canal chat, no simular el `click.confirm` del flujo terminal. Preparar una declaracion por caso y ejecutar `devtools qa attest <run> --case <id> --manual-report input.json --request-approval`; mostrar el contenido exacto a la persona, esperar su confirmacion y registrar `devtools run grant <run> <ap-id> --user-message "<cita literal>"`. Aplicar con el mismo `qa attest` y `--approval-id <ap-id>`; finalizar mediante `qa execute --evidence` y checkpoint normales. El flujo interactivo existente sigue disponible para personas en terminal.
+- Para una campana totalmente manual, `qa run-configured ... --os "<OS probado>" --device <target>` prepara casos pending_human sin ejecutarlos. Fijar `--build-sha` con `qa tree-hash`, entorno y version reales. Su salida no-cero mientras queden pendientes no permite inventar resultados.
+- La declaracion liga run, estado, hash canonico de la matriz, caso, persona, fecha original, entorno, dispositivo/OS, build/binario y registros de origen/instalacion, esperado, observado, resultado y evidencia anonimizada con hashes. El CLI valida tanto las copias como la correspondencia con el codigo y el informe/entorno planificados, y vuelve a comprobar al aceptar el checkpoint.
+- Una confirmacion global no completa resultados especificos. Mantener pending_human si falta prueba, aprobacion o evidencia; un failed se conserva como fallo. Reutilizar pruebas previas solo con datos y evidencia suficientes del mismo build; pedir unicamente lo que falta, sin atribuir pruebas humanas al runner. Un smoke de DEV no inicia ni supera la campana QA.
+- No presentar los hashes como prueba criptografica de ejecucion ni la cita como identidad autenticada. Nunca conservar PAN, CVV ni originales sensibles. Contrato completo: `docs/agentic-architecture/devkit-guide-manual-run-recovery.md` en la fuente DevKit.
+
 ## Expected outputs
 
 - `qa/test-plan.json`, `traceability-matrix.json`, `environment.json`, `execution-report.json`, `report.md`,
