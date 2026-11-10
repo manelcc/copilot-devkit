@@ -13,7 +13,7 @@ from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 
-from .helpers import HASH, walk_to
+from .helpers import HASH, result, walk_to
 
 
 @pytest.fixture
@@ -150,6 +150,21 @@ def test_service_and_cli_share_the_same_state(runner, tmp_path):
     run_id = _start(runner, tmp_path)
     assert _service(tmp_path).status(run_id)["run_id"] == run_id
     assert ProjectSettings().agent.enabled
+
+
+def test_status_json_exposes_persisted_checkpoint_artifact_paths(runner, tmp_path):
+    run_id = _start(runner, tmp_path)
+    paths = ["docs/PLAN DE IMPLEMENTACIÓN MANUAL.md", "docs/plan.md", "docs/test-plan.md"]
+    service = _service(tmp_path)
+    service.checkpoint(run_id, result(run_id, "INIT.DISCOVER", artifacts=paths))
+
+    status = invoke(runner, tmp_path, "run", "status", run_id, "--json")
+
+    assert status.exit_code == 0, status.output
+    artifacts = json.loads(status.output)["artifacts"]
+    assert [item["uri"] for item in artifacts] == paths
+    assert all(item["state"] == "INIT.DISCOVER" for item in artifacts)
+    assert all(item["checkpoint"] == "cp-0001" for item in artifacts)
 
 
 def test_protected_write_request_is_temporary_exact_and_refuses_secrets(runner, repo):

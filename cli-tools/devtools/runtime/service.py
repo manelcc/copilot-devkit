@@ -174,6 +174,43 @@ class RunService:
 
         return self._mutate(run_id, "branch_bound", change, branch=branch)
 
+    def set_execution_mode(self, run_id: str, mode: str) -> RunState:
+        """Selects DEV execution before area transition or records a manual/agent handoff in DEV."""
+        if mode not in {"manual", "auto"}:
+            raise ValidationError(["el modo de desarrollo debe ser 'manual' o 'auto'"])
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected = state.version
+            if state.status != RUN_ACTIVE:
+                raise TransitionError(["el modo solo se cambia en un run activo"])
+            if state.current_state == "INIT.READY":
+                if state.execution_mode == mode:
+                    return state
+                if any(
+                    approval.get("state") == "INIT.READY"
+                    and approval.get("action") == "area_transition"
+                    and approval.get("status") in {gates.APPROVAL_PENDING, gates.APPROVAL_GRANTED}
+                    for approval in state.approvals
+                ):
+                    raise TransitionError(["cancela o resuelve la aprobación de transición antes de cambiar el modo"])
+                kind = "dev_execution_mode_selected" if state.execution_mode is None else "dev_execution_mode_changed"
+            elif state.current_state in {"DEV.PREPARE", "DEV.IMPLEMENT"}:
+                if state.execution_mode == mode:
+                    return state
+                kind = ("dev_manual_to_agent_handoff" if state.execution_mode == "manual" and mode == "auto"
+                        else "dev_execution_mode_changed")
+            else:
+                raise TransitionError(["el modo inicial se elige en INIT.READY y solo cambia durante DEV"])
+
+            previous = state.execution_mode
+            state.execution_mode = mode
+            state.updated_at = self._now()
+            self.store.save(state, expected)
+            self.store.append_event(
+                run_id, self._event(state, kind, previous_mode=previous, execution_mode=mode)
+            )
+            return state
+
     def rebind_branch(
         self,
         run_id: str,
@@ -880,6 +917,7 @@ class RunService:
             "area": area,
             "step": machine.step_of(state.current_state),
             "current_state": state.current_state,
+            "execution_mode": state.execution_mode,
             "attempt": state.attempt,
             "completed_steps": len(state.completed_steps),
             "pending_items": list(state.pending_items),
@@ -896,6 +934,7 @@ class RunService:
             "head_sha": state.head_sha,
             "last_reconciliation": state.recovery.get("last_reconciliation", []),
             "unit_tests_policy": unitpolicy.effective(state),
+            "artifacts": list(state.artifacts),
         }
 
     def next_info(self, run_id: str) -> dict[str, Any]:

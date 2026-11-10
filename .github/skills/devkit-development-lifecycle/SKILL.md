@@ -61,10 +61,30 @@ Cada área (`INIT`, `DEV`, `INT`, `QA`) es una unidad de trabajo independiente. 
 3. Detenerse y esperar una respuesta afirmativa del usuario antes de invocar otro especialista
    o ejecutar pasos de esa área.
 
+**Cierre de INIT → DEV:** antes de la pregunta o wizard de autorización, publicar en el chat, en
+el mismo turno, una sección `### 📋 Documentos de INIT` con enlaces Markdown clicables a las rutas
+absolutas reales de la **guía de implementación manual**, el **plan de implementación** y el
+**plan de pruebas**, en ese orden. Las rutas, los avisos y el hash se recuperan y verifican según
+`devkit-run-initialization` (`plan render --check --json` y aprobación del plan). Publica el
+`chat_markdown` verificado que devuelve el comando, como Markdown, no como bloque de código. No sustituyas
+los enlaces por un resumen ni por rutas visibles solo en la herramienta. Repite los tres enlaces
+en este cierre aunque ya se mostraran para aprobar el plan; no repitas una pregunta pendiente.
+Si falta o no coincide un documento, informa del bloqueo sin inventar enlaces ni pedir pasar a DEV.
+
+Agrupa la autorización de DEV y la elección de modo `manual`/`auto` en el mismo wizard (o tabla).
+Espera la respuesta explícita; solo si autoriza, registra el modo con
+`devtools dev mode set <run_id> manual|auto`. Entonces solicita y registra `area_transition`,
+ligada a ese modo, citando la respuesta humana si el canal es `chat`. Si es `terminal`, la persona
+concede la solicitud con `run approve`. No avances por Autopilot.
+
 El runtime lo impone: `INIT.READY`, `DEV.READY` e `INT.READY` solo se superan con una aprobación
-`area_transition` concedida por una persona. Tras el informe, ejecutar
-`devtools run request-area-approval <run_id> --reason "<resumen>"`, pasar el `approval_params`
-impreso en el checkpoint, preguntar en el chat y, solo tras el sí del usuario, registrarlo con `devtools run grant <run> <ap-id> --user-message "<mensaje literal>"`. El usuario no necesita abrir un terminal (salvo `agent.approval_channel: terminal`). Prohibido ejecutar `grant` sin una respuesta afirmativa del usuario a esa pregunta concreta; la cita queda en el registro del run.
+`area_transition` concedida por una persona. Ejecutar
+`devtools run request-area-approval <run_id> --reason "<resumen>"` y pasar el `approval_params`
+impreso en el checkpoint. En INIT, la solicitud se crea después de registrar el modo elegido; en
+los demás cierres puede crearse antes de preguntar. Solo tras el sí del usuario registra la
+aprobación con `devtools run grant <run> <ap-id> --user-message "<mensaje literal>"`. El usuario
+no necesita abrir un terminal (salvo `agent.approval_channel: terminal`). Prohibido ejecutar
+`grant` sin una respuesta afirmativa del usuario a esa pregunta concreta; la cita queda en el registro del run.
 
 Esto se aplica también cuando el usuario pidió implementar la US completa. Una respuesta anterior
 autoriza el área solicitada, no todas las áreas posteriores. El modo Autopilot o la aceptación
@@ -80,6 +100,9 @@ si el runtime confirma `COMPLETED`; en otro caso indicar el estado actual y el t
 
 ## Expected outputs
 - **Planning artifacts**:
+  - En `runtime`, la guía manual, el plan y el plan de pruebas generados por `devtools plan render`;
+    las rutas reales dependen de `--output` y se recuperan del JSON del comando, no se presuponen.
+  - En el flujo legacy se usan, entre otros, los siguientes:
   - `docs/plan-implementation/US-XXX-implementation-plan.md`
   - `docs/test-cases/US-XXX-test-cases.md`
   - `docs/smoke-test/US-XXX-smoke-suite.md`

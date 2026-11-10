@@ -78,3 +78,20 @@ def test_summary_and_detailed_test_plan():
     assert "1. Pulsar Entrar (`tap 10 20`)" in detail and "2. Se ve la home" in detail
     assert "Acerca la tarjeta NFC" in detail and "NfcTagDiscovered" in detail and "Sesión cerrada" in detail
     assert testcards.render_markdown({}) == "" and testcards.render_test_plan({}) == ""
+
+
+def test_test_plan_summarizes_declared_tests_when_cards_are_absent():
+    plan = {
+        "tests": [
+            {"id": "T1", "title": "Login correcto", "type": "unit", "covers": ["AC-1"]},
+            {"id": "T2", "title": "Rechazo", "type": "integration", "covers": ["AC-2"]},
+        ],
+        "smoke": ["T2"],
+    }
+    document = testcards.render_test_plan(plan, {"id": "US-1"})
+    assert "No hay fichas QA detalladas" in document
+    assert "`T1` — Login correcto (unit)" in document and "`T2` — Rechazo (integration)" in document
+    assert "AC-1" in document and "AC-2" in document
+    smoke = document.split("## Smoke crítico", 1)[1]
+    assert "`T2` — Rechazo" in smoke and "`T1`" not in smoke
+    assert not testcards.qa_policy(plan)["required"]

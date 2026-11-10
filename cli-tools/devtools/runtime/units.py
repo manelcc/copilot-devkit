@@ -18,14 +18,51 @@ FILE_NAME = "units.json"
 
 
 def units_from_plan(plan: dict[str, Any], owner: str = "agent") -> list[dict[str, Any]]:
-    """Una unidad de cambio por cambio del plan, con sus AC, ficheros y tests asociados."""
+    """Una unidad por paso manual (o por cambio en planes antiguos) con su trazabilidad y tests."""
+    if not isinstance(plan, dict):
+        raise ValidationError(["el plan debe ser un objeto JSON"])
+    changes_list = plan.get("changes", [])
+    if not isinstance(changes_list, list) or not all(isinstance(item, dict) for item in changes_list):
+        raise ValidationError(["changes del plan debe ser una lista de objetos"])
+    if any(not isinstance(change.get("id"), str) for change in changes_list):
+        raise ValidationError(["cada cambio del plan necesita un id"])
+    changes = {change["id"]: change for change in changes_list}
     units = []
-    for change in plan.get("changes", []):
-        units.append({
-            "id": change["id"], "title": change.get("title", ""),
-            "ac_refs": list(change.get("acceptance_criteria", [])), "files": list(change.get("files", [])),
-            "tests": list(change.get("tests", [])), "status": "pending", "owner": owner, "diff_hash": None,
-        })
+    if "implementation_steps" in plan and (
+        not isinstance(plan["implementation_steps"], list) or not plan["implementation_steps"]
+    ):
+        raise ValidationError(["implementation_steps del plan debe ser una lista no vacía"])
+    steps = plan.get("implementation_steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, dict):
+                raise ValidationError(["cada implementation_step debe ser un objeto"])
+            change_id = step.get("change_id")
+            if not isinstance(change_id, str) or change_id not in changes:
+                raise ValidationError([f"implementation_step referencia un cambio desconocido: {change_id!r}"])
+            required = ("id", "title", "file")
+            if any(not isinstance(step.get(key), str) or not step[key].strip() for key in required):
+                raise ValidationError(["cada implementation_step necesita id, title y file"])
+            change = changes[change_id]
+            test_refs = step.get("test_refs", change.get("tests", []))
+            acceptance_criteria = change.get("acceptance_criteria", [])
+            if not isinstance(test_refs, list) or not test_refs:
+                raise ValidationError([f"{step['id']}.test_refs debe ser una lista no vacía"])
+            if not isinstance(acceptance_criteria, list) or not acceptance_criteria:
+                raise ValidationError([f"el cambio {change_id} debe referenciar criterios de aceptación"])
+            units.append({
+                "id": step["id"], "change_id": change_id, "title": step["title"],
+                "ac_refs": list(acceptance_criteria), "files": [step["file"]],
+                "tests": list(test_refs),
+                "status": "pending", "owner": owner, "diff_hash": None,
+            })
+    else:
+        for change in plan.get("changes", []):
+            units.append({
+                "id": change["id"], "change_id": change["id"], "title": change.get("title", ""),
+                "ac_refs": list(change.get("acceptance_criteria", [])), "files": list(change.get("files", [])),
+                "tests": list(change.get("tests", [])), "status": "pending", "owner": owner, "diff_hash": None,
+            })
     return units
 
 
@@ -117,6 +154,17 @@ class UnitStore:
 
     def pending(self) -> list[str]:
         return [u["id"] for u in self.load() if u["status"] != "done" and u["owner"] != "skipped"]
+
+    def set_open_owner(self, owner: str) -> list[dict[str, Any]]:
+        """Assigns unfinished, non-skipped units to the selected DEV executor."""
+        if owner not in ("agent", "human"):
+            raise ValidationError(["el responsable de una unidad abierta debe ser 'agent' o 'human'"])
+        units = self.load()
+        for unit in units:
+            if unit["status"] != "done" and unit["owner"] != "skipped":
+                unit["owner"] = owner
+        self.save(units)
+        return units
 
     def resume_point(self) -> dict[str, Any]:
         """Unidad exacta por la que continuar: la que está en curso o, si no, la primera pendiente."""

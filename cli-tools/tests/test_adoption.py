@@ -92,6 +92,7 @@ def test_adopting_dev_marks_previous_steps_as_unverified(service, settings):
 
 def test_adopted_area_demands_extra_evidence_before_moving_on(service, settings):
     run_id = _adopt(service, settings, "DEV").run_id
+    service.set_execution_mode(run_id, "auto")
     with pytest.raises(TransitionError) as caught:
         service.checkpoint(run_id, result(run_id, "DEV.PREPARE"))
     text = str(caught.value)
@@ -103,6 +104,7 @@ def test_adopted_area_demands_extra_evidence_before_moving_on(service, settings)
 
 def test_dev_gates_block_without_both_quality_audits_even_for_older_runs(service, settings):
     run_id = _adopt(service, settings, "DEV").run_id
+    service.set_execution_mode(run_id, "auto")
     service.checkpoint(
         run_id, result(run_id, "DEV.PREPARE", gates=machine.ADOPTION_REQUIREMENTS["DEV"])
     )

@@ -4,9 +4,19 @@ import hashlib
 import json
 from typing import Any
 
-from devtools.runtime import testcards
+from devtools.runtime import manualguide, testcards
+from devtools.runtime.manualguide import (
+    LEGACY_SCHEMA_VERSION,
+    check_language,
+    require_text,
+    validate_legacy_step,
+    validate_tutorial,
+    validate_tutorial_overview,
+)
 
-SCHEMA_VERSION = 2
+render_manual_implementation_plan = manualguide.render_manual_implementation_plan
+
+SCHEMA_VERSION = 3
 RISK_LEVELS = ("low", "medium", "high")
 TEST_TYPES = ("unit", "integration", "e2e", "smoke", "manual")
 _REQUIRED_TEXT = ("summary", "rollback")
@@ -53,19 +63,26 @@ def _refs(item: dict[str, Any], field: str, where: str, valid: set[str], problem
     return [r for r in refs if r in valid]
 
 
-def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, Any] | None = None) -> list[str]:
+def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, Any] | None = None,
+                  *, allow_legacy: bool = False) -> list[str]:
     """Matriz AC → cambio → test → riesgo completa. Devuelve los problemas (vacío = plan trazable)."""
     problems: list[str] = []
     if not isinstance(plan, dict):
         return ["el plan debe ser un objeto JSON"]
-    if plan.get("schema_version") != SCHEMA_VERSION:
+    legacy = plan.get("schema_version") == LEGACY_SCHEMA_VERSION
+    if plan.get("schema_version") != SCHEMA_VERSION and not (legacy and allow_legacy):
         problems.append(f"schema_version: debe ser {SCHEMA_VERSION}")
+    if not legacy:
+        validate_tutorial_overview(plan, problems)
     for key in _REQUIRED_TEXT:
         if not isinstance(plan.get(key), str) or not plan[key].strip():
             problems.append(f"{key}: obligatorio y no vacío")
     changes, tests, risks = (_items(plan, k, problems) for k in ("changes", "tests", "risks"))
-    _ids(changes, "changes", problems)  # valida unicidad; los ids de cambios no se referencian después
+    change_ids = _ids(changes, "changes", problems)
     test_ids, risk_ids = _ids(tests, "tests", problems), _ids(risks, "risks", problems)
+    implementation_steps = ([] if legacy and "implementation_steps" not in plan
+                            else _items(plan, "implementation_steps", problems))
+    implementation_ids = _ids(implementation_steps, "implementation_steps", problems)
     ac_ids = set(acceptance_criteria)
 
     covered_by_change: dict[str, set[str]] = {ac: set() for ac in ac_ids}
@@ -82,6 +99,8 @@ def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, An
         where = f"tests[{index}]"
         if test.get("type") not in TEST_TYPES:
             problems.append(f"{where}.type: debe ser uno de {list(TEST_TYPES)}")
+        if not legacy:
+            require_text(test, "title", where, problems)
         for ac in _refs(test, "covers", where, ac_ids, problems):
             covered_by_test[ac].add(str(test.get("id")))
     for index, risk in enumerate(risks):
@@ -91,6 +110,51 @@ def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, An
         for key in ("description", "mitigation"):
             if not isinstance(risk.get(key), str) or not risk[key].strip():
                 problems.append(f"{where}.{key}: obligatorio")
+    previous_steps: set[str] = set()
+    for index, step in enumerate(implementation_steps):
+        where = f"implementation_steps[{index}]"
+        change_id = step.get("change_id")
+        if not isinstance(change_id, str) or change_id not in change_ids:
+            problems.append(f"{where}.change_id: debe referenciar un cambio existente")
+        for key in ("title", "file", "target", "rationale", "pattern"):
+            require_text(step, key, where, problems)
+        if legacy:
+            validate_legacy_step(step, where, problems)
+        else:
+            for key in ("instructions", "declarations", "functions"):
+                if key in step:
+                    problems.append(f"{where}.{key}: en v3 usa tutorial.actions para evitar contenido duplicado")
+            validate_tutorial(step, where, problems)
+        if step.get("operation") not in ("create", "modify"):
+            problems.append(f"{where}.operation: debe ser create o modify")
+        check_language(step.get("code_language", ""), f"{where}.code_language", problems)
+        change = next((item for item in changes if item.get("id") == change_id), None)
+        if change and isinstance(step.get("file"), str):
+            change_files = change.get("files")
+            if isinstance(change_files, list) and step["file"] not in change_files:
+                problems.append(f"{where}.file: debe aparecer en files del cambio {change_id}")
+        references = step.get("test_refs")
+        if (not isinstance(references, list) or not references
+                or not all(isinstance(reference, str) for reference in references)):
+            problems.append(f"{where}.test_refs: lista no vacía de ids de tests")
+        else:
+            unknown = sorted(set(references) - test_ids)
+            if unknown:
+                problems.append(f"{where}.test_refs: referencias inexistentes {unknown}")
+        dependencies = step.get("depends_on", [])
+        if not isinstance(dependencies, list) or not all(isinstance(dep, str) for dep in dependencies):
+            problems.append(f"{where}.depends_on: debe ser una lista de ids de pasos")
+        else:
+            unknown = sorted(set(dependencies) - previous_steps)
+            if unknown:
+                problems.append(f"{where}.depends_on: deben referenciar pasos anteriores {unknown}")
+        previous_steps.add(str(step.get("id")))
+    if implementation_steps and not implementation_ids:
+        problems.append("implementation_steps: debe contener al menos un paso")
+    if not legacy:
+        covered_changes = {step.get("change_id") for step in implementation_steps if isinstance(step.get("change_id"), str)}
+        for change_id in sorted(change_ids - covered_changes):
+            problems.append(f"{change_id}: ningún paso de implementación lo desarrolla")
     for ac in sorted(ac_ids):
         if not covered_by_change[ac]:
             problems.append(f"{ac}: ningún cambio lo implementa")

@@ -205,6 +205,7 @@ class RunState:
     backlog_testing: dict[str, Any] | None = None
     qa_policy: dict[str, Any] | None = None
     unit_tests_policy: dict[str, Any] | None = None
+    execution_mode: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

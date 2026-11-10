@@ -70,16 +70,47 @@ class Workspace:
         return run_git(self.path, "rev-parse", "HEAD").strip()
 
 
-def diff_hash(cwd: Path, base: str, files: list[str] | None = None) -> str:
-    """Hash estable del diff (incluye ficheros nuevos sin seguir) frente a `base`."""
-    spec = ["--", *files] if files else []
+def diff_hash(
+    cwd: Path,
+    base: str,
+    files: list[str] | None = None,
+    external_root: Path | None = None,
+) -> str:
+    """Hash estable del diff Git y del contenido de ficheros planificados fuera del repo."""
+    cwd = Path(cwd).resolve()
+    external_root = Path(external_root or cwd).resolve()
+    repo_root = Path(run_git(cwd, "rev-parse", "--show-toplevel").strip()).resolve()
+    repo_files: list[str] = []
+    external_files: list[tuple[str, Path]] = []
+    for name in files or []:
+        path = (cwd / name).resolve()
+        try:
+            relative_path = path.relative_to(repo_root)
+        except ValueError:
+            external_path = (external_root / name).resolve() if not Path(name).is_absolute() else path
+            external_files.append((name, external_path))
+        else:
+            repo_files.append(relative_path.as_posix())
+
+    spec = ["--", *repo_files] if files else []
     digest = hashlib.sha256()
-    digest.update(run_git(cwd, "diff", "--no-color", base, *spec).encode())
-    untracked = run_git(cwd, "ls-files", "--others", "--exclude-standard", *spec).splitlines()
+    digest.update(run_git(repo_root, "diff", "--no-color", base, *spec).encode())
+    untracked = run_git(repo_root, "ls-files", "--others", "--exclude-standard", *spec).splitlines()
     for name in sorted(n for n in untracked if not n.startswith(".devkit/")):
         digest.update(f"\0{name}\0".encode())
         try:
-            digest.update((Path(cwd) / name).read_bytes())
-        except OSError:
-            continue
+            digest.update((repo_root / name).read_bytes())
+        except OSError as exc:
+            raise PolicyViolation(f"no se pudo leer el fichero sin seguimiento {name!r}: {exc}") from exc
+
+    for name, path in sorted(external_files):
+        if not path.is_file():
+            raise PolicyViolation(f"el fichero planificado fuera del repositorio no existe o no es un fichero: {name!r}")
+        try:
+            content = path.read_bytes()
+        except OSError as exc:
+            raise PolicyViolation(f"no se pudo leer el fichero planificado {name!r}: {exc}") from exc
+        digest.update(f"\0external\0{name}\0".encode())
+        digest.update(content)
+
     return "sha256:" + digest.hexdigest()

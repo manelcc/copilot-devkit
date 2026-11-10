@@ -17,6 +17,8 @@ CATEGORY = {
     "approval_requested": "approval", "approval_granted": "approval", "approval_denied": "approval",
     "approval_expired": "approval", "action_recorded": "external_action",
     "qa_policy_set": "policy",
+    "dev_execution_mode_selected": "policy", "dev_execution_mode_changed": "policy",
+    "dev_manual_to_agent_handoff": "handoff",
     "manual_attestation_recorded": "gate",
 }
 # Tipos que los agentes/CLI pueden registrar a mano con `run event`.

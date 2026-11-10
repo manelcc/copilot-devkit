@@ -35,12 +35,17 @@ def walk_to(service: Any, run_id: str, target: str, gate_overrides: dict[str, di
     """Supera steps con evidencia válida y las aprobaciones que haga falta hasta llegar a `target`."""
     while service.get(run_id).current_state != target:
         state = service.get(run_id)
+        if state.current_state == "INIT.READY" and state.execution_mode is None:
+            state = service.set_execution_mode(run_id, "auto")
         extra: dict[str, Any] = {}
         options = machine.allowed_next(state.current_state, "passed")
         if len(options) > 1:
             extra["next_state"] = options[0]
         for action in machine.approvals_required(state.current_state, state.approval_requirements):
-            params = (machine.area_transition_hash(run_id, state.current_state, extra.get("next_state"))
+            params = (machine.area_transition_hash(
+                run_id, state.current_state, extra.get("next_state"),
+                state.execution_mode if state.current_state == "INIT.READY" else None,
+            )
                       if action == "area_transition" else HASH)
             approve(service, run_id, action, params)
             extra.setdefault("approval_params", {})[action] = params
@@ -59,6 +64,8 @@ def walk_to(service: Any, run_id: str, target: str, gate_overrides: dict[str, di
                 run_id, state.work_item_id, ["TESTING"], "IN-PROGRESS", "TESTING",
             )
         service.checkpoint(run_id, result(run_id, state.current_state, gate_overrides=gate_overrides, **extra))
+    if target == "DEV.PREPARE" and service.get(run_id).execution_mode is None:
+        service.set_execution_mode(run_id, "auto")
 
 
 def result(run_id: str, state: str, status: str = "passed", gates: list[str] | None = None,

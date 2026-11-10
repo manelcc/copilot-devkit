@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 import pytest
 from click.testing import CliRunner
@@ -28,6 +29,8 @@ from devtools.runtime.workitem import (
     GitLabConfig, GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
     load_provider_environment, parse_acceptance_criteria, resolve_work_item_id,
 )
+
+from .helpers import result as step_result, walk_to
 
 TOKEN_VALUE = "tok-" + "x" * 24
 
@@ -327,12 +330,70 @@ def work_item() -> dict:
 
 def good_plan() -> dict:
     return {
-        "schema_version": 2, "summary": "Añade login", "rollback": "revertir el merge",
+        "schema_version": 3, "summary": "Añade login", "rollback": "revertir el merge",
+        "tutorial_overview": {
+            "flow": "La vista solicita al caso de uso que valide las credenciales.",
+            "learning_objectives": ["Separar la interacción de la vista de la lógica de login."],
+            "prerequisites": ["Abrir el proyecto y localizar los tests de login existentes."],
+        },
         "changes": [
             {"id": "C1", "title": "Use case", "files": ["src/Login.kt"], "acceptance_criteria": ["AC-1"],
              "tests": ["T1"], "risks": ["R1"]},
             {"id": "C2", "title": "Bloqueo", "files": ["src/Lock.kt"], "acceptance_criteria": ["AC-2"],
              "tests": ["T2"], "risks": ["R1"]},
+        ],
+        "implementation_steps": [
+            {"id": "P1", "change_id": "C1", "title": "Crear el caso de uso", "file": "src/Login.kt",
+             "target": "LoginUseCase", "operation": "create",
+             "rationale": "Aislar la lógica de aplicación.", "pattern": "Caso de uso de Clean Architecture.",
+             "code_language": "kotlin",
+             "tutorial": {
+                 "outcome": "Tendrás una clase que agrupa la operación de login.",
+                 "context": "La vista la invocará sin acceder directamente a la lógica de aplicación.",
+                 "pattern_explanation": "Un caso de uso representa una operación del sistema y separa responsabilidades.",
+                 "actions": [
+                     {"title": "Crear la clase", "operation": "create",
+                      "location": "En el nuevo archivo src/Login.kt, después de los imports necesarios.",
+                      "instruction": "Crea el archivo y añade la declaración completa de la clase.",
+                      "why": "Así la operación tendrá una ubicación propia.",
+                      "symbol": "LoginUseCase", "code": "class LoginUseCase {\n}",
+                      "explanations": [{"fragment": "class LoginUseCase",
+                                        "meaning": "Declara la clase que agrupa la operación."}]},
+                     {"title": "Añadir la operación", "operation": "insert",
+                      "location": "Dentro de LoginUseCase, antes de la llave de cierre.",
+                      "instruction": "Añade la función completa sin eliminar la clase.",
+                      "why": "La vista necesitará un punto de entrada para la operación.",
+                      "symbol": "execute", "code": "fun execute() = Unit",
+                      "explanations": [{"fragment": "fun execute()",
+                                        "meaning": "Declara la función que expondrá el caso de uso."}]},
+                 ],
+                 "checks": [{"instruction": "Comprueba la declaración de execute en el editor.",
+                             "expected": "La función está dentro de LoginUseCase.",
+                             "on_failure": "Revisa las llaves de la clase y vuelve a colocar la función."}],
+             },
+             "test_refs": ["T1"], "depends_on": []},
+            {"id": "P2", "change_id": "C2", "title": "Crear el bloqueo", "file": "src/Lock.kt",
+             "target": "LoginLock", "operation": "create",
+             "rationale": "Aplicar el criterio AC-2.", "pattern": "No se introduce un patrón nuevo.",
+             "code_language": "kotlin",
+             "tutorial": {
+                 "outcome": "Tendrás el tipo que alojará el bloqueo de acceso.",
+                 "context": "El caso de uso de login consultará este tipo.",
+                 "pattern_explanation": "No hace falta un patrón nuevo para declarar un único tipo.",
+                 "actions": [
+                     {"title": "Crear el tipo", "operation": "create",
+                      "location": "En el nuevo archivo src/Lock.kt.",
+                      "instruction": "Crea el archivo con la clase indicada.",
+                      "why": "Separa la responsabilidad del bloqueo.",
+                      "symbol": "LoginLock", "code": "class LoginLock",
+                      "explanations": [{"fragment": "LoginLock",
+                                        "meaning": "Es el nombre del tipo que alojará el bloqueo."}]},
+                 ],
+                 "checks": [{"instruction": "Comprueba que el editor reconoce LoginLock.",
+                             "expected": "La clase está declarada en src/Lock.kt.",
+                             "on_failure": "Revisa el nombre y la ubicación del archivo."}],
+             },
+             "test_refs": ["T2"], "depends_on": ["P1"]},
         ],
         "tests": [{"id": "T1", "title": "login ok", "type": "unit", "covers": ["AC-1"]},
                   {"id": "T2", "title": "bloqueo", "type": "integration", "covers": ["AC-2"]}],
@@ -344,17 +405,344 @@ def good_plan() -> dict:
 ACS = ["AC-1", "AC-2"]
 
 
+def legacy_plan() -> dict:
+    plan = good_plan()
+    plan["schema_version"] = 2
+    del plan["tutorial_overview"]
+    for step in plan["implementation_steps"]:
+        del step["tutorial"]
+        step["instructions"] = "Añade la operación."
+        step["declarations"] = f"class {step['target']}"
+        step["functions"] = [{"name": "execute", "signature": "fun execute()", "code": "fun execute() = Unit"}]
+    return plan
+
+
 def test_valid_plan_has_no_problems_and_renders() -> None:
     plan = good_plan()
     assert validate_plan(plan, ACS) == []
     markdown = render_markdown(plan, work_item())
     assert "AC-1: valida credenciales" in markdown and "## 6. Rollback Plan" in markdown
+    from devtools.runtime.plan import render_manual_implementation_plan
+    manual = render_manual_implementation_plan(plan, work_item())
+    for expected in (
+        "### P1: Crear el caso de uso", "## Antes de empezar",
+        "La vista solicita al caso de uso", "Tendrás una clase", "#### 1. Crear la clase",
+        "Dentro de LoginUseCase", "```kotlin\nfun execute() = Unit\n```",
+        "`fun execute()`", "Declara la función", "#### Comprueba antes de continuar",
+        "La función está dentro de LoginUseCase.", "Revisa las llaves", "`T1` — login ok",
+    ):
+        assert expected in manual
+    assert manual.index("#### 1. Crear la clase") < manual.index("#### 2. Añadir la operación")
+    assert manual.index("fun execute() = Unit") < manual.index("Declara la función")
+
+
+def test_plan_render_writes_and_links_all_documents_without_qa_cards(tmp_path: Path) -> None:
+    plan_file = tmp_path / "plan.json"
+    item_file = tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    output = tmp_path / "revisión con espacios" / "implementation-plan.md"
+    output.parent.mkdir()
+    test_plan = output.parent / "test-plan.md"
+    test_plan.write_text("contenido obsoleto", encoding="utf-8")
+
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(output),
+    ])
+
+    assert result.exit_code == 0, result.output
+    manual = output.parent / "PLAN DE IMPLEMENTACIÓN MANUAL.md"
+    assert manual.is_file() and "### P1: Crear el caso de uso" in manual.read_text(encoding="utf-8")
+    assert output.is_file() and test_plan.is_file()
+    links = []
+    for label, path in (
+        ("Guía de implementación manual", manual),
+        ("Plan de implementación", output),
+        ("Plan de pruebas", test_plan),
+    ):
+        link = f"[{label}](<{quote(path.resolve().as_posix(), safe='/: ')}>)"
+        assert link in result.output
+        links.append(link)
+    assert [result.output.index(link) for link in links] == sorted(result.output.index(link) for link in links)
+    content = test_plan.read_text(encoding="utf-8")
+    assert "contenido obsoleto" not in content
+    assert "No hay fichas QA detalladas" in content
+    assert "`T1` — login ok (unit)" in content and "`T2` — bloqueo (integration)" in content
+    assert "AC-1" in content and "AC-2" in content
+    smoke = content.split("## Smoke crítico", 1)[1].split("\n## ", 1)[0]
+    assert "`T1` — login ok" in smoke and "`T2`" not in smoke
+    assert "No hay fichas QA detalladas" in result.output
+
+
+def test_plan_render_json_returns_real_paths_hash_and_qa_limitations(tmp_path: Path) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    output = tmp_path / "otra revisión" / "plan.md"
+
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(output), "--json",
+    ])
+
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["plan_hash"] == plan_hash(good_plan())
+    assert data["documents"] == {
+        "manual_guide": (output.parent / "PLAN DE IMPLEMENTACIÓN MANUAL.md").resolve().as_posix(),
+        "implementation_plan": output.resolve().as_posix(),
+        "test_plan": (output.parent / "test-plan.md").resolve().as_posix(),
+    }
+    assert all(Path(path).is_file() for path in data["documents"].values())
+    assert data["chat_markdown"] == "\n".join([
+        "### 📋 Documentos de INIT", "",
+        f"- [Guía de implementación manual](<{quote(data['documents']['manual_guide'], safe='/: ')}>)",
+        f"- [Plan de implementación](<{quote(data['documents']['implementation_plan'], safe='/: ')}>)",
+        f"- [Plan de pruebas](<{quote(data['documents']['test_plan'], safe='/: ')}>)",
+    ])
+    assert any("No hay fichas QA detalladas" in warning for warning in data["warnings"])
+
+
+def test_plan_render_chat_links_escape_special_path_characters(tmp_path: Path) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    folder = "revisión #1 0%" if sys.platform == "win32" else "revisión #1 > 0% ?"
+    output = tmp_path / folder / "plan.md"
+
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(output), "--json",
+    ])
+
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    for path in data["documents"].values():
+        target = quote(path, safe="/: ")
+        assert f"(<{target}>)" in data["chat_markdown"]
+        assert unquote(target) == path and Path(unquote(target)).is_file()
+    assert "%23" in data["chat_markdown"] and "%25" in data["chat_markdown"]
+    if sys.platform != "win32":
+        assert "%3E" in data["chat_markdown"] and "%3F" in data["chat_markdown"]
+
+
+def test_plan_render_keeps_detailed_qa_cards_and_smoke(tmp_path: Path) -> None:
+    plan = good_plan()
+    plan["test_cards"] = [{
+        "id": "TC-1", "title": "Acceso válido", "ac_refs": ["AC-1"], "layer": "e2e",
+        "automation": "full", "device": "emulator", "preconditions": ["Sesión cerrada"],
+        "steps": [
+            {"kind": "action", "do": "launch"},
+            {"kind": "assert", "check": "layout_contains", "expect": "Inicio"},
+        ],
+    }]
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "plan.md"), "--json",
+    ])
+
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    content = Path(data["documents"]["test_plan"]).read_text(encoding="utf-8")
+    for expected in (
+        "TC-1 — Acceso válido", "Sesión cerrada", "1. `launch`",
+        "2. Verificar: `layout_contains` → `Inicio`", "`T1` — login ok", "## Smoke crítico",
+    ):
+        assert expected in content
+    assert not data["warnings"] and "No hay fichas QA detalladas" not in content
+
+
+@pytest.mark.parametrize("document", [
+    "PLAN DE IMPLEMENTACIÓN MANUAL.md", "implementation-plan.md", "test-plan.md",
+])
+def test_plan_render_check_detects_edited_documents_without_overwriting(tmp_path: Path, document: str) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    args = [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "implementation-plan.md"), "--json",
+    ]
+    runner = CliRunner()
+    rendered = runner.invoke(main, args)
+    assert rendered.exit_code == 0, rendered.output
+    verified = runner.invoke(main, [*args, "--check"])
+    assert verified.exit_code == 0 and json.loads(verified.output) == json.loads(rendered.output)
+
+    changed = tmp_path / document
+    changed.write_text("editado después de la aprobación", encoding="utf-8")
+    refused = runner.invoke(main, [*args, "--check"])
+    assert refused.exit_code != 0 and "no corresponde" in refused.output
+    assert changed.read_text(encoding="utf-8") == "editado después de la aprobación"
+
+
+def test_plan_render_check_works_with_windows_newline_translation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    original_write = Path.write_text
+
+    def windows_write(path: Path, data: str, encoding: str | None = None, errors: str | None = None,
+                      newline: str | None = None) -> int:
+        translated = data.replace("\n", "\r\n") if newline is None else data
+        return original_write(path, translated, encoding=encoding, errors=errors, newline="")
+
+    monkeypatch.setattr(Path, "write_text", windows_write)
+    args = [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "plan.md"), "--json",
+    ]
+    assert CliRunner().invoke(main, args).exit_code == 0
+    verified = CliRunner().invoke(main, [*args, "--check"])
+    assert verified.exit_code == 0, verified.output
+
+
+def test_plan_render_check_detects_missing_document_without_creating_it(tmp_path: Path) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    args = [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "plan.md"),
+    ]
+    runner = CliRunner()
+    assert runner.invoke(main, args).exit_code == 0
+    test_plan = tmp_path / "test-plan.md"
+    test_plan.unlink()
+
+    result = runner.invoke(main, [*args, "--check"])
+
+    assert result.exit_code != 0 and "no existe" in result.output
+    assert not test_plan.exists()
+
+
+def test_plan_render_check_detects_changed_source_plan(tmp_path: Path) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    original_plan = good_plan()
+    plan_file.write_text(json.dumps(original_plan), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    args = [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "plan.md"),
+    ]
+    runner = CliRunner()
+    assert runner.invoke(main, args).exit_code == 0
+    original_markdown = (tmp_path / "plan.md").read_text(encoding="utf-8")
+    plan_file.write_text(json.dumps({**original_plan, "summary": "Plan revisado"}), encoding="utf-8")
+
+    result = runner.invoke(main, [*args, "--check"])
+
+    assert result.exit_code != 0 and "no corresponde" in result.output
+    assert (tmp_path / "plan.md").read_text(encoding="utf-8") == original_markdown
+
+
+@pytest.mark.parametrize("output_name", [
+    "test-plan.md", "PLAN DE IMPLEMENTACIÓN MANUAL.md", "plan.json", "work-item.json",
+])
+def test_plan_render_rejects_output_collisions_before_writing(tmp_path: Path, output_name: str) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    original_plan, original_item = plan_file.read_bytes(), item_file.read_bytes()
+
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / output_name),
+    ])
+
+    assert result.exit_code != 0 and "distintas" in result.output
+    assert plan_file.read_bytes() == original_plan and item_file.read_bytes() == original_item
+    assert not (tmp_path / "test-plan.md").exists()
+    assert not (tmp_path / "PLAN DE IMPLEMENTACIÓN MANUAL.md").exists()
+
+
+@pytest.mark.parametrize("input_name", ["test-plan.md", "PLAN DE IMPLEMENTACIÓN MANUAL.md"])
+def test_plan_render_does_not_overwrite_input_with_side_document(tmp_path: Path, input_name: str) -> None:
+    plan_file, item_file = tmp_path / input_name, tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    original = plan_file.read_bytes()
+
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "plan.md"),
+    ])
+
+    assert result.exit_code != 0 and "distintas" in result.output
+    assert plan_file.read_bytes() == original
+    assert not (tmp_path / "plan.md").exists()
+
+
+def test_plan_render_rejects_symlink_colliding_with_side_document(tmp_path: Path) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    output = tmp_path / "plan.md"
+    output.symlink_to(tmp_path / "test-plan.md")
+
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(output),
+    ])
+
+    assert result.exit_code != 0 and "distintas" in result.output
+    assert not (tmp_path / "test-plan.md").exists()
+    assert not (tmp_path / "PLAN DE IMPLEMENTACIÓN MANUAL.md").exists()
+
+
+def test_plan_render_rejects_hardlinked_outputs(tmp_path: Path) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    output = tmp_path / "plan.md"
+    output.write_text("contenido existente", encoding="utf-8")
+    (tmp_path / "test-plan.md").hardlink_to(output)
+
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(output),
+    ])
+
+    assert result.exit_code != 0 and "distintas" in result.output
+    assert output.read_text(encoding="utf-8") == "contenido existente"
+    assert (tmp_path / "test-plan.md").read_text(encoding="utf-8") == "contenido existente"
+    assert not (tmp_path / "PLAN DE IMPLEMENTACIÓN MANUAL.md").exists()
+
+
+def test_plan_render_reports_document_write_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    original_write = Path.write_text
+
+    def fail_test_plan(path: Path, data: str, encoding: str | None = None, errors: str | None = None,
+                       newline: str | None = None) -> int:
+        if path.name == "test-plan.md":
+            raise PermissionError("sin permiso")
+        return original_write(path, data, encoding=encoding, errors=errors, newline=newline)
+
+    monkeypatch.setattr(Path, "write_text", fail_test_plan)
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "plan.md"),
+    ])
+
+    assert result.exit_code != 0
+    assert "no se pudo escribir" in result.output and "test-plan.md" in result.output
+    assert "Plan escrito" not in result.output
 
 
 def test_plan_hash_is_stable_and_sensitive() -> None:
     plan = good_plan()
     assert plan_hash(plan) == plan_hash(json.loads(json.dumps(plan)))
-    plan["summary"] = "otro"
+    plan["implementation_steps"][0]["tutorial"]["actions"][1]["why"] = "Otro motivo."
     assert plan_hash(plan) != plan_hash(good_plan())
 
 
@@ -370,9 +758,158 @@ def test_plan_reports_each_gap() -> None:
         assert expected in text
 
 
+def test_plan_requires_concrete_manual_implementation_details() -> None:
+    plan = good_plan()
+    del plan["implementation_steps"][0]["tutorial"]["actions"][1]["code"]
+    plan["implementation_steps"][1]["depends_on"] = ["P2"]
+    problems = " ".join(validate_plan(plan, ACS))
+    assert "implementation_steps[0].tutorial.actions[1].code" in problems
+    assert "deben referenciar pasos anteriores" in problems
+
+
+@pytest.mark.parametrize("mutate, expected", [
+    (lambda plan: plan.pop("tutorial_overview"), "tutorial_overview"),
+    (lambda plan: plan["tutorial_overview"].update(learning_objectives=[]), "learning_objectives"),
+    (lambda plan: plan["implementation_steps"][0].pop("tutorial"), "implementation_steps[0].tutorial"),
+    (lambda plan: plan["implementation_steps"][0]["tutorial"].pop("pattern_explanation"), "pattern_explanation"),
+    (lambda plan: plan["implementation_steps"][0]["tutorial"]["actions"][0].pop("location"), ".location"),
+    (lambda plan: plan["implementation_steps"][0]["tutorial"]["actions"][0].pop("why"), ".why"),
+    (lambda plan: plan["implementation_steps"][0]["tutorial"]["actions"][0].pop("symbol"), ".symbol"),
+    (lambda plan: plan["implementation_steps"][0]["tutorial"]["actions"][0].update(explanations=[]),
+     ".explanations"),
+    (lambda plan: plan["implementation_steps"][0]["tutorial"]["actions"][0]["explanations"][0].update(
+        fragment="código inexistente"), ".fragment"),
+    (lambda plan: plan["implementation_steps"][0]["tutorial"]["checks"][0].pop("expected"), ".expected"),
+    (lambda plan: plan["implementation_steps"][0]["tutorial"]["checks"][0].pop("on_failure"), ".on_failure"),
+])
+def test_plan_requires_educational_guide_content(mutate, expected: str) -> None:
+    plan = good_plan()
+    mutate(plan)
+    assert expected in " ".join(validate_plan(plan, ACS))
+
+
+def test_plan_supports_steps_without_functions_or_code_when_explained() -> None:
+    plan = good_plan()
+    tutorial = plan["implementation_steps"][0]["tutorial"]
+    tutorial["actions"] = [{
+        "title": "Activar la opción", "operation": "configure",
+        "location": "En la configuración del target principal.",
+        "instruction": "Activa la opción de compilación indicada.",
+        "why": "Permite que el target incluya el archivo.",
+    }]
+    assert "no_code_reason" in " ".join(validate_plan(plan, ACS))
+    tutorial["no_code_reason"] = "La configuración se realiza en la interfaz del IDE, sin pegar código."
+    assert validate_plan(plan, ACS) == []
+    from devtools.runtime.plan import render_manual_implementation_plan
+    assert tutorial["no_code_reason"] in render_manual_implementation_plan(plan, work_item())
+
+
+def test_guide_distinguishes_replacement_and_removal_and_escapes_code_fences() -> None:
+    plan = good_plan()
+    actions = plan["implementation_steps"][0]["tutorial"]["actions"]
+    actions[0].update(operation="replace", instruction="Sustituye la clase existente por este contenido.")
+    actions[1].update(
+        operation="remove", instruction="Elimina únicamente este fragmento.", code="```old```",
+        explanations=[{"fragment": "```", "meaning": "Marca el fragmento anterior que se retira."}],
+    )
+    assert validate_plan(plan, ACS) == []
+    from devtools.runtime.plan import render_manual_implementation_plan
+    manual = render_manual_implementation_plan(plan, work_item())
+    assert "Qué hacer (sustituir)" in manual and "Fragmento que debes retirar" in manual
+    assert "````kotlin\n```old```\n````" in manual
+    assert "```` ``` ````: Marca el fragmento" in manual
+
+
+def test_documented_swift_tutorial_matches_the_plan_contract() -> None:
+    reference = (Path(__file__).resolve().parents[2] / "skills" / "global" /
+                 "devkit-run-initialization" / "references" / "manual-guide.md").read_text(encoding="utf-8")
+    blocks = reference.split("```json\n")
+    overview = json.loads(blocks[1].split("\n```", 1)[0])
+    step = json.loads(blocks[2].split("\n```", 1)[0])
+    plan = good_plan()
+    plan["tutorial_overview"] = overview
+    plan["implementation_steps"] = [step]
+    plan["changes"] = [{
+        "id": "C1", "title": "Cuenta", "files": [step["file"]],
+        "acceptance_criteria": ["AC-1"], "tests": ["T1"], "risks": ["R1"],
+    }]
+    plan["tests"] = [{"id": "T1", "title": "Fin de la cuenta", "type": "unit", "covers": ["AC-1"]}]
+    assert validate_plan(plan, ["AC-1"]) == []
+    from devtools.runtime.plan import render_manual_implementation_plan
+    manual = render_manual_implementation_plan(plan, work_item())
+    assert "En Xcode" in manual and "```swift\nstruct Countdown" in manual
+    assert "`elapsed >= duration`: Devuelve true" in manual
+    assert "Resultado esperado" in manual and "`T1` — Fin de la cuenta" in manual
+
+
+def test_plan_v3_does_not_hide_legacy_code_fields() -> None:
+    plan = good_plan()
+    plan["implementation_steps"][0]["functions"] = [
+        {"name": "execute", "signature": "fun execute()", "code": "fun execute() = Unit"}
+    ]
+    assert "implementation_steps[0].functions" in " ".join(validate_plan(plan, ACS))
+
+
+def test_plan_v3_requires_a_step_for_every_change_and_named_tests() -> None:
+    plan = good_plan()
+    plan["implementation_steps"].pop()
+    plan["tests"][0].pop("title")
+    problems = " ".join(validate_plan(plan, ACS))
+    assert "C2: ningún paso de implementación" in problems
+    assert "tests[0].title" in problems
+
+
+def test_tutorial_steps_still_form_resumable_manual_units() -> None:
+    from devtools.runtime.units import units_from_plan
+    units = units_from_plan(good_plan(), owner="human")
+    assert [unit["id"] for unit in units] == ["P1", "P2"]
+    assert [(unit["files"], unit["tests"], unit["owner"]) for unit in units] == [
+        (["src/Login.kt"], ["T1"], "human"),
+        (["src/Lock.kt"], ["T2"], "human"),
+    ]
+
+
+def test_plan_legacy_read_compatibility_requires_explicit_opt_in() -> None:
+    plan = legacy_plan()
+    assert any("schema_version" in problem for problem in validate_plan(plan, ACS))
+    assert validate_plan(plan, ACS, allow_legacy=True) == []
+    del plan["implementation_steps"]
+    assert validate_plan(plan, ACS, allow_legacy=True) == []
+
+
+def test_plan_render_supports_legacy_guide_with_warning(tmp_path: Path) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(legacy_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    output = tmp_path / "implementation-plan.md"
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(output),
+    ])
+    assert result.exit_code == 0, result.output
+    assert "formato anterior" in result.output
+    manual = (tmp_path / "PLAN DE IMPLEMENTACIÓN MANUAL.md").read_text(encoding="utf-8")
+    assert "formato anterior" in manual and "`execute`" in manual
+
+
+def test_plan_render_rejects_legacy_without_manual_steps_before_writing(tmp_path: Path) -> None:
+    plan = legacy_plan()
+    del plan["implementation_steps"]
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    output = tmp_path / "implementation-plan.md"
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(output),
+    ])
+    assert result.exit_code != 0 and "no incluye pasos manuales" in result.output
+    assert not output.exists()
+
+
 def test_plan_rejects_non_objects() -> None:
     assert validate_plan([], ACS) == ["el plan debe ser un objeto JSON"]
-    assert validate_plan({"schema_version": 2}, ACS)
+    assert validate_plan({"schema_version": 3}, ACS)
 
 
 # -------------------------------------------------------------- skillsource
@@ -607,6 +1144,142 @@ def test_cli_plan_validate_render_and_approval_flow(repo: Path) -> None:
     (repo / "plan.json").write_text(json.dumps(broken))
     assert run_cli("plan", "validate", "--project-dir", str(repo), *args).exit_code == 1
     assert run_cli("plan", "request-approval", "--project-dir", str(repo), state.run_id, *args).exit_code != 0
+    broken = good_plan()
+    del broken["implementation_steps"][0]["tutorial"]["checks"]
+    (repo / "plan.json").write_text(json.dumps(broken))
+    result = run_cli("plan", "request-approval", "--project-dir", str(repo), state.run_id, *args)
+    assert result.exit_code != 0 and "tutorial.checks" in result.output
+    (repo / "plan.json").write_text(json.dumps(legacy_plan()))
+    result = run_cli("plan", "request-approval", "--project-dir", str(repo), state.run_id, *args)
+    assert result.exit_code != 0 and "schema_version: debe ser 3" in result.output
+    assert len(store.load(state.run_id).approvals) == 1
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_init_review_documents_survive_approval_and_remain_accessible_at_ready(repo: Path, mode: str) -> None:
+    plan_file, item_file = repo / "plan.json", repo / "wi.json"
+    plan_file.write_text(json.dumps(good_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    output = repo / "docs" / "revisión con espacios" / "implementation-plan.md"
+    args = [
+        "--project-dir", str(repo), "--plan", str(plan_file), "--work-item", str(item_file),
+    ]
+    render_args = ["plan", "render", *args, "--output", str(output), "--json"]
+    rendered = run_cli(*render_args)
+    assert rendered.exit_code == 0, rendered.output
+    data = json.loads(rendered.output)
+    validation = run_cli("plan", "validate", *args, "--evidence")
+    assert validation.exit_code == 0, validation.output
+
+    store = FileStateStore(repo / ".devkit" / "runs")
+    service = RunService(store)
+    run_id = service.start("12", "feature/us-12-login", ProjectSettings()).run_id
+    walk_to(service, run_id, "INIT.PLAN")
+    requested = run_cli("plan", "request-approval", *args, run_id)
+    assert requested.exit_code == 0, requested.output
+    approval = service.list_approvals(run_id)[-1]
+    assert approval["params_hash"] == data["plan_hash"] and approval["status"] == "pending"
+    granted = run_cli("run", "--project-dir", str(repo), "grant", run_id, approval["id"],
+                      "--user-message", "Apruebo los tres documentos")
+    assert granted.exit_code == 0, granted.output
+
+    paths = [
+        str(plan_file.resolve()), str(item_file.resolve()),
+        data["documents"]["manual_guide"], data["documents"]["implementation_plan"], data["documents"]["test_plan"],
+    ]
+    payload = step_result(
+        run_id, "INIT.PLAN", gates=[], evidence=[json.loads(validation.output)],
+        artifacts=paths, approval_params={"plan_approval": data["plan_hash"]},
+    )
+    service.checkpoint(run_id, payload)
+
+    status_result = run_cli("run", "--project-dir", str(repo), "status", run_id, "--json")
+    assert status_result.exit_code == 0, status_result.output
+    status = json.loads(status_result.output)
+    assert status["current_state"] == "INIT.READY" and status["execution_mode"] is None
+    saved = [entry["uri"] for entry in status["artifacts"] if (
+        entry["state"] == "INIT.PLAN" and entry["checkpoint"] == status["last_safe_checkpoint"]
+    )]
+    assert saved == paths and all(Path(path).is_file() for path in saved)
+    checked = run_cli(*render_args, "--check")
+    assert checked.exit_code == 0 and json.loads(checked.output) == data
+    approvals_result = run_cli("run", "--project-dir", str(repo), "approvals", run_id, "--json")
+    approvals = json.loads(approvals_result.output)
+    assert any(a["action"] == "plan_approval" and a["status"] == "consumed"
+               and a["params_hash"] == data["plan_hash"] for a in approvals)
+
+    selected = run_cli("dev", "mode", "set", run_id, mode, "--project-dir", str(repo))
+    assert selected.exit_code == 0, selected.output
+    area = run_cli("run", "--project-dir", str(repo), "request-area-approval", run_id, "--json")
+    assert area.exit_code == 0, area.output
+    area_data = json.loads(area.output)
+    assert service.get(run_id).current_state == "INIT.READY"
+    accepted = run_cli("run", "--project-dir", str(repo), "grant", run_id, area_data["id"],
+                       "--user-message", f"Autorizo DEV en modo {mode}")
+    assert accepted.exit_code == 0, accepted.output
+    advanced = service.checkpoint(run_id, step_result(
+        run_id, "INIT.READY", approval_params=area_data["approval_params"],
+    ))
+    assert advanced.current_state == "DEV.PREPARE" and advanced.execution_mode == mode
+
+
+@pytest.mark.parametrize("with_steps", [True, False])
+def test_approved_legacy_plan_can_continue_dev_with_work_item(repo: Path, with_steps: bool) -> None:
+    from devtools.runtime.git import GitPort
+    from devtools.runtime.units import UnitStore, units_from_plan
+
+    plan = legacy_plan()
+    if not with_steps:
+        del plan["implementation_steps"]
+    plan_path = repo / "plan.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    item_path = repo / "work-item.json"
+    item_path.write_text(json.dumps({
+        **work_item(), "description": "Login", "updated_at": "2026-01-01",
+        "url": "", "state": "opened", "labels": [],
+    }), encoding="utf-8")
+    service = RunService(FileStateStore(repo / ".devkit" / "runs"), git=GitPort(repo))
+    state = service.start("12", "feature/us-12-login", ProjectSettings())
+    UnitStore(repo / ".devkit" / "runs" / state.run_id).save(units_from_plan(plan))
+    args = [
+        "gate", "plan-current", state.run_id, "--project-dir", str(repo),
+        "--plan", str(plan_path), "--work-item", str(item_path), "--evidence",
+    ]
+    not_approved = run_cli(*args)
+    assert not_approved.exit_code == 1 and "aprobado" in json.loads(not_approved.output)["summary"]
+    pending = service.request_approval(state.run_id, "plan_approval", plan_hash(plan), "test")
+    service.decide_approval(state.run_id, pending["id"], True, {"user": "tester", "interactive": True})
+    approved = run_cli(*args)
+    assert approved.exit_code == 0, approved.output
+    assert json.loads(approved.output)["status"] == "passed"
+
+
+def test_new_tutorial_changes_invalidate_approved_plan(repo: Path) -> None:
+    from devtools.runtime.git import GitPort
+    from devtools.runtime.units import UnitStore, units_from_plan
+
+    plan = good_plan()
+    plan_path = repo / "plan.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    item_path = repo / "work-item.json"
+    item_path.write_text(json.dumps({
+        **work_item(), "description": "Login", "updated_at": "2026-01-01",
+        "url": "", "state": "opened", "labels": [],
+    }), encoding="utf-8")
+    service = RunService(FileStateStore(repo / ".devkit" / "runs"), git=GitPort(repo))
+    state = service.start("12", "feature/us-12-login", ProjectSettings())
+    UnitStore(repo / ".devkit" / "runs" / state.run_id).save(units_from_plan(plan))
+    pending = service.request_approval(state.run_id, "plan_approval", plan_hash(plan), "test")
+    service.decide_approval(state.run_id, pending["id"], True, {"user": "tester", "interactive": True})
+    args = [
+        "gate", "plan-current", state.run_id, "--project-dir", str(repo),
+        "--plan", str(plan_path), "--work-item", str(item_path), "--evidence",
+    ]
+    assert run_cli(*args).exit_code == 0
+    plan["implementation_steps"][0]["tutorial"]["actions"][1]["why"] = "Motivo cambiado."
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    rejected = run_cli(*args)
+    assert rejected.exit_code == 1 and "hash distinto" in json.loads(rejected.output)["summary"]
 
 
 def test_cli_skills_denies_unknown_origin(repo: Path) -> None:

@@ -149,7 +149,9 @@ def is_qa_skip(state: str, next_state: str | None) -> bool:
     return state == "DEV.READY" and next_state in QA_SKIP_TARGETS
 
 
-def area_transition_hash(run_id: str, state: str, next_state: str | None = None) -> str:
+def area_transition_hash(
+    run_id: str, state: str, next_state: str | None = None, execution_mode: str | None = None,
+) -> str:
     """Hash que liga la aprobación al run y al salto de área exacto (p. ej. INIT.READY -> DEV).
 
     `next_state` distingue el salto DEV -> INT (QA omitida) del salto normal DEV -> QA.
@@ -157,7 +159,10 @@ def area_transition_hash(run_id: str, state: str, next_state: str | None = None)
     area = area_of(state)
     following = next_state or DEFAULT_NEXT.get(state) or _linear_next(state)
     target = area_of(following) if following else None
-    digest = hashlib.sha256(f"{run_id}:{area}->{target}".encode()).hexdigest()
+    material = f"{run_id}:{area}->{target}"
+    if state == "INIT.READY" and following == "DEV.PREPARE":
+        material += f":{execution_mode or ''}"
+    digest = hashlib.sha256(material.encode()).hexdigest()
     return f"sha256:{digest}"
 
 

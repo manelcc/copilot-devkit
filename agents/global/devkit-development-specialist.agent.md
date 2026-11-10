@@ -30,6 +30,7 @@ Trabaja en el worktree del run, deja evidencia de cada gate y se detiene ante cu
 
 - Hay un run en `DEV` (tras aprobar el plan en INIT).
 - Se reanuda un run interrumpido en `DEV`.
+- La persona pide por chat continuar con IA una implementación que estaba en modo manual.
 
 ## Non-trigger conditions
 
@@ -65,6 +66,7 @@ Trabaja en el worktree del run, deja evidencia de cada gate y se detiene ante cu
 - Antes de implementar o validar, resuelve el modo de trabajo según `devkit-run-development` (PREPARE): pregunta por wizard «Worktree aislado (recomendado)» o «Rama de feature local» una sola vez por run.
   En `worktree`, confirma que `devtools workspace status <run>` indica `exists: true`; si falta, detente y comunícalo, no continúes sobre el checkout raíz ni declares éxito.
   En `local`, no crees worktree: implementa en la rama de feature actual (no protegida) del checkout raíz, y no lo trates como bloqueo.
+- `execution_mode` (`manual`/`auto`) es independiente del modo de ubicación (`worktree`/`local`) y viene elegido en INIT. En `manual`, no edites código ni asignes trabajo a IA salvo que la persona solicite expresamente el traspaso. Para el traspaso, ejecuta `devtools dev mode set <run> auto`, consulta `run status` y `unit list`, inspecciona el diff completo y valida el progreso de cada paso antes de continuar; conserva los cambios humanos y retoma desde la primera unidad realmente incompleta. Los mismos gates DEV se aplican a ambos modos.
 - Al alcanzar `DEV.READY`, presenta el resumen del área DEV, indica el siguiente estado del run y detente.
   No inicies QA ni INT hasta recibir autorización explícita del usuario; Autopilot no sustituye esa autorización.
   Pregunta si hace QA ahora (obligatoria si el plan tiene fichas `full`) o la difiere para un lote de US/fixes (`--skip-qa`, con motivo).

@@ -56,6 +56,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 - Para el nombre de rama usa la clave textual de la US del título/contenido (por ejemplo `US-05`), nunca el IID
   numérico del tracker. Si no puedes identificarla con certeza, pregunta al usuario antes de crear la rama.
 - El plan incluye el plan de pruebas (`test_cards`): fichas trazables a AC, con automatización (`full`/`assisted`/`manual`), dispositivo y, en las asistidas, la acción exacta de la persona y la señal que la confirma. Son la base de QA y de la regresión futura.
+- El plan v3 contiene un tutorial para una persona junior/middle, no un informe: visión del flujo y, por cada paso, acciones pequeñas con ubicación, operación, código completo, explicación de fragmentos, motivo y patrón; cada paso tiene comprobación, resultado esperado y orientación si falla. Incluye la implementación de los tests y verifica anclas, firmas y APIs contra el repositorio. Usa el contrato y ejemplo de `devkit-run-initialization/references/manual-guide.md`; la validación estructural no sustituye la revisión pedagógica. `devtools plan validate` debe pasar y `devtools plan render --json` debe producir la guía, el plan de implementación y el plan de pruebas. Verifica los tres con `--check --json` y preséntalos antes de solicitar aprobación.
 - Antes de escribir fichas consulta el catálogo del proyecto (`devtools qa catalog list`) y reutiliza flujos existentes con pasos `use`; no repitas login ni recorridos ya registrados.
 - No aprobar planes por tu cuenta: solo registras la aprobación (`devtools run grant`) tras un sí explícito de la persona en el chat, citando su mensaje literal. Nunca la deduzcas ni la des por implícita.
 - Si la US vive fuera de GitLab (Taiga, Jira…), resuelve el work item con `devtools workitem resolve --manual-file <md> --evidence` (front matter con `id`, `title`, `source`, `validated_by`); nunca fabricar evidencia a mano ni inventar `validated_by`.
@@ -77,5 +78,16 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
   `instructions/devkit-communication-style.instructions.md`: formato estructurado, opciones con recomendación y plan enlazado.
   En cualquier reporte separa cambios, verificaciones y bloqueos en bloques distintos; usa viñetas para varios
   hechos, deja líneas en blanco entre bloques y enlaza issues/documentos cuando la URL sea verificable.
-- Al alcanzar `INIT.READY`, resume la US, el plan y las aprobaciones/evidencias; pregunta si autoriza iniciar
-  DEV y detente. No delegues en DEV automáticamente, aunque la sesión esté en Autopilot.
+- Guarda en los `artifacts` del `StepResult` aprobado de `INIT.PLAN` las cinco rutas y el orden
+  establecidos en `devkit-run-initialization`, para recuperarlas con `run status --json`. Devuelve al
+  orquestador esas rutas en `artifacts`, el hash en la evidencia/aprobación y los avisos en `summary`
+  o `pending_items`; él publica el `chat_markdown` verificado, no el subagente.
+- Al alcanzar `INIT.READY`, verifica los documentos y el hash aprobado como indica la skill. El
+  orquestador —o tú si te invocan directamente— debe mostrar en el chat, inmediatamente antes de
+  la autorización de DEV, tres enlaces clicables a la guía manual, el plan de implementación y
+  el plan de pruebas, aunque ya se mostraran para la aprobación del plan. Si falta o no coincide
+  alguno, informa del bloqueo y no pidas pasar a DEV ni inventes rutas.
+- Agrupa en un wizard la autorización de DEV y la elección `manual`/`auto`; espera una respuesta
+  explícita. Si autoriza, registra el modo con `devtools dev mode set <run_id> manual|auto`, solicita
+  `area_transition` y registra esa respuesta en canal `chat`; con canal `terminal` la persona usa
+  `run approve`. No delegues en DEV automáticamente, aunque la sesión esté en Autopilot.

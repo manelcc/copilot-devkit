@@ -16,15 +16,17 @@ Implementar el plan aprobado con diff mínimo, tests en la capa adecuada y gates
 | GATES | D.1–D.5, E | Ejecuta gates, bucle de corrección acotado | Todos los gates requeridos PASS con evidencia |
 | READY | — | Checkpoint `DEV.READY` | Sin pendientes ni aprobaciones abiertas |
 
-### Modos de implementación (migración de B)
+### Modos de implementación
 
-- `auto`: el agente avanza unidad a unidad; tras cada una, `run checkpoint` con diff hash.
-- `manual`: el humano edita; el agente corre `run detect-changes` (diff vs plan) y valida.
-- `hybrid`: cada unidad lleva `owner: agent|human|skipped` en estado; es el mecanismo natural para retomar días después.
+- `execution_mode` (`manual|auto`) se persiste en el RunState. INIT lo solicita junto con la autorización de transición a DEV; el hash de `area_transition` queda ligado al modo elegido.
+- `manual`: la persona sigue `PLAN DE IMPLEMENTACIÓN MANUAL.md`, un tutorial con acciones, explicaciones de código y comprobaciones. El agente no escribe código ni marca pasos completos sin inspeccionar el cambio. Las unidades se inicializan con `owner: human`. Los planes v2 aprobados siguen siendo válidos, aunque sus guías anteriores no incorporan el formato educativo v3.
+- `auto`: el agente implementa unidades pendientes. Las unidades se inicializan con `owner: agent`.
+- `dev mode set <run> auto` durante DEV registra el traspaso manual → IA, reasigna solo unidades abiertas y devuelve `resume_point`; los estados completos y sus hashes permanecen intactos. Antes de continuar, el agente inspecciona el diff completo y valida qué está realmente hecho, incluso cambios sin commit y ficheros nuevos.
+- El modo de ubicación `worktree|local` es independiente de `execution_mode`.
 
 ### Unidad de cambio (persistida)
 
-`{id, ac_refs[], files[], status: pending|in_progress|done|blocked, diff_hash, tests[], owner}`. `pending_items` del RunState se deriva de aquí.
+`{id, ac_refs[], files[], status: pending|in_progress|done|blocked, diff_hash, tests[], owner}`. `pending_items` del RunState se deriva de aquí; `owner` permite distribuir unidades en los cambios de modo sin reiniciar el progreso.
 
 ## 3. Gates de calidad con evidencia
 

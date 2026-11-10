@@ -10,7 +10,7 @@ from devtools.commands.policy_cmd import policy
 from devtools.commands.backlog_cmd import backlog
 from devtools.commands.secrets_cmd import secrets
 from devtools.commands.stack_cmd import capabilities, project, stack
-from devtools.commands.dev_cmd import correction, decision, findings, gate, unit, workspace
+from devtools.commands.dev_cmd import correction, decision, development, findings, gate, unit, workspace
 from devtools.commands.int_cmd import integration
 from devtools.commands.qa_cmd import qa_group
 from devtools.commands.learn_cmd import learn_group
@@ -43,5 +43,6 @@ main.add_command(plan)
 main.add_command(skills)
 main.add_command(config)
 main.add_command(backlog)
-for _group in (workspace, unit, gate, findings, decision, correction, integration, qa_group, learn_group, eval_group, repo):
+for _group in (workspace, unit, gate, findings, decision, correction, development, integration,
+               qa_group, learn_group, eval_group, repo):
     main.add_command(_group)

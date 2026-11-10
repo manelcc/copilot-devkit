@@ -84,6 +84,63 @@ def test_diff_hash_changes_with_content_and_includes_untracked(repo: Path) -> No
     assert len({h0, h1, diff_hash(repo, "HEAD", ["a.py", "n.py"])}) == 3
 
 
+def test_unit_set_hashes_planned_files_outside_repository(repo: Path) -> None:
+    external_docs = repo.parent / f"{repo.name}-docs"
+    external_docs.mkdir()
+    (external_docs / "INDEX.md").write_text("# Docs\n")
+    plan = {
+        "changes": [{
+            "id": "C1",
+            "title": "documentation",
+            "files": ["a.py", f"../{external_docs.name}/INDEX.md"],
+            "acceptance_criteria": ["AC-1"],
+            "tests": ["T1"],
+        }]
+    }
+    UnitStore(repo / ".devkit" / "runs" / "run-one").save(units_from_plan(plan))
+
+    result = cli(repo, "unit", "set", "run-one", "C1", "--status", "done", "--base", "HEAD")
+
+    assert result.exit_code == 0, result.output
+    unit = UnitStore(repo / ".devkit" / "runs" / "run-one").load()[0]
+    assert unit["status"] == "done"
+    assert unit["diff_hash"].startswith("sha256:")
+    first_hash = unit["diff_hash"]
+    (external_docs / "INDEX.md").write_text("# Updated docs\n")
+    assert diff_hash(repo, "HEAD", ["a.py", f"../{external_docs.name}/INDEX.md"]) != first_hash
+
+
+def test_unit_set_hashes_external_plan_files_from_project_root_in_worktree(repo: Path) -> None:
+    external_docs = repo.parent / f"{repo.name}-docs"
+    external_docs.mkdir()
+    (external_docs / "INDEX.md").write_text("# Docs\n")
+    plan = {
+        "changes": [{
+            "id": "C1",
+            "title": "documentation",
+            "files": ["a.py", f"../{external_docs.name}/INDEX.md"],
+            "acceptance_criteria": ["AC-1"],
+            "tests": ["T1"],
+        }]
+    }
+    UnitStore(repo / ".devkit" / "runs" / "run-one").save(units_from_plan(plan))
+    workspace = Workspace(repo, "run-one")
+    workspace.create()
+    try:
+        result = cli(repo, "unit", "set", "run-one", "C1", "--status", "done", "--base", "HEAD")
+        assert result.exit_code == 0, result.output
+        unit = UnitStore(repo / ".devkit" / "runs" / "run-one").load()[0]
+        assert unit["status"] == "done"
+        assert unit["diff_hash"].startswith("sha256:")
+    finally:
+        workspace.remove()
+
+
+def test_diff_hash_rejects_missing_external_files(repo: Path) -> None:
+    with pytest.raises(PolicyViolation, match="fuera del repositorio no existe"):
+        diff_hash(repo, "HEAD", [f"../{repo.name}-docs/missing.md"])
+
+
 # ---------------------------------------------------------------- units
 
 def test_units_validation_and_resume(tmp_path: Path) -> None:
@@ -98,6 +155,26 @@ def test_units_validation_and_resume(tmp_path: Path) -> None:
     store.update("C1", status="done", diff_hash="sha256:" + "a" * 64)
     assert store.pending() == ["C2"]
     assert store.resume_point()
+
+
+def test_units_follow_manual_implementation_steps() -> None:
+    plan = {
+        "changes": [{
+            "id": "C1", "title": "Presenter", "files": ["Presenter.kt"],
+            "acceptance_criteria": ["AC-1"], "tests": ["T1"],
+        }],
+        "implementation_steps": [
+            {"id": "P1", "change_id": "C1", "title": "Add state", "file": "Presenter.kt",
+             "test_refs": ["T1"]},
+            {"id": "P2", "change_id": "C1", "title": "Add action", "file": "Presenter.kt",
+             "test_refs": ["T1"]},
+        ],
+    }
+
+    units = units_from_plan(plan, owner="human")
+
+    assert [unit["id"] for unit in units] == ["P1", "P2"]
+    assert all(unit["change_id"] == "C1" and unit["owner"] == "human" for unit in units)
 
 
 # ---------------------------------------------------------------- scope / relaxation

@@ -65,6 +65,12 @@ def evaluate(state: RunState, result: StepResult, now: datetime) -> list[str]:
 
 def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[str]:
     problems: list[str] = []
+    allowed = machine.allowed_next(state.current_state, "passed")
+    target = result.next_state or (allowed[0] if len(allowed) == 1 else None)
+    if state.current_state == "INIT.READY" and target == "DEV.PREPARE" and state.execution_mode not in {"manual", "auto"}:
+        problems.append("selecciona el modo de DEV (`manual` o `auto`) antes de autorizar la transición")
+    if state.current_state == "DEV.PREPARE" and state.execution_mode not in {"manual", "auto"}:
+        problems.append("falta seleccionar el modo de implementación para DEV")
     if state.current_state == "INIT.WORK_ITEM":
         transition = state.backlog_transition or {}
         expected_id = state.work_item_id.removeprefix("US-").lstrip("#")
@@ -140,7 +146,10 @@ def _check_approvals(state: RunState, result: StepResult, now: datetime) -> list
         actions.append(machine.QA_WAIVER_ACTION)
     for action in actions:
         wanted = supplied.get(action)
-        expected = machine.area_transition_hash(state.run_id, state.current_state, result.next_state)
+        expected = machine.area_transition_hash(
+            state.run_id, state.current_state, result.next_state,
+            state.execution_mode if state.current_state == "INIT.READY" else None,
+        )
         if action == "area_transition" and wanted is not None and wanted != expected:
             problems.append("la aprobación area_transition no corresponde a este run y salto de área")
         elif action == machine.QA_WAIVER_ACTION and wanted is not None and wanted != expected:

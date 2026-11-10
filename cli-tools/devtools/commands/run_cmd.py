@@ -442,7 +442,14 @@ def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, skip
             raise click.ClickException("--skip-qa solo aplica en DEV.READY")
         if skip_qa and not reason.strip():
             raise click.ClickException("saltar QA requiere --reason (motivo del diferimiento o la renuncia)")
-        params = machine.area_transition_hash(run_id, state.current_state, target)
+        if state.current_state == "INIT.READY" and state.execution_mode not in {"manual", "auto"}:
+            raise click.ClickException(
+                "elige primero el modo de DEV con `devtools dev mode set <run> manual|auto`"
+            )
+        params = machine.area_transition_hash(
+            run_id, state.current_state, target,
+            state.execution_mode if state.current_state == "INIT.READY" else None,
+        )
         approval = service.request_approval(run_id, "area_transition", params, reason)
         if skip_qa and (state.qa_policy or {}).get("required"):
             waiver = service.request_approval(run_id, machine.QA_WAIVER_ACTION, params, reason)

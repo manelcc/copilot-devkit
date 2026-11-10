@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,9 @@ from devtools.runtime.inventory import build_inventory
 from devtools.runtime.migrate import init_config, migrate, set_mode
 from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
 from devtools.runtime import catalog
-from devtools.runtime.plan import plan_hash, render_markdown, validate_plan
+from devtools.runtime.plan import (
+    LEGACY_SCHEMA_VERSION, plan_hash, render_manual_implementation_plan, render_markdown, validate_plan,
+)
 from devtools.runtime.testcards import qa_policy, render_test_plan
 from devtools.runtime.redact import find_secrets, redact
 from devtools.runtime.service import RunService
@@ -220,7 +223,7 @@ def context_build(project_dir: Path, resolve: tuple[str, ...], target_profile: s
 
 @click.group(name="plan")
 def plan() -> None:
-    """Plan de implementación v2 con trazabilidad AC → cambio → test → riesgo."""
+    """Plan de implementación v3 con trazabilidad y guía educativa."""
 
 
 def _flows(project_dir: Path) -> dict[str, Any]:
@@ -231,11 +234,12 @@ def _flows(project_dir: Path) -> dict[str, Any]:
 
 
 def _load_plan_inputs(plan_file: Path, work_item_file: Path,
-                      project_dir: Path = Path(".")) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+                      project_dir: Path = Path("."), *, allow_legacy: bool = False
+                      ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     plan_data = _read_json(plan_file, "el plan")
     item = _read_json(work_item_file, "el work item")
     criteria = [c["id"] for c in item.get("acceptance_criteria", []) if isinstance(c, dict) and "id" in c]
-    return plan_data, item, validate_plan(plan_data, criteria, _flows(project_dir))
+    return plan_data, item, validate_plan(plan_data, criteria, _flows(project_dir), allow_legacy=allow_legacy)
 
 
 _plan_option = click.option("--plan", "plan_file", required=True, type=click.Path(dir_okay=False, path_type=Path))
@@ -249,11 +253,12 @@ _item_option = click.option("--work-item", "work_item_file", required=True,
 @_item_option
 @_evidence_option
 def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evidence: bool) -> None:
-    """Gate `plan_traceability`: todo AC tiene cambio y test; todo cambio, riesgo; hay smoke."""
+    """Valida la trazabilidad y los datos de la guía educativa."""
     started = datetime.now(timezone.utc)
     plan_data, _item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir)
     digest = plan_hash(plan_data) if isinstance(plan_data, dict) else plan_hash({})
-    summary = "matriz completa" if not problems else f"{len(problems)} problemas: " + "; ".join(problems[:5])
+    summary = ("matriz y estructura de la guía completas" if not problems
+               else f"{len(problems)} problemas: " + "; ".join(problems[:5]))
     if evidence:
         _evidence("plan_traceability", not problems, "devtools plan validate", digest, started, summary, None)
     else:
@@ -267,17 +272,81 @@ def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evid
 @_plan_option
 @_item_option
 @click.option("--output", type=click.Path(dir_okay=False, path_type=Path), required=True)
-def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output: Path) -> None:
-    """Genera `implementation-plan.md` desde el JSON; se niega si la matriz está incompleta."""
-    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir)
+@click.option("--json", "as_json", is_flag=True, help="Imprime hash, rutas, Markdown para el chat y avisos en JSON.")
+@click.option("--check", is_flag=True, help="Verifica los documentos existentes sin modificarlos.")
+def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output: Path, as_json: bool,
+                check: bool) -> None:
+    """Genera o verifica el plan, la guía manual y el plan de pruebas desde el JSON."""
+    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir, allow_legacy=True)
     if problems:
         raise click.ClickException("\n".join(f"- {p}" for p in problems))
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(render_markdown(plan_data, item), encoding="utf-8")
-    test_plan = render_test_plan(plan_data, item, _flows(project_dir))
-    if test_plan:
-        (output.parent / "test-plan.md").write_text(test_plan, encoding="utf-8")
-    click.echo(f"Plan escrito en {output}" + (" y test-plan.md" if test_plan else ""))
+    if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION and "implementation_steps" not in plan_data:
+        raise click.ClickException("el plan v2 no incluye pasos manuales; prepara un plan v3 para generar la guía")
+
+    documents = {
+        "manual_guide": output.parent / "PLAN DE IMPLEMENTACIÓN MANUAL.md",
+        "implementation_plan": output,
+        "test_plan": output.parent / "test-plan.md",
+    }
+    outputs = list(documents.values())
+    for index, path in enumerate(outputs):
+        for other in (*outputs[index + 1:], plan_file, work_item_file):
+            if (path.resolve() == other.resolve()
+                    or (path.exists() and other.exists() and path.samefile(other))):
+                raise click.ClickException(
+                    f"las rutas de los documentos deben ser distintas entre sí y de las entradas: {path} / {other}"
+                )
+
+    contents = {
+        "manual_guide": render_manual_implementation_plan(plan_data, item),
+        "implementation_plan": render_markdown(plan_data, item),
+        "test_plan": render_test_plan(plan_data, item, _flows(project_dir)),
+    }
+    if check:
+        for key, path in documents.items():
+            try:
+                actual = path.read_bytes()
+            except FileNotFoundError as exc:
+                raise click.ClickException(f"el documento no existe: {path}") from exc
+            except OSError as exc:
+                raise click.ClickException(f"no se pudo leer el documento {path}: {exc}") from exc
+            if actual != contents[key].encode("utf-8"):
+                raise click.ClickException(f"el documento no corresponde al plan y work item suministrados: {path}")
+    else:
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise click.ClickException(f"no se pudo crear el directorio {output.parent}: {exc}") from exc
+        for key, path in documents.items():
+            try:
+                path.write_text(contents[key], encoding="utf-8", newline="\n")
+            except OSError as exc:
+                raise click.ClickException(f"no se pudo escribir el documento {path}: {exc}") from exc
+
+    warnings = []
+    if not plan_data.get("test_cards"):
+        warnings.append("No hay fichas QA detalladas; el plan de pruebas solo recoge tests y smoke declarados.")
+    if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION:
+        warnings.append("Guía de formato anterior; para una guía educativa prepara y aprueba un plan v3.")
+    paths = {key: path.resolve().as_posix() for key, path in documents.items()}
+    labels = (
+        ("manual_guide", "Guía de implementación manual"),
+        ("implementation_plan", "Plan de implementación"),
+        ("test_plan", "Plan de pruebas"),
+    )
+    chat_markdown = "\n".join(
+        ["### 📋 Documentos de INIT", ""]
+        + [f"- [{label}](<{urllib.parse.quote(paths[key], safe='/: ')}>)" for key, label in labels]
+    )
+    if as_json:
+        click.echo(json.dumps({
+            "plan_hash": plan_hash(plan_data), "documents": paths, "chat_markdown": chat_markdown, "warnings": warnings,
+        }, ensure_ascii=False, indent=2))
+        return
+    click.echo(f"Plan {'verificado' if check else 'escrito'} en {paths['implementation_plan']}")
+    click.echo(chat_markdown)
+    for warning in warnings:
+        click.echo(f"Aviso: {warning}")
 
 
 @plan.command("approval-params")

@@ -236,22 +236,51 @@ def _describe_step(step: dict[str, Any]) -> str:
             f"(espera {step['timeout_s']} s; señal {step['signal']['source']}: `{step['signal']['pattern']}`)")
 
 
+def _describe_test(test: dict[str, Any], *, include_coverage: bool = True) -> str:
+    text = f"`{test['id']}`"
+    if test.get("title"):
+        text += f" — {test['title']}"
+    if test.get("type"):
+        text += f" ({test['type']})"
+    if include_coverage and test.get("covers"):
+        text += f" · AC: {', '.join(test['covers'])}"
+    return text
+
+
 def render_test_plan(plan: dict[str, Any], work_item: dict[str, Any] | None = None,
                      flows: dict[str, Any] | None = None) -> str:
-    """Documento 'Plan de pruebas': cada ficha con precondiciones y flujo numerado; vacío sin fichas."""
+    """Pruebas y smoke declarados, más fichas QA detalladas cuando existen."""
     cards = [c for c in plan.get("test_cards") or [] if isinstance(c, dict)]
-    if not cards:
+    tests = [t for t in plan.get("tests") or [] if isinstance(t, dict)]
+    if not cards and not tests:
         return ""
     policy = qa_policy(plan)
     title = (work_item or {}).get("id") or (work_item or {}).get("title") or ""
-    lines = [f"# Plan de pruebas {title}".rstrip(), "",
-             f"QA {'obligatoria' if policy['required'] else 'diferible'} · {policy['full']} full · "
-             f"{policy['assisted']} assisted · {policy['manual']} manual.",
-             "Los tests unitarios no están aquí: los cubre el gate de calidad de DEV.", ""]
+    lines = [f"# Plan de pruebas {title}".rstrip(), ""]
+    if cards:
+        lines += [(f"QA obligatoria · {policy['full']} full · "
+                   f"{policy['assisted']} assisted · {policy['manual']} manual."),
+                  "Los tests unitarios los cubre el gate de calidad de DEV.", ""]
+    else:
+        lines += [("**Aviso:** No hay fichas QA detalladas. Este documento solo recoge las pruebas y "
+                   "el smoke declarados; no contiene flujos ni evidencias QA y no acredita su ejecución."), ""]
+    if tests:
+        lines += ["## Pruebas previstas", ""]
+        lines += [f"- {_describe_test(test)}" for test in tests]
+        lines.append("")
+    smoke = plan.get("smoke") or []
+    if smoke:
+        by_id = {test["id"]: test for test in tests}
+        lines += ["## Smoke crítico", ""]
+        for reference in smoke:
+            test = by_id.get(str(reference))
+            description = _describe_test(test, include_coverage=False) if test else f"`{reference}` — test no encontrado"
+            lines.append(f"- {description}")
+        lines.append("")
     for card in cards:
         lines += [f"## {card['id']} — {card['title']}", "",
-                  f"- AC: {', '.join(card['ac_refs'])} · Capa: {card['layer']} · Automatización: {card['automation']} "
-                  f"· Dispositivo: {card['device']} · Regresión: {'sí' if card.get('regression_candidate') else 'no'}"]
+                  (f"- AC: {', '.join(card['ac_refs'])} · Capa: {card['layer']} · Automatización: {card['automation']} "
+                   f"· Dispositivo: {card['device']} · Regresión: {'sí' if card.get('regression_candidate') else 'no'}")]
         if card.get("requires"):
             lines.append(f"- Requiere: {', '.join(card['requires'])}")
         if card.get("evidence"):

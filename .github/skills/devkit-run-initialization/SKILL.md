@@ -62,10 +62,14 @@ contexto y plan. Cada step genera evidencia con `--evidence` que el motor de gat
 6. **BASELINE:** `devtools baseline run --evidence`; separa fallos preexistentes de regresiones.
 7. **CONTEXT:** ejecuta `devtools context build --target-profile web-angular --evidence` para el greenfield declarado; en los demás casos, `devtools context build --evidence`. Respeta reglas de acceso y redacta secretos. Además, lee el índice y las referencias documentales configuradas, y adjunta evidencia independiente `documentation_context`. Ambos gates (`project_context` y `documentation_context`) son obligatorios.
 7b. **BRANCH (tras CONTEXT, antes de redactar el plan):** toma el identificador textual de la US (por ejemplo `US-05`) del título/contenido de la historia resuelta, no del IID del tracker (por ejemplo `22`). Si no está explícito o hay ambigüedad, pregunta al usuario y no crees la rama hasta confirmarlo. Propón `feature/<US-textual>-<slug-del-título>` y, con aprobación explícita, ejecuta `devtools run branch <run_id> --us-key <US-textual> --slug <título> [--base <rama>]`. El CLI rechaza IID numéricos como `--us-key`. Crea la rama desde la base local (sin push, árbol limpio), la asocia al run y la deshace si falla. `INIT.PLAN` no se cierra en una rama protegida.
-8. **PLAN:** redactar el plan JSON v2 **incluyendo el plan de pruebas** (`test_cards`: una ficha por caso, trazable a AC) y ejecutar `devtools plan validate --evidence`; luego
-   `devtools plan request-approval <run_id>`. La aprobación la da la persona en el chat: preséntale el plan, espera su sí y registra con `devtools run grant <run> <ap-id> --user-message "<su mensaje literal>"`. Si el proyecto declara `agent.approval_channel: terminal`, debe ejecutar ella `devtools run approve`.
-   - **Ficha de prueba** (`test_cards[]`): `id`, `title`, `ac_refs`, `layer` (integration|ui_component|screenshot|e2e; **sin `unit`**: los tests unitarios son el gate de calidad de DEV, no fichas), `automation` (`full` sin intervención, `assisted` con acción de usuario, `manual`), `device` (none|any|emulator|physical; `any` = emulador o físico, se elige al ejecutar; usa `physical` solo si es imprescindible), `preconditions[]`, `steps[]` (cada paso con `description` legible; escribe el flujo completo, p. ej. login → tap en X → ver Y → tap en Z, sin dejar nada por inferir; `action`: launch/tap/swipe/text/keyevent/layout/wait/capture; `assert`: layout_contains/layout_absent/logcat_contains/logcat_absent con `expect`; `user_action`: `instruction`, `timeout_s`, `signal{source: logcat|layout, pattern}`), `evidence[]` (logcat, screenshot, layout, trace), `requires[]` (informativo, p. ej. `nfc`) y `regression_candidate`. Las fichas son el contrato de QA y la base de la regresión futura.
-   - `devtools plan render` genera `implementation-plan.md` (con un resumen del plan de pruebas en §7) y, junto a él, **`test-plan.md`**: el Plan de Pruebas con cada ficha, sus precondiciones y su flujo numerado. Es el documento que se adjunta al informe de QA.
+8. **PLAN:** redactar el plan JSON v3 **incluyendo el plan de pruebas** (`test_cards`: una ficha por caso de QA, trazable a AC) y el tutorial en `tutorial_overview` e `implementation_steps`; leer el contrato, la rúbrica y el ejemplo de [`references/manual-guide.md`](references/manual-guide.md). Ejecutar `devtools plan validate --evidence` y `devtools plan render --plan <plan.json> --work-item <work-item.json> --output <ruta-del-plan.md> --json`. Antes de pedir la aprobación, verificar los tres documentos y presentarlos en el chat con los enlaces descritos en el cierre de `INIT.READY`. Después ejecutar `devtools plan request-approval <run_id> --plan <plan.json> --work-item <work-item.json>`; espera el sí explícito y registra con `devtools run grant <run> <ap-id> --user-message "<su mensaje literal>"`. Si el proyecto declara `agent.approval_channel: terminal`, debe ejecutar ella `devtools run approve`.
+   - La guía es un **tutorial para una persona junior/middle**, no un informe: explica el recorrido general y lo que aprenderá; divide cada paso en acciones pequeñas y ordenadas. Para cada acción indica dónde buscar, si crear/insertar/sustituir/retirar, qué escribir y por qué; coloca el código completo y la explicación de sus partes relevantes junto a esa acción. Enseña el concepto o patrón aplicado y el motivo de elegirlo, o explica por qué no se necesita uno.
+   - Cada paso referencia cambio, archivo, clase/símbolo, dependencias y tests; incluye una comprobación realizable, resultado esperado y orientación concreta si falla. Describe también cómo crear los tests necesarios, no solo sus IDs. No obligues a ejecutar tests cuyos requisitos aún no estén implementados ni inventes comandos.
+   - Verifica en el repositorio las ubicaciones, anclas, firmas y APIs existentes; las clases nuevas son propuestas explícitas. No uses pseudocódigo, funciones ficticias para cambios de configuración, `...` ni comentarios que omitan lógica. Si falta información para producir instrucciones y código aplicables, bloquea y pide contexto. El validador comprueba estructura y referencias, no garantiza por sí solo la calidad pedagógica ni la corrección del código: revisa la rúbrica antes de presentar la guía.
+   - **Ficha de prueba** (`test_cards[]`): `id`, `title`, `ac_refs`, `layer` (integration|e2e; **sin `unit`**: los tests unitarios son el gate de calidad de DEV, no fichas), `automation` (`full` sin intervención, `assisted` con acción de usuario, `manual`), `device` (none|any|emulator|physical; `any` = emulador o físico, se elige al ejecutar; usa `physical` solo si es imprescindible), `preconditions[]`, `steps[]` (cada paso con `description` legible; escribe el flujo completo, p. ej. login → tap en X → ver Y → tap en Z, sin dejar nada por inferir; `action`: launch/tap/swipe/text/keyevent/layout/wait/capture; `assert`: layout_contains/layout_absent/logcat_contains/logcat_absent con `expect`; `user_action`: `instruction`, `timeout_s`, `signal{source: logcat|layout, pattern}`), `evidence[]` (logcat, screenshot, layout, trace), `requires[]` (informativo, p. ej. `nfc`) y `regression_candidate`. Las fichas son el contrato de QA y la base de la regresión futura.
+   - `devtools plan render` genera el plan en la ruta elegida, **`PLAN DE IMPLEMENTACIÓN MANUAL.md`** y **`test-plan.md`**. El JSON devuelve `plan_hash`, `documents.manual_guide`, `documents.implementation_plan`, `documents.test_plan`, `chat_markdown` y `warnings`, con rutas absolutas reales. El plan de pruebas incluye tests, smoke y, si existen, fichas con precondiciones y flujo numerado. Si un plan compatible carece de fichas, el documento lo advierte y solo enumera los tests/smoke declarados; no inventes fichas ni afirmes que se ejecutaron. Comunica el aviso. El hash de aprobación cubre también todo el tutorial.
+   - Antes de presentar los enlaces, ejecuta el mismo `plan render` con `--check --json`: comprueba los tres archivos sin modificarlos y devuelve error si falta alguno o no coincide con el plan, work item y catálogo actuales. Verifica que `plan_hash` coincide con la revisión que se solicita aprobar y publica el `chat_markdown` devuelto como Markdown en el chat, no como bloque de código. Registra en `StepResult.artifacts` del checkpoint aprobado de `INIT.PLAN`, **en este orden**, las rutas absolutas reales del plan JSON, work item JSON, `manual_guide`, `implementation_plan` y `test_plan`; puedes añadir otros artefactos después.
+   - Un plan v2 previo puede seguir usándose si ya estaba aprobado; para obtener una guía educativa hay que preparar y aprobar un plan v3, sin sobrescribir el plan ni la aprobación anteriores. Genera cada revisión en un directorio diferente: la guía y el test plan usan nombres fijos y se sobrescriben dentro del mismo directorio.
    - **Catálogo del proyecto antes de escribir fichas:** ejecuta `devtools qa catalog list`. Si ya existe un flujo (login, crear reserva…) NO lo repitas: usa un paso `{"kind":"use","flow":"<id>","params":{...}}`. Las credenciales de prueba van como `env:NOMBRE` (se resuelven al ejecutar, nunca en el plan). Si falta un tramo que se repetirá en otras features, propón registrarlo con `devtools qa catalog add-flow`. Cada `tap/swipe/text/keyevent` lleva `args` y `description` (qué se pulsa); sin eso el plan no valida.
    - Si el plan tiene alguna ficha `full`, QA será obligatoria; `devtools plan request-approval` lo registra en el run. Las fichas `assisted` (acercar una tarjeta NFC, etc.) llevan en el propio paso la instrucción para la persona y la señal que confirma que la hizo.
 9. **Skills remotas (opcional):** `devtools skills resolve <run_id> --origin <origen>`; exit 2 = scripts nuevos a revisar.
@@ -81,13 +85,39 @@ largas que requieran aviso previo al usuario.
 - Evidencias por gate y artefactos en `.devkit/runs/<run_id>/artifacts/`.
 - Plan validado (con plan de pruebas y fichas) con su hash y solicitud de aprobación registrada.
 - Éxito: el run llega a `INIT.READY` tras la aprobación; fallo: step `BLOCKED` con causa.
-- Al llegar a `INIT.READY`, resume la US y el plan y espera aprobación explícita antes de iniciar DEV.
-  Autopilot no sustituye esa aprobación.
+- **Al llegar a `INIT.READY`**, el orquestador publica en el chat, inmediatamente antes de preguntar
+  por DEV, una sección `### 📋 Documentos de INIT` con estos **tres enlaces Markdown clicables**,
+  cada uno apuntando a su ruta absoluta real y verificada (usar `<...>` si contiene espacios):
+  1. Guía de implementación manual.
+  2. Plan de implementación.
+  3. Plan de pruebas.
+  Publica sin alterar el `chat_markdown` devuelto por la verificación y comunica los avisos aparte.
+  Deben aparecer los tres en ese turno, aunque ya se mostraran antes de aprobar el plan; un resumen,
+  nombres de archivo sin enlace o rutas solo en la salida de herramientas no los sustituyen.
+- Al reanudar, recupera los artefactos del checkpoint `INIT.PLAN` aprobado mediante
+  `devtools run status <run_id> --json`: filtra `artifacts` por `state: INIT.PLAN` y
+  `checkpoint: last_safe_checkpoint`; sus primeras cinco rutas siguen el orden indicado arriba.
+  Compara el `plan_hash` de `plan render --check --json` con el `params_hash` de la aprobación
+  `plan_approval` consumida en `INIT.PLAN`, consultable con `devtools run approvals <run_id> --json`.
+  Si la aprobación es ambigua, no la supongas. Comprueba los avisos y los gates obsoletos.
+  En runs anteriores sin estas rutas, localiza las entradas y documentos verificables; no deduzcas rutas.
+  Si falta un documento, no coincide, faltan entradas o no se puede verificar la aprobación, informa
+  del bloqueo y **no solicites el paso a DEV**. No sobrescribas modificaciones: restaura o genera
+  una revisión en otro directorio tras comprobar el plan; si cambió el plan o el contenido que
+  debe aprobarse, requiere nueva revisión y aprobación, mediante un run sucesor si `INIT.PLAN` ya se cerró.
+- Tras publicar los enlaces, pregunta por la autorización de DEV y la elección `manual`/`auto`
+  en el mismo wizard (o tabla si no está disponible). Detente hasta una respuesta explícita.
+  Solo ante una autorización con modo elegido ejecuta `devtools dev mode set <run_id> manual|auto`,
+  solicita `area_transition`, registra esa respuesta con `run grant` si el canal es `chat` y completa
+  el checkpoint. Si `agent.approval_channel: terminal`, la persona concede la solicitud con `run approve`.
+  Autopilot no sustituye la aprobación ni la elección de modo.
 
 ## Validation
 
 - [ ] Cada gate tiene evidencia `passed` aceptada por el checkpoint.
 - [ ] El hash aprobado coincide con `devtools plan approval-params`.
+- [ ] Antes de cada solicitud de aprobación del plan o de paso INIT→DEV se presentan los tres enlaces
+      verificados; si falta un documento, no se solicita la transición.
 - [ ] Ningún secreto aparece en artefactos, eventos ni salida.
 
 ## Examples
@@ -100,4 +130,8 @@ largas que requieran aviso previo al usuario.
 **Acción del agente:**
 1. Ejecuta inventario, stack, config y capacidades con `--evidence` y registra cada checkpoint.
 2. Resuelve la US, el baseline y el contexto; redacta y valida el plan.
-3. Solicita la aprobación y entrega el hash para que la persona apruebe.
+3. Genera y verifica los tres documentos; publica `chat_markdown` y los avisos antes de solicitar
+   la aprobación del plan y entregar su hash.
+4. Con el plan aprobado, registra las rutas en el checkpoint de `INIT.PLAN`.
+5. En `INIT.READY`, verifica de nuevo los documentos, vuelve a publicar `chat_markdown` y pregunta
+   por la autorización de DEV y el modo `manual`/`auto`.

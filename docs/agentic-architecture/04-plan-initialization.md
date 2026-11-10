@@ -18,8 +18,35 @@ Producir un `ProjectContext` fiable, una US resuelta de forma inequívoca, un ba
 | WORK_ITEM | A.1 | `work-item.json` (AC parseados) | US inequívoca y accesible; ambigüedades registradas |
 | BASELINE | (nuevo) | `baseline-report.json` | Build/tests configurados ejecutados; fallos previos clasificados |
 | CONTEXT | A.1.1 | `project-context.json`, mapa de módulos | Expertos de stack consultados; fuentes y presupuesto de contexto registrados |
-| PLAN | A.1.2, A.1.3, A.1.4 | `implementation-plan.md/json`, test cases, smoke suite | Matriz AC→cambio→test completa; fichas QA de integración/E2E declaran modalidad, entorno, oráculos y evidencias; aprobación según riesgo |
-| READY | — | Checkpoint `INIT.READY` | Todos los gates en PASS. El plan incluye el plan de pruebas (`test_cards`), ver `07` §2 |
+| PLAN | A.1.2, A.1.3, A.1.4 | Plan JSON y Markdown, `PLAN DE IMPLEMENTACIÓN MANUAL.md`, `test-plan.md` | Matriz AC→cambio→test completa; tutorial para junior/middle con acciones pequeñas, ubicación, código y explicación, patrón y comprobaciones; fichas QA de integración/E2E declaran modalidad, entorno, oráculos y evidencias; aprobación según riesgo |
+| READY | — | Checkpoint `INIT.READY` | Gates en PASS, plan aprobado y tres documentos verificables presentados en el chat antes de solicitar el paso a DEV; ver `07` §2 |
+
+### 2.1 Entrega de los documentos y autorización de DEV
+
+1. `devtools plan render --plan <plan.json> --work-item <work-item.json> --output <ruta-del-plan.md> --json`
+   genera tres documentos en el directorio de salida. Devuelve su `plan_hash`, las rutas absolutas
+   en `documents` (`manual_guide`, `implementation_plan`, `test_plan`), una sección
+   `chat_markdown` lista para mostrar y cualquier `warnings`. Las tres rutas deben ser distintas
+   entre sí y de las entradas. Renderiza cada revisión en un
+   directorio diferente: la guía y el plan de pruebas tienen nombres fijos y se sobrescriben.
+2. `devtools plan render` con los mismos argumentos y `--check --json` verifica los tres archivos
+   sin modificarlos; falla si alguno falta o difiere del plan, work item y catálogo actuales.
+   El `plan_hash` debe coincidir con la aprobación del plan. Para reanudar, el checkpoint
+   `INIT.PLAN` registra en `StepResult.artifacts`, en orden, los dos JSON de entrada y las tres
+   rutas de `documents`. `devtools run status <run> --json` permite recuperarlas.
+3. Antes de aprobar el plan y **de nuevo inmediatamente antes de pedir autorización para DEV**,
+   el orquestador presenta en el chat los enlaces clicables de la guía manual, el plan de
+   implementación y el plan de pruebas. Los avisos también se comunican. Si falta o no coincide
+   un archivo, no se inventa el enlace ni se solicita la transición. Se conservan las versiones
+   existentes y una modificación del plan exige nueva revisión y aprobación.
+4. Después de los enlaces se pregunta por la autorización y el modo de DEV (`manual`/`auto`).
+   Solo ante una respuesta explícita se registra el modo y la aprobación `area_transition`.
+   `--check` valida los archivos, pero no puede demostrar por sí solo que el agente los mostró en
+   el chat: esa presentación es una regla conversacional del orquestador.
+
+Las fichas QA se diseñan durante INIT. Para planes compatibles que no contienen `test_cards`, el
+plan de pruebas enumera únicamente los `tests` y `smoke` declarados y advierte que no hay fichas
+detalladas ni evidencia de ejecución; no se modifica la política de QA.
 
 ## 3. Descubrimiento mobile (DISCOVER)
 
@@ -100,7 +127,7 @@ Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiest
 | WP-04.4 | Adaptador GitLab Issues (reutiliza `devkit-gitlab-backlog-us`): **fuente única** de US, lectura de título, descripción y criterios de aceptación | Detecta cambios posteriores por `updated_at` y hash (plan `stale`); no cambia estado sin aprobación |
 | WP-04.5 | Runner de baseline en sandbox con clasificación de fallos previos | Fallos preexistentes no se atribuyen al cambio |
 | WP-04.6 | Constructor de contexto con presupuesto y trazabilidad de fuentes | Registro de qué ficheros se leyeron |
-| WP-04.7 | Plantilla de plan v2 (md + json con matriz AC→cambio→test→riesgo) | Evoluciona `_TEMPLATE-implementation-plan.md` sin romper el actual |
+| WP-04.7 | Plantilla de plan v3 (md + json con matriz AC→cambio→test→riesgo y tutorial manual) | Evoluciona `_TEMPLATE-implementation-plan.md`; valida la estructura del tutorial y genera la guía desde el mismo plan sujeto a aprobación. Los planes v2 ya aprobados conservan compatibilidad en DEV |
 | WP-04.8 | Aprobación de plan vía `run approve` (sustituye A.1.4 de chat) | Sin aprobación no hay `INIT.READY` |
 | WP-04.9 | Agente + skill de inicialización y modo `runtime` en el skill legado | Evaluaciones 08 de INIT pasan |
 | WP-04.10 | Detector de lenguaje y stack por módulo (`stack-detection.json`) | Fixtures Kotlin, Java, Swift y Python con todos sus subtipos y un monorepo mixto; ambigüedad → pregunta |

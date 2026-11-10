@@ -143,18 +143,60 @@ def unit() -> None:
     """Unidades de cambio del run (WP-05.2)."""
 
 
+@click.group(name="dev")
+def development() -> None:
+    """Modo de implementación y traspaso entre programador e IA."""
+
+
+@development.group(name="mode")
+def dev_mode() -> None:
+    """Selecciona o cambia el modo de ejecución del área DEV."""
+
+
+@dev_mode.command("set")
+@_project_option
+@click.argument("run_id")
+@click.argument("mode", type=click.Choice(["manual", "auto"]))
+def dev_mode_set(project_dir: Path, run_id: str, mode: str) -> None:
+    """Selecciona el modo en INIT.READY o registra un traspaso mientras DEV está en curso."""
+    root = project_dir.resolve()
+    units = UnitStore(_run_dir(root, run_id))
+    try:
+        state = _run_service(root).set_execution_mode(run_id, mode)
+        if units.exists():
+            units.set_open_owner("human" if mode == "manual" else "agent")
+            unit_state = units.resume_point()
+        else:
+            unit_state = None
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    result = {
+        "run_id": run_id,
+        "current_state": state.current_state,
+        "execution_mode": state.execution_mode,
+        "resume_point": unit_state,
+    }
+    click.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
 @unit.command("init")
 @_project_option
 @click.argument("run_id")
 @click.option("--plan", "plan_file", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True)
-@click.option("--owner", type=click.Choice(["agent", "human"]), default="agent", show_default=True)
+@click.option("--owner", type=click.Choice(["agent", "human"]), default=None)
 @click.option("--force", is_flag=True, help="Reemplaza unidades existentes.")
-def unit_init(project_dir: Path, run_id: str, plan_file: Path, owner: str, force: bool) -> None:
+def unit_init(project_dir: Path, run_id: str, plan_file: Path, owner: str | None, force: bool) -> None:
     """Descompone el plan en unidades (una por cambio)."""
-    store = UnitStore(_run_dir(project_dir, run_id))
+    run_dir = _run_dir(project_dir, run_id)
+    state_path = runs_root(project_dir) / run_id / "state.json"
+    selected_owner = owner or "agent"
+    if owner is None and state_path.is_file():
+        state = FileStateStore(runs_root(project_dir)).load(run_id)
+        selected_owner = "human" if state.execution_mode == "manual" else "agent"
+    store = UnitStore(run_dir)
     if store.exists() and not force:
         raise click.ClickException("ya hay unidades; usa --force para reemplazarlas")
-    units = units_from_plan(_read_json(plan_file, "el plan"), owner)
+    units = units_from_plan(_read_json(plan_file, "el plan"), selected_owner)
     try:
         store.save(units)
     except DevkitRuntimeError as exc:
@@ -193,7 +235,12 @@ def unit_set(project_dir: Path, run_id: str, unit_id: str, status: str | None, o
             current = next((u for u in store.load() if u["id"] == unit_id), None)
             if current is None:
                 raise ValidationError([f"unidad desconocida: {unit_id}"])
-            digest = diff_hash(_workdir(project_dir, run_id, cwd), _base(project_dir, run_id, base), current["files"])
+            digest = diff_hash(
+                _workdir(project_dir, run_id, cwd),
+                _base(project_dir, run_id, base),
+                current["files"],
+                external_root=project_dir,
+            )
         updated = store.update(unit_id, status, owner, digest)
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
@@ -420,7 +467,7 @@ def gate_plan_current(project_dir: Path, run_id: str, plan_file: Path, work_item
                    else sorted({a for c in plan.get("changes", []) for a in c.get("acceptance_criteria", [])}))
             problems.extend(validate_units(store.load(), acs))
             if current:
-                problems.extend(validate_plan(plan, acs))
+                problems.extend(validate_plan(plan, acs, allow_legacy=approved))
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     summary = "plan_current: plan vigente" if not problems else "plan_current: " + "; ".join(problems)
