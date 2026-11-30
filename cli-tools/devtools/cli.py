@@ -17,6 +17,7 @@ from devtools.commands.learn_cmd import learn_group
 from devtools.commands.eval_cmd import eval_group
 from devtools.commands.audit_cmd import repo
 from devtools.commands.init_cmd import baseline, config, context, plan, skills, workitem
+from devtools.commands.multirepo_cmd import multirepo
 
 
 @click.group()
@@ -43,6 +44,7 @@ main.add_command(plan)
 main.add_command(skills)
 main.add_command(config)
 main.add_command(backlog)
+main.add_command(multirepo)
 for _group in (workspace, unit, gate, findings, decision, correction, development, integration,
                qa_group, learn_group, eval_group, repo):
     main.add_command(_group)

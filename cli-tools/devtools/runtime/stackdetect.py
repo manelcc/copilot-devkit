@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from devtools.runtime.access import OP_READ, AccessRules
+from devtools.runtime.errors import PolicyViolation
 from devtools.runtime.stacks import PROFILES
 
 SCHEMA_VERSION = 1
@@ -259,7 +261,7 @@ def _markers_hash(root: Path, modules: list[_Module]) -> str:
 
 
 def detect_stacks(project_dir: Path, resolutions: dict[str, str] | None = None,
-                  target_profile: str | None = None) -> dict:
+                  target_profile: str | None = None, *, access_rules: tuple[AccessRules, ...] = ()) -> dict:
     """Detecta lenguaje y perfil por módulo. Una ambigüedad solo se cierra con una decisión explícita."""
     root = project_dir.resolve()
     resolutions = dict(resolutions or {})
@@ -269,6 +271,15 @@ def detect_stacks(project_dir: Path, resolutions: dict[str, str] | None = None,
     if target_profile is not None and target_profile not in PROFILES:
         raise ValueError(f"perfil desconocido '{target_profile}'; válidos: {', '.join(sorted(PROFILES))}")
     raw = _walk(root)
+    if access_rules:
+        for module in raw:
+            paths = [*module.markers, *(Path(path).relative_to(root).as_posix()
+                                        for path in module.sources.get("files", []))]
+            for path in paths:
+                for rules in access_rules:
+                    decision = rules.evaluate(path, OP_READ)
+                    if not decision.allowed:
+                        raise PolicyViolation(f"no se puede detectar el stack: {path!r} está {decision.reason}")
     verdicts: list[dict] = []
     for module in raw:
         if module.family == "gradle":

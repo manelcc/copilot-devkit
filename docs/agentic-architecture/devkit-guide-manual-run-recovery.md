@@ -229,12 +229,12 @@ El checkpoint vuelve a comprobar codigo, aprobacion, plan archivado y archivos d
 
 ## 7. QA manual por chat, cuando se autorice su area
 
-No iniciar ni cerrar automaticamente la campana QA porque paso un smoke. Preparar las fichas y la matriz con el flujo QA normal. Para una campana solo manual, `qa run-configured` genera pendientes aunque no haya comandos; su salida no-cero no significa que deban fabricarse resultados.
+No iniciar ni cerrar automaticamente la campana QA porque paso un smoke. Preparar las fichas y la matriz con el flujo QA normal. Para una campana solo manual, `qa run-configured` genera pendientes aunque no haya comandos; su salida no-cero no significa que deban fabricarse resultados. Si `.devkit/project.yaml` contiene comandos o servicios de otra campaña, usar `--manual-only`: exige que todas las fichas sean manuales e ignora esa configuración global sin modificarla.
 
 Fijar build, entorno, OS/runtime y target reales al inicializar una campana totalmente manual:
 
 ```sh
-devtools qa run-configured "$RUN" --build-sha "$(devtools qa tree-hash "$RUN")" --environment-id <entorno> --target-version <version-build> --os "<OS/runtime real>" --device <target-id>
+devtools qa run-configured "$RUN" --build-sha "$(devtools qa tree-hash "$RUN")" --environment-id <entorno> --target-version <version-build> --os "<OS/runtime real>" --device <target-id> --manual-only
 ```
 
 `--device` aqui solo identifica el target de una campana completamente manual: dispositivo/emulador Android, dispositivo/simulador iOS, o host/pod/instancia de backend. No conecta con el ni ejecuta pruebas; todos los casos quedan pendientes. No editar el informe crudo para atribuir ejecuciones a un runner. Un fallo o datos insuficientes siguen bloqueando.

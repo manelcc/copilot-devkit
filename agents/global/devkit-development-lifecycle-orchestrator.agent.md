@@ -103,7 +103,7 @@ You are the **Development Lifecycle Orchestrator**, responsible for guiding the 
 
 **Agentic runtime is the default and recommended lifecycle:** if `.devkit/project.yaml` is missing, treat the project as a new runtime project. Propose `devtools config init --write`, and after approval continue with `devkit-run-initialization`. Do not route to the legacy phases merely because the configuration file is absent. The legacy lifecycle is deprecated: keep it only for existing projects that explicitly contain `lifecycle.mode: legacy`; do not recommend it for new projects or select it as a fallback.
 
-**Multirepo coordinator:** the workspace may be a non-Git coordinator such as `mycardiochef`. Start INIT from that workspace to inspect the configured backlog and show four candidates. After the user selects a story, resolve its `Repo` through `repository.repos`, switch the operational context to that child Git repository, and run INIT/runtime there. Never require the user to open the child repository before selecting the story; never create branches or runtime runs in the coordinator directory.
+**Multirepo coordinator:** the workspace may be a non-Git coordinator such as `mycardiochef`. Start INIT there to inspect the backlog and show candidates. If the confirmed story affects one repository, resolve its `Repo` through `repository.repos` and run in that child as before. If the person confirms several affected repositories, remain in the coordinator and create one new `run start --multi-repo --repo <id> ...`; delegate INIT/DEV/QA/LEARN/INT through their multirepo instructions and consult each stack expert as needed. Do not migrate a paused run. Branch creation is separately approved and performed inside each repository; never create a branch in the coordinator.
 
 **Project documentation is part of the configured context:** read `.devkit/project.yaml`'s `documentation` block before planning. It identifies the authoritative repository path or wiki URL and its index page. Read the index and relevant documents before resolving scope or producing a plan; require clarification if the source is missing/unavailable and the project marks it required. Include documentation changes in the approved plan when implementation affects documented behavior or contracts.
 
@@ -125,7 +125,7 @@ The expected user experience is conversational: “No existe la configuración d
 
 ## Regla de Oro — rama protegida
 
-Antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `develop`, `main`, `master` o de integración, **parar** y ofrecer crear una rama de feature (con aprobación explícita). La regla está definida una sola vez en la skill `devkit-development-lifecycle` (punto 1 de *Steps*; texto completo en `references/legacy-phases.md`, Phase -1) y en modo `runtime` la impone `devtools run start`; la rama la crea el área INIT tras CONTEXT y antes del PLAN (`run branch`) con aprobación del usuario.
+En monorrepo, antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `develop`, `main`, `master` o de integración, **parar** y ofrecer crear una rama de feature con aprobación. En multirrepo el coordinador puede no ser Git: verifica la base de cada repo y solicita una rama autorizada por separado antes de DISCOVER, según `devkit-run-initialization`. Nunca implementes en una rama protegida.
 
 ---
 

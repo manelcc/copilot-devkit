@@ -44,6 +44,15 @@ que `devtools run checkpoint` valida. No hace push, MR ni merge.
 
 ## Steps
 
+**Run multirrepositorio:** conserva el coordinador como `--project-dir`, inicializa primero las
+unidades en `DEV.PREPARE` y después valida `plan-current`. El worktree y la base de cada unidad se
+obtienen de `run repository list`; no ofrezcas ubicación local ni uses `workspace create`. Tras marcar
+las unidades con `unit set`, ejecuta cada gate con `multirepo gate <run> <gate> --repo <id>` en todos
+los repositorios y adjunta la evidencia de `multirepo aggregate <run> <gate>` a cada checkpoint.
+Usa `--findings` y `multirepo decision` por repositorio para las auditorías. Si se necesitan escrituras
+protegidas o excepciones HIGH/MEDIUM, detén el run y escala: no están soportadas en esta vía. Mantén
+los worktrees al reanudar y reejecuta los gates obsoletos. Guía: `docs/agentic-architecture/13-guia-piloto-mycardiochef.md`, sección 7.
+
 1. **PREPARE:** `devtools gate plan-current <run> --plan plan.json --work-item wi.json --evidence`; confirma `execution_mode` en `devtools run status`. El modo manual/auto se elige en INIT y no se vuelve a preguntar al reanudar; si la persona solicita cambiarlo durante DEV, sigue el paso IMPLEMENT. En un run adoptado que aún no tiene modo, pregunta a la persona y registra la elección con `devtools dev mode set <run> manual|auto`. Este modo es independiente del modo de ubicación `worktree`/`local` que se elige a continuación. Inicializa las unidades con `devtools unit init <run> --plan plan.json`; el responsable se deriva del modo (o se fija explícitamente con `--owner`).
    - **Modo de trabajo (decisión de la persona, por wizard, una sola vez por run):**
      - `worktree` (aislado): `devtools workspace create <run>` y `devtools workspace status <run>` (debe indicar `exists: true`). Los cambios viven en `.devkit/runs/<run>/worktree` (rama `devkit/<run>`) y no aparecen en el checkout local hasta INT.

@@ -70,6 +70,8 @@ def parse_acceptance_criteria(markdown: str) -> list[dict[str, str]]:
         match = _ITEM_RE.match(line) if inside else None
         if match:
             criteria.append({"id": f"AC-{len(criteria) + 1}", "text": match.group(1)})
+        elif inside and criteria and line[:1].isspace() and line.strip():
+            criteria[-1]["text"] += f" {line.strip()}"
     return criteria
 
 

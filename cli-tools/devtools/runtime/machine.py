@@ -31,10 +31,12 @@ ALL_STATES = frozenset(
 LEARN_ENTRY = "LEARN.HARVEST"
 QA_SKIP_TARGET = LEARN_ENTRY
 QA_SKIP_TARGETS = (QA_SKIP_TARGET,)
+QA_DEFER_SOURCES = ("QA.EXECUTE",)
 QA_INT_ADOPTION = "INT.COMMIT"
 # Los defectos hallados en QA vuelven a DEV (fix/bug) y de ahí se repite DEV.GATES -> DEV.READY -> QA.
 REWORK_TARGET = "DEV.IMPLEMENT"
 REWORK_SOURCES = ("QA.EXECUTE", "QA.REGRESSION", "QA.READY")
+LEARN_REWORK_SOURCES = tuple(f"LEARN.{step}" for step in AREA_STEPS["LEARN"])
 _OVERRIDES: dict[str, dict[str, tuple[str, ...]]] = {
     "DEV.READY": {"passed": ("QA.PLAN", QA_SKIP_TARGET)},
     "QA.EXECUTE": {"failed": (REWORK_TARGET,)},
@@ -109,10 +111,12 @@ def _linear_next(state: str) -> str | None:
     return COMPLETED
 
 
-def allowed_next(state: str, outcome: str) -> tuple[str, ...]:
+def allowed_next(state: str, outcome: str, *, multirepo: bool = False) -> tuple[str, ...]:
     """Estados a los que se puede pasar desde `state` según el resultado del step."""
     if state not in ALL_STATES or state == COMPLETED:
         return ()
+    if multirepo and outcome == "failed" and state in LEARN_REWORK_SOURCES:
+        return (REWORK_TARGET,)
     override = _OVERRIDES.get(state, {})
     if outcome in override:
         return override[outcome]

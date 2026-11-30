@@ -39,7 +39,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 
 ## Pre-Execution Checks
 
-1. Hay `.devkit/project.yaml` (si no, proponer `config init`) y un run activo (`devtools run status`); si no hay run, selección de US (paso 0 de la skill: 4 candidatas, el usuario elige) y `run start --pre-branch`.
+1. Hay `.devkit/project.yaml` (si no, proponer `config init`) y un run activo (`devtools run status`); si no hay run, selección de US (paso 0 de la skill: 4 candidatas, el usuario elige) y `run start --pre-branch`, o `run start --multi-repo --repo ...` desde el coordinador si la persona confirma varios repositorios.
 2. `devtools config validate` pasa; si no, parar y mostrar los problemas.
 
 ## Skills consumidas
@@ -48,7 +48,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 
 ## Reglas
 
-- La rama de feature se crea tras CONTEXT y antes del PLAN (`devtools run branch`), con aprobación del usuario.
+- En monorrepo la rama de feature se crea tras CONTEXT y antes del PLAN (`devtools run branch`), con aprobación del usuario. En multirrepo solicita y crea una rama aprobada por repositorio **antes de DISCOVER**, y agrega los gates de INIT por repo según `devkit-run-initialization`; no migres runs existentes.
 - Antes de resolver alcance y preparar el plan, lee la fuente documental configurada en `documentation` de
   `.devkit/project.yaml`: el índice y los documentos relevantes del repositorio o wiki. Si está marcada como
   requerida y no es accesible, bloquea INIT y pregunta cómo continuar; si es opcional, informa la limitación
@@ -57,6 +57,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
   numérico del tracker. Si no puedes identificarla con certeza, pregunta al usuario antes de crear la rama.
 - El plan incluye el plan de pruebas (`test_cards`): fichas trazables a AC, con automatización (`full`/`assisted`/`manual`), dispositivo y, en las asistidas, la acción exacta de la persona y la señal que la confirma. Son la base de QA y de la regresión futura.
 - El plan v3 contiene un tutorial para una persona junior/middle, no un informe: visión del flujo y, por cada paso, acciones pequeñas con ubicación, operación, código completo, explicación de fragmentos, motivo y patrón; cada paso tiene comprobación, resultado esperado y orientación si falla. Incluye la implementación de los tests y verifica anclas, firmas y APIs contra el repositorio. Usa el contrato y ejemplo de `devkit-run-initialization/references/manual-guide.md`; la validación estructural no sustituye la revisión pedagógica. `devtools plan validate` debe pasar y `devtools plan render --json` debe producir la guía, el plan de implementación y el plan de pruebas. Verifica los tres con `--check --json` y preséntalos antes de solicitar aprobación.
+- Para cada módulo iOS, declara en el tutorial el perfil detectado y Xcode como IDE por defecto, salvo que el usuario indique otro. Los pasos de Xcode crean y comprueban archivos desde su interfaz, sin editar manualmente las referencias que Xcode genera; los detalles verificados para otros IDE son un apéndice opcional al final. No apliques esta elección a los demás módulos.
 - Antes de escribir fichas consulta el catálogo del proyecto (`devtools qa catalog list`) y reutiliza flujos existentes con pasos `use`; no repitas login ni recorridos ya registrados.
 - No aprobar planes por tu cuenta: solo registras la aprobación (`devtools run grant`) tras un sí explícito de la persona en el chat, citando su mensaje literal. Nunca la deduzcas ni la des por implícita.
 - Si la US vive fuera de GitLab (Taiga, Jira…), resuelve el work item con `devtools workitem resolve --manual-file <md> --evidence` (front matter con `id`, `title`, `source`, `validated_by`); nunca fabricar evidencia a mano ni inventar `validated_by`.

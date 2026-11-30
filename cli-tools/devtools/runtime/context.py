@@ -35,7 +35,8 @@ def candidate_sources(inventory: dict[str, Any], extra: list[str]) -> list[tuple
 
 
 def build_context(project_dir: Path, inventory: dict[str, Any], detection: dict[str, Any], extra: list[str] | None = None,
-                  budget_bytes: int = DEFAULT_BUDGET_BYTES) -> dict[str, Any]:
+                  budget_bytes: int = DEFAULT_BUDGET_BYTES, *,
+                  additional_rules: tuple[AccessRules, ...] = ()) -> dict[str, Any]:
     """Contexto con presupuesto y trazabilidad: qué se leyó, qué se excluyó y por qué. Lo oculto no se lee."""
     root = project_dir.resolve()
     rules_path = root / RULES_RELATIVE_PATH
@@ -51,9 +52,10 @@ def build_context(project_dir: Path, inventory: dict[str, Any], detection: dict[
             if reason == "solicitado explícitamente":
                 excluded.append({"path": rel, "reason": "no existe"})
             continue
-        decision = rules.evaluate(rel, OP_READ)
-        if not decision.allowed:
-            excluded.append({"path": rel, "reason": decision.reason})
+        denied = next((decision for rule in (rules, *additional_rules)
+                       if not (decision := rule.evaluate(rel, OP_READ)).allowed), None)
+        if denied:
+            excluded.append({"path": rel, "reason": denied.reason})
             continue
         raw = path.read_bytes()
         remaining = budget_bytes - used

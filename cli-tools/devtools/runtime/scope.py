@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from devtools.runtime.access import AccessRules, OP_WRITE, is_unlockable, protected_write_hash
-from devtools.runtime.workspace import PolicyViolation, run_git
+from devtools.runtime.workspace import PolicyViolation, run_git, run_git_paths_z
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -35,34 +35,40 @@ _THRESHOLD_RE = re.compile(
 
 
 def _matches(path: str, patterns: tuple[str, ...] | list[str]) -> bool:
-    return any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch(path, p.replace("**/", "")) for p in patterns)
+    return any(path == p or fnmatch.fnmatch(path, p) or fnmatch.fnmatch(path, p.replace("**/", "")) for p in patterns)
 
 
 def changed_files(cwd: Path, base: str) -> list[str]:
-    tracked = run_git(cwd, "diff", "--name-only", base).splitlines()
-    untracked = run_git(cwd, "ls-files", "--others", "--exclude-standard").splitlines()
+    tracked = run_git_paths_z(cwd, "diff", "--name-only", "-z", "--no-renames", base)
+    untracked = run_git_paths_z(cwd, "ls-files", "-z", "--others", "--exclude-standard")
     return sorted({f for f in (*tracked, *untracked) if f and not f.startswith(".devkit/")})
 
 
 def _diff_lines(cwd: Path, base: str) -> dict[str, dict[str, list[tuple[int, str]]]]:
     """Líneas añadidas (con número) y eliminadas por fichero, con `git diff -U0` y ficheros nuevos."""
     result: dict[str, dict[str, list[tuple[int, str]]]] = {}
-    current: str | None = None
-    new_line = 0
-    for line in run_git(cwd, "diff", "--no-color", "-U0", base).splitlines():
-        if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else None
-            if current:
-                result.setdefault(current, {"added": [], "removed": []})
-        elif line.startswith("@@") and current:
-            match = _HUNK_RE.match(line)
-            new_line = int(match.group(1)) if match else 0
-        elif current and line.startswith("+") and not line.startswith("+++"):
-            result[current]["added"].append((new_line, line[1:]))
-            new_line += 1
-        elif current and line.startswith("-") and not line.startswith("---"):
-            result[current]["removed"].append((0, line[1:]))
-    for name in run_git(cwd, "ls-files", "--others", "--exclude-standard").splitlines():
+    tracked = run_git_paths_z(cwd, "diff", "--name-only", "-z", "--no-renames", base)
+    for name in tracked:
+        if name.startswith(".devkit/"):
+            continue
+        lines: dict[str, list[tuple[int, str]]] = {"added": [], "removed": []}
+        result[name] = lines
+        new_line, in_hunk = 0, False
+        diff = run_git(cwd, "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff",
+                       "--no-renames", "-U0", base, "--", name)
+        for line in diff.splitlines():
+            if line.startswith("@@"):
+                match = _HUNK_RE.match(line)
+                in_hunk = match is not None
+                new_line = int(match.group(1)) if match else 0
+            elif in_hunk and line.startswith("+"):
+                lines["added"].append((new_line, line[1:]))
+                new_line += 1
+            elif in_hunk and line.startswith("-"):
+                lines["removed"].append((0, line[1:]))
+            elif in_hunk and line.startswith(" "):
+                new_line += 1
+    for name in run_git_paths_z(cwd, "ls-files", "-z", "--others", "--exclude-standard"):
         if name.startswith(".devkit/"):
             continue
         try:

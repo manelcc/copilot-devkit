@@ -51,6 +51,9 @@ comprueba su gate/evidencia como precondición. Modo clásico: genera casos unit
 
 ## Reglas
 
+- En multirrepo usa el hash conjunto de `qa tree-hash` y declara `repo_id` por comando en `qa.commands`;
+  verifica el gate unitario en todos los repositorios. La atestación QA manual multirrepo no está soportada:
+  si se necesita, bloquea y escala en lugar de atribuirla al coordinador.
 - Lee el índice y los documentos de prueba/aceptación pertinentes indicados por `documentation` en
   `.devkit/project.yaml`. Si la fuente requerida no está disponible, bloquea QA y pide resolución; si es
   opcional, informa la limitación y explicita los supuestos.

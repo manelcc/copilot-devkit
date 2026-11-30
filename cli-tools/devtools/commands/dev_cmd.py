@@ -47,6 +47,9 @@ def _run_dir(root: Path, run_id: str) -> Path:
 
 
 def _workdir(root: Path, run_id: str, cwd: Path | None) -> Path:
+    state_path = runs_root(root) / run_id / "state.json"
+    if state_path.is_file() and FileStateStore(runs_root(root)).load(run_id).repositories is not None:
+        raise ValidationError(["un run multirrepositorio requiere los comandos `devtools multirepo` con --repo"])
     if cwd is not None:
         return cwd.resolve()
     workspace = Workspace(root, run_id)
@@ -118,6 +121,7 @@ def workspace_create(project_dir: Path, run_id: str, base: str) -> None:
     """Crea `.devkit/runs/<run>/worktree` en la rama temporal `devkit/<run>`."""
     try:
         _run_dir(project_dir, run_id)
+        _workdir(project_dir, run_id, None)
         click.echo(json.dumps(Workspace(project_dir, run_id).create(base), indent=2))
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
@@ -127,6 +131,7 @@ def workspace_create(project_dir: Path, run_id: str, base: str) -> None:
 @_project_option
 @click.argument("run_id")
 def workspace_status(project_dir: Path, run_id: str) -> None:
+    _workdir(project_dir, run_id, None)
     click.echo(json.dumps(Workspace(project_dir, run_id).status(), indent=2))
 
 
@@ -135,6 +140,7 @@ def workspace_status(project_dir: Path, run_id: str) -> None:
 @click.argument("run_id")
 def workspace_remove(project_dir: Path, run_id: str) -> None:
     """Elimina el worktree y su rama temporal (idempotente)."""
+    _workdir(project_dir, run_id, None)
     click.echo(json.dumps(Workspace(project_dir, run_id).remove(), indent=2))
 
 
@@ -190,14 +196,39 @@ def unit_init(project_dir: Path, run_id: str, plan_file: Path, owner: str | None
     run_dir = _run_dir(project_dir, run_id)
     state_path = runs_root(project_dir) / run_id / "state.json"
     selected_owner = owner or "agent"
-    if owner is None and state_path.is_file():
-        state = FileStateStore(runs_root(project_dir)).load(run_id)
+    run_store = FileStateStore(runs_root(project_dir))
+    state = run_store.load(run_id) if state_path.is_file() else None
+    if owner is None and state is not None:
         selected_owner = "human" if state.execution_mode == "manual" else "agent"
     store = UnitStore(run_dir)
+    if state is not None and state.repositories is not None:
+        from devtools.runtime.multirepo import load_plan
+
+        try:
+            with run_store.lock(run_id):
+                state = run_store.load(run_id)
+                if state.status != "active" or state.current_state != "DEV.PREPARE":
+                    raise ValidationError(["las unidades multirrepositorio se inicializan en DEV.PREPARE"])
+                if force or store.exists():
+                    raise ValidationError(["no se reemplazan unidades multirrepositorio sin revalidar el plan"])
+                approved_plan = load_plan(run_store, state)
+                if plan_hash(_read_json(plan_file, "el plan")) != plan_hash(approved_plan):
+                    raise ValidationError(["el plan indicado no coincide con el plan multirrepositorio fijado"])
+                if not any(a.get("action") == "plan_approval" and a.get("params_hash") == state.multirepo_plan_hash
+                           and a.get("status") == "consumed" for a in state.approvals):
+                    raise ValidationError(["el plan multirrepositorio todavía no está aprobado"])
+                selected_owner = owner or ("human" if state.execution_mode == "manual" else "agent")
+                units = units_from_plan(approved_plan, selected_owner, set(state.repositories or {}))
+                store.save(units)
+        except DevkitRuntimeError as exc:
+            raise _fail(exc) from exc
+        click.echo(f"{len(units)} unidades: " + ", ".join(u["id"] for u in units))
+        return
     if store.exists() and not force:
         raise click.ClickException("ya hay unidades; usa --force para reemplazarlas")
-    units = units_from_plan(_read_json(plan_file, "el plan"), selected_owner)
     try:
+        units = units_from_plan(_read_json(plan_file, "el plan"), selected_owner,
+                                set(state.repositories) if state is not None and state.repositories is not None else None)
         store.save(units)
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
@@ -211,7 +242,9 @@ def unit_list(project_dir: Path, run_id: str) -> None:
     try:
         store = UnitStore(_run_dir(project_dir, run_id))
         for u in store.load():
-            click.echo(f"{u['id']:<8} {u['status']:<12} {u['owner']:<8} AC={','.join(u['ac_refs'])}")
+            repo = (f" repo={u['repo_id']} archivos={json.dumps(u['files'], ensure_ascii=False)}"
+                    if u.get("repo_id") else "")
+            click.echo(f"{u['id']:<8} {u['status']:<12} {u['owner']:<8} AC={','.join(u['ac_refs'])}{repo}")
         click.echo(f"siguiente: {json.dumps(store.resume_point(), ensure_ascii=False)}")
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
@@ -231,6 +264,31 @@ def unit_set(project_dir: Path, run_id: str, unit_id: str, status: str | None, o
     try:
         store = UnitStore(_run_dir(project_dir, run_id))
         digest = None
+        state_path = runs_root(project_dir) / run_id / "state.json"
+        run_store = FileStateStore(runs_root(project_dir))
+        state = run_store.load(run_id) if state_path.is_file() else None
+        if state is not None and state.repositories is not None:
+            from devtools.runtime.multirepo import files_hash, repository
+            from devtools.runtime.multirepo_gates import _integrity
+
+            with run_store.lock(run_id):
+                state = run_store.load(run_id)
+                if state.status != "active" or state.current_state != "DEV.IMPLEMENT":
+                    raise ValidationError(["las unidades multirrepositorio se actualizan en DEV.IMPLEMENT"])
+                _integrity(run_store, state)
+                if owner == "skipped":
+                    raise ValidationError(["una unidad multirrepositorio no se puede omitir sin replanificar"])
+                if base is not None or cwd is not None:
+                    raise ValidationError(["la base y el worktree de cada repositorio están fijados por el run"])
+                if status == "done":
+                    current = next((u for u in store.load() if u["id"] == unit_id), None)
+                    if current is None:
+                        raise ValidationError([f"unidad desconocida: {unit_id}"])
+                    repo = repository(state, current["repo_id"])
+                    digest = files_hash(Path(repo["checkout"]), current["repo_id"], repo["base_sha"], current["files"])
+                updated = store.update(unit_id, status, owner, digest)
+            click.echo(f"{updated['id']}: {updated['status']} ({updated['owner']}; {updated['repo_id']})")
+            return
         if status == "done" and owner != "skipped":
             current = next((u for u in store.load() if u["id"] == unit_id), None)
             if current is None:
@@ -624,8 +682,11 @@ def findings_check(project_dir: Path, run_id: str, report: Path, source: str, ba
         detected, analysis = analyze_diff_report(workdir, base_ref, source)
         baseline = analyze_base_report(workdir, base_ref, analysis["analyzed_files"], source)
         mark_baseline_findings(detected, baseline)
-        review_problems = validate_review(declared, source, analysis["analyzed_files"], workdir)
         history = QualityHistory(run_dir, source)
+        declared["findings"] = history.classify_manual_baselines(
+            declared["findings"], set(changed_files(workdir, base_ref)), base_ref
+        )
+        review_problems = validate_review(declared, source, analysis["analyzed_files"], workdir)
         decision_store = DecisionStore(run_dir)
         data, snapshot = history.record(declared["findings"], detected, decision_store.load(), base_ref,
                 analysis["analyzed_files"], review_problems, decision_store.load_exceptions())

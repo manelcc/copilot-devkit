@@ -45,6 +45,15 @@ que `devtools run checkpoint` valida. Fusiona la MR/PR únicamente tras aprobaci
 
 ## Steps
 
+**Run multirrepositorio:** usa exclusivamente `devtools multirepo commit|push|mr|ci --repo <id>`
+para cada repositorio y `multirepo aggregate` para las evidencias de cada checkpoint. Verifica
+proveedor, remoto y SHA del repositorio. La fusión exige `multirepo request-merge`, un sí humano
+individual y `multirepo merge --approval-id <id>` por repo; agrega `merge_verified` solo después
+de verificar todos. Tras los merges, mueve la US GitLab a TESTING. En CI fallida, pausa y escala:
+el bucle monorrepo de reparación y sus excepciones no se aplica. Reanuda operaciones pendientes
+con los mismos parámetros; no elimines ni recrees worktrees. Guía:
+`docs/agentic-architecture/13-guia-piloto-mycardiochef.md`, sección 7.
+
 1. **COMMIT:** `devtools integration commit plan <run>`; `devtools integration commit run <run> --evidence`.
 2. **PUSH:** `devtools integration push <run> --branch <rama> [--expected-remote-head <sha>] --evidence`.
 3. **MR:** invoca `devkit-mr-description-generator` con la rama, los commits, la documentación de la US, el proveedor del entorno y la trazabilidad del Work Item. Usa exactamente el fichero que genera la skill como `--description-file` en `devtools integration mr <run> --branch <rama> --title ... --description-file <fichero-generado> --evidence` (borrador; reutiliza la MR/PR existente). No redactes la descripción manualmente ni uses `devtools integration render-mr` en el flujo normal de INT.

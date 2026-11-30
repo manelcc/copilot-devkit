@@ -223,15 +223,24 @@ def evaluate_findings(data: dict[str, Any], decisions: dict[str, dict[str, Any]]
             active_exceptions[finding_id] = exception
         else:
             expired_exceptions.append(finding_id)
+    def is_legacy_baseline(finding: dict[str, Any]) -> bool:
+        analyzer_baseline = finding.get("origin") == "analyzer" and finding.get("legacy_baseline")
+        verified_manual_baseline = (
+            finding.get("origin") == "manual"
+            and finding.get("legacy_baseline")
+            and finding.get("legacy_baseline_verified")
+        )
+        return bool(analyzer_baseline or verified_manual_baseline)
+
     blocking = [f for f in open_items if f["severity"] in BLOCKING
-                and not (f.get("origin") == "analyzer" and f.get("legacy_baseline"))
+                and not is_legacy_baseline(f)
                 and f["id"] not in active_exceptions]
     undecided = [f for f in open_items if f["severity"] not in BLOCKING and f["id"] not in decisions]
     counts = {s: sum(1 for f in open_items if f["severity"] == s) for s in SEVERITIES}
     return {"counts": counts, "blocking": [f["id"] for f in blocking],
             "pending_decisions": [f["id"] for f in undecided],
             "legacy_baseline": [f["id"] for f in open_items
-                                if f.get("origin") == "analyzer" and f.get("legacy_baseline")],
+                                if is_legacy_baseline(f)],
             "approved_exceptions": [{**exception, "id": finding_id} for finding_id, exception in active_exceptions.items()
                                     if any(f["id"] == finding_id and f["severity"] in BLOCKING for f in open_items)],
             "expired_exceptions": expired_exceptions,

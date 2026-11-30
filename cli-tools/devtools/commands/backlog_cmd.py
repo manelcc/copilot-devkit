@@ -43,7 +43,7 @@ def backlog() -> None:
               help="Número de candidatas (por defecto `backlog.candidates`, 4).")
 @click.option("--json", "as_json", is_flag=True)
 def candidates_cmd(project_dir: Path, limit: int | None, as_json: bool) -> None:
-    """Lista las US candidatas: las IN-PROGRESS primero y luego BACKLOG por prioridad. Solo lectura."""
+    """Lista candidatas según backlog.candidate_order; no verifica dependencias. Solo lectura."""
     try:
         adapter, default = _adapter(project_dir)
         items = adapter.candidates(limit or default)

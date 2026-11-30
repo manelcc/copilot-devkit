@@ -33,7 +33,7 @@ plataforma. No cambia código productivo. Cada gate produce evidencia con `--evi
 
 ## When NOT to use
 
-- Cambios triviales sin conocimiento nuevo: salta LEARN (ir directo a INT) o cierra con `no_candidates`.
+- Cambios triviales sin conocimiento nuevo: atraviesa LEARN con listas vacías; no saltes directamente a INT.
 - Implementar o integrar → `devkit-run-development` y `devkit-run-integration`.
 - En proyectos con `lifecycle.mode: legacy`.
 
@@ -48,6 +48,18 @@ plataforma. No cambia código productivo. Cada gate produce evidencia con `--evi
 - Informe de QA y hallazgos de calidad del run.
 
 ## Steps
+
+**Run multirrepositorio:** si el estado contiene `repositories`, trabaja desde el coordinador y sigue esta vía en vez de los comandos `devtools learn` monorrepo:
+
+1. En `LEARN.HARVEST`, consulta `devtools multirepo signals <run> --repo <id> --project-dir <coordinador>` y redacta una lista JSON de candidatos para cada repo, usando únicamente archivos cambiados de ese repo. Ejecuta `devtools multirepo gate <run> knowledge_candidates --repo <id> --input <candidatos.json> --project-dir <coordinador>` para cada uno; `[]` es válido.
+2. En `LEARN.CLASSIFY`, genera una clasificación JSON por repo con el formato del paso monorrepo y ejecuta el gate `knowledge_classification` con `--repo` y `--input`.
+3. En `LEARN.DOC_SYNC`, ejecuta `docs_synced` por repo. Las docs locales deben estar ya incluidas en el plan y en el diff validado por DEV/QA; los parches de wiki van en `.devkit/runs/<run>/repositories/<id>/knowledge/docs-patch/`.
+4. En `LEARN.SKILL_DRAFT`, crea cada borrador en `.devkit/runs/<run>/repositories/<id>/knowledge/skill-proposals/<nombre>/` y ejecuta `skill_validated` por repo. Una `project-skill` debe estar ya en el diff planificado y coincidir con el borrador. La instalación automática y la promoción de `platform-skill` no están soportadas en multirrepo: conserva el borrador y escala la promoción tras el merge.
+5. Tras cada uno de los cuatro gates, adjunta al checkpoint el JSON de `devtools multirepo aggregate <run> <gate> --project-dir <coordinador>`. Solo avanza si todos los repositorios superan el gate. Después solicita la aprobación de `LEARN.READY` para entrar en INT.
+
+Los resultados y los borradores/parches se comprueban de nuevo antes de avanzar. Si debe cambiar un archivo ya planificado después de QA, usa `devtools run --project-dir <coordinador> rework <run> --reason <motivo>` para volver a DEV.IMPLEMENT y repetir unidades, gates y QA; el runtime conserva una copia identificada por hash de las evidencias QA anteriores. No edites los archivos de estado. Planifica y realiza los cambios documentales durante DEV. Si aparece un archivo no previsto, no modifiques el plan congelado: consulta cómo proceder sin migrar ni perder el trabajo.
+
+**Run monorrepo:**
 
 1. **HARVEST:** `devtools learn signals <run>` lista ficheros y pistas (dependencias, contratos, migraciones, config, CI). Redacta `candidates.json` (`{id, kind, title, summary, files}`; `kind`: algorithm, process, integration, contract, pattern, decision, workaround, config) y ejecuta `devtools learn harvest <run> --candidates candidates.json --evidence` (gate `knowledge_candidates`). Una lista vacía es válida.
 2. **CLASSIFY:** una entrada por candidato en `classification.json`: `type` (`doc-update`, `new-doc`, `adr`, `project-skill`, `platform-skill`, `none`), `target` (ruta relativa, `wiki:<página>` o nombre de skill), y para skills `reuse_evidence` y `confidence`. Busca antes duplicados entre skills existentes (usa `action: extend` si amplías una). `none` exige `reason`. `devtools learn classify <run> --classification classification.json --evidence` (gate `knowledge_classification`).

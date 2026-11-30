@@ -19,6 +19,41 @@ class QualityHistory:
         self.markdown_path = self.directory / f"{source}-iterations.md"
         self.source = source
 
+    def classify_manual_baselines(self, declared: list[dict[str, Any]], changed_files: set[str],
+                                  base: str) -> list[dict[str, Any]]:
+        """Grandfather only previously reviewed manual findings in files unchanged from the selected base."""
+        history = self._load()
+        previous = history["iterations"][-1] if history["iterations"] else None
+        previous_manual = {
+            finding["id"]: finding
+            for finding in (previous["findings"] if previous else [])
+            if finding["status"] == "open" and finding.get("origin") != "analyzer"
+        }
+
+        classified: list[dict[str, Any]] = []
+        for item in declared:
+            finding = dict(item)
+            finding.pop("legacy_baseline", None)
+            finding.pop("legacy_baseline_verified", None)
+            finding.pop("legacy_baseline_evidence", None)
+            if finding.get("origin") == "analyzer":
+                classified.append(finding)
+                continue
+
+            finding["origin"] = "manual"
+            previous_finding = previous_manual.get(finding.get("id"))
+            same_finding = previous_finding and all(
+                previous_finding.get(key) == finding.get(key)
+                for key in ("severity", "file", "rule", "message")
+            )
+            path = finding.get("file")
+            if same_finding and path and path not in changed_files:
+                finding["legacy_baseline"] = True
+                finding["legacy_baseline_verified"] = True
+                finding["legacy_baseline_evidence"] = f"{path} unchanged against {base}"
+            classified.append(finding)
+        return classified
+
     def _load(self) -> dict[str, Any]:
         if not self.json_path.exists():
             return {"schema_version": 1, "source": self.source, "iterations": []}
@@ -55,7 +90,12 @@ class QualityHistory:
             if current and current["status"] == "resolved" and current.get("resolution_evidence"):
                 known[finding_id] = {**old, **current, "resolution": "explicit"}
             elif current:
-                known[finding_id] = {**old, **current, "status": "open"}
+                merged = dict(old)
+                for key in ("legacy_baseline", "legacy_baseline_verified", "legacy_baseline_evidence",
+                            "baseline_metric", "baseline_regression"):
+                    if key not in current:
+                        merged.pop(key, None)
+                known[finding_id] = {**merged, **current, "status": "open"}
             elif old.get("origin") == "analyzer" and finding_id not in detected_ids:
                 known[finding_id] = {**old, "status": "resolved", "resolution": "not_reproduced"}
         detected_by_baseline = {f.get("baseline_key"): f for f in detected if f.get("baseline_key")}

@@ -214,6 +214,50 @@ def test_manual_execution_requires_attestation_and_captured_evidence(env: dict[s
     assert saved["cases"][0]["attestation"]["actor"] == "tester@example"
 
 
+def test_manual_only_campaign_ignores_foreign_project_qa_configuration(env: dict[str, Any]) -> None:
+    run_dir = env["root"] / ".devkit/runs" / env["run"] / "qa"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    matrix = {"build_sha": SHA, "cases": [
+        {"id": "TC-MANUAL-A", "ac_refs": ["AC-1"], "layer": "integration",
+         "framework": "manual-checklist", "automation": "manual"},
+        {"id": "TC-MANUAL-B", "ac_refs": ["AC-2"], "layer": "e2e",
+         "framework": "manual-checklist", "automation": "manual"}]}
+    (run_dir / "traceability-matrix.json").write_text(json.dumps(matrix))
+    config = {"qa": {
+        "target": "https://other-story.example",
+        "commands": [{"case_id": "TC-OTHER", "argv": ["not-a-command"]}],
+        "services": [{"name": "other-story", "container": "other-story-container"}]}}
+    import yaml
+    (env["root"] / ".devkit/project.yaml").write_text(yaml.safe_dump(config))
+
+    prepared = invoke("qa", "run-configured", env["run"], "--build-sha", SHA,
+                      "--environment-id", "isolated-us15", "--target-version", "middleware:current",
+                      "--manual-only", "--project-dir", str(env["root"]))
+
+    assert prepared.exit_code == 1, prepared.output
+    raw = json.loads((run_dir / "raw-report.json").read_text())
+    assert raw["producer"] == "devkit-qa-command-runner"
+    assert [case["status"] for case in raw["cases"]] == ["pending_human", "pending_human"]
+    environment = json.loads((run_dir / "environment.json").read_text())
+    assert environment["target"] is None
+    assert environment["services"] == []
+
+
+def test_manual_only_campaign_rejects_non_manual_plan(env: dict[str, Any]) -> None:
+    run_dir = env["root"] / ".devkit/runs" / env["run"] / "qa"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "traceability-matrix.json").write_text(json.dumps({
+        "build_sha": SHA, "cases": [
+            {"id": "TC-AUTO", "ac_refs": ["AC-1"], "automation": "full"}]}))
+
+    result = invoke("qa", "run-configured", env["run"], "--build-sha", SHA,
+                    "--environment-id", "isolated-us15", "--target-version", "middleware:current",
+                    "--manual-only", "--project-dir", str(env["root"]))
+
+    assert result.exit_code != 0
+    assert "--manual-only requiere que todos los casos" in result.output
+
+
 @pytest.mark.parametrize("mutation", [None, "pending", "missing_approval", "wrong_case", "build", "artifact",
                                       "checkpoint_artifact", "failed"])
 @pytest.mark.parametrize("channel", ["chat", "terminal"])

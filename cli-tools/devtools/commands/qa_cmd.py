@@ -18,10 +18,11 @@ import yaml
 from devtools.commands.dev_cmd import _emit, _run_dir, _run_service, _workdir
 from devtools.commands.init_cmd import _evidence_option, _project_option
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime import cardexec, catalog, gates, journey as journeys, manualevidence, qa, testcards
+from devtools.runtime import cardexec, catalog, gates, journey as journeys, manualevidence, multirepo, qa, testcards
 from devtools.runtime.baseline import _resolve_executable, parse_commands, scrubbed_environment
 from devtools.runtime.devicerunner import runner_for
 from devtools.runtime.errors import DevkitRuntimeError
+from devtools.runtime.models import RunState
 from devtools.runtime.redact import redact
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workspace import diff_hash
@@ -29,6 +30,19 @@ from devtools.runtime.units import UnitStore
 
 SUITE_RELATIVE = Path("qa") / "regression" / "index.json"
 PROMOTE_ACTION = "promote_regression"
+
+
+def _run_state(root: Path, run_id: str) -> tuple[FileStateStore, RunState | None]:
+    store = FileStateStore(runs_root(root))
+    state = store.load(run_id) if (store._dir(run_id) / "state.json").is_file() else None
+    return store, state
+
+
+def _combined_tree_hash(store: FileStateStore, state: RunState) -> str:
+    try:
+        return multirepo.combined_tree_hash(store, state)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
 
 
 def _approved(project_dir: Path, overrides: tuple[str, ...]) -> dict[str, str]:
@@ -184,6 +198,9 @@ def plan_cmd(run_id: str, acceptance_file: Path, build_sha: str, ui: bool, cards
         problems = qa.dev_unit_evidence_problems(run_dir)
         if problems:
             raise click.ClickException("\n".join(problems))
+        store, state = _run_state(root, run_id)
+        if state is not None and state.repositories is not None and build_sha != _combined_tree_hash(store, state):
+            raise click.ClickException("build-sha no identifica los árboles actuales de todos los repositorios")
         acs = _acceptance(acceptance_file)
         units = UnitStore(run_dir).load() if UnitStore(run_dir).exists() else []
         approved = _approved(root, frameworks)
@@ -241,6 +258,12 @@ def pending_cmd(run_id: str, build_sha: str, project_dir: Path) -> None:
 @_project_option
 def tree_hash_cmd(run_id: str, cwd: Path | None, project_dir: Path) -> None:
     """Hash del código bajo prueba (diff frente a HEAD): úsalo como `--build-sha` para ligar la QA a este código."""
+    store, state = _run_state(project_dir.resolve(), run_id)
+    if state is not None and state.repositories is not None:
+        if cwd is not None:
+            raise click.ClickException("--cwd no aplica: QA debe identificar todos los repositorios")
+        click.echo(_combined_tree_hash(store, state))
+        return
     click.echo(diff_hash(_workdir(project_dir.resolve(), run_id, cwd), "HEAD"))
 
 
@@ -328,19 +351,27 @@ def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build
 @click.option("--os", "os_name", default=platform.platform, show_default="current host")
 @click.option("--device", "device_name", default="none", show_default=True,
               help="Target de una campana solo manual; no ejecuta pruebas ni conecta un dispositivo.")
+@click.option("--manual-only", is_flag=True,
+              help="Prepara una campaña totalmente manual sin usar qa.commands ni qa.services del proyecto.")
 @click.option("--seed", default="0", show_default=True)
 @_project_option
 def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_version: str, os_name: str,
-                       device_name: str, seed: str, project_dir: Path) -> None:
-    """Ejecuta comandos QA shell-free configurados y captura salida y evidencia Docker."""
+                       device_name: str, manual_only: bool, seed: str, project_dir: Path) -> None:
+    """Ejecuta comandos QA configurados o prepara una campaña totalmente manual."""
     root = project_dir.resolve()
     run_dir = _run_dir(root, run_id)
+    store, state = _run_state(root, run_id)
+    if state is not None and state.repositories is not None and build_sha != _combined_tree_hash(store, state):
+        raise click.ClickException("build-sha no identifica los árboles actuales de todos los repositorios")
     qdir = qa.qa_dir(run_dir)
     matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz de trazabilidad")
     if build_sha != matrix.get("build_sha"):
         raise click.ClickException("build-sha distinto del árbol fijado en el plan de QA")
+    planned_cases = matrix.get("cases", [])
+    if manual_only and any(case.get("automation") != "manual" for case in planned_cases):
+        raise click.ClickException("--manual-only requiere que todos los casos planificados sean automation=manual")
     if device_name != "none" and (not device_name.strip() or any(
-            case.get("automation") != "manual" for case in matrix.get("cases", []))):
+            case.get("automation") != "manual" for case in planned_cases)):
         raise click.ClickException("--device en run-configured solo identifica targets de campanas totalmente manuales")
     config_path = root / ".devkit" / "project.yaml"
     config = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
@@ -349,7 +380,7 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
     qa_config = (config or {}).get("qa") or {}
     if not isinstance(qa_config, dict):
         raise click.ClickException("qa debe ser un objeto en .devkit/project.yaml")
-    raw_commands = qa_config.get("commands", [])
+    raw_commands = [] if manual_only else qa_config.get("commands", [])
     if not isinstance(raw_commands, list):
         raise click.ClickException("qa.commands debe ser una lista de comandos shell-free")
     command_specs: dict[str, Any] = {}
@@ -377,16 +408,26 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
     unknown = sorted(set(command_by_case) - set(cases_by_id))
     if unknown:
         raise click.ClickException(f"qa.commands referencia casos no planificados: {unknown}")
+    repo_workdirs: dict[str, Path] = {}
+    if state is not None and state.repositories is not None:
+        for case_id, spec in command_specs.items():
+            repo_id = spec.get("repo_id")
+            if not isinstance(repo_id, str):
+                raise click.ClickException(f"{case_id}: qa.commands requiere repo_id en un run multirrepositorio")
+            try:
+                repo_workdirs[case_id] = Path(multirepo.repository(state, repo_id)["checkout"])
+            except DevkitRuntimeError as exc:
+                raise _fail(exc) from exc
 
     env = scrubbed_environment(dict(os.environ))
-    services = qa_config.get("services", [])
+    services = [] if manual_only else qa_config.get("services", [])
     if not isinstance(services, list) or any(
             not isinstance(service, dict) or not isinstance(service.get("name"), str)
             or not isinstance(service.get("container"), str) for service in services):
         raise click.ClickException("qa.services debe ser una lista de {name, container}")
     started_report = datetime.now(timezone.utc)
     results: list[dict[str, Any]] = []
-    for planned in matrix.get("cases", []):
+    for planned in planned_cases:
         case_id, mode = planned["id"], planned.get("automation")
         command = command_by_case.get(case_id)
         if command is None:
@@ -401,13 +442,16 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
             raise click.ClickException(
                 f"{case_id}: qa.commands solo ejecuta casos automation=full; assisted/manual requieren a una persona")
         started = datetime.now(timezone.utc)
-        executable = _resolve_executable(command.argv[0], root, env)
+        workdir = repo_workdirs[case_id] if state is not None and state.repositories is not None else root
+        repo_id = command_specs[case_id].get("repo_id")
+        executable = _resolve_executable(command.argv[0], workdir, env)
         if executable is None:
             done_outcome, exit_code, output = "not_runnable", None, f"ejecutable no encontrado: {command.argv[0]}"
         else:
             try:
-                done = subprocess.run([executable, *command.argv[1:]], cwd=root, env=env, capture_output=True,
-                                      text=True, timeout=command.timeout, stdin=subprocess.DEVNULL, errors="replace")
+                done = subprocess.run([executable, *command.argv[1:]], cwd=workdir, env=env, capture_output=True,
+                                      text=True, timeout=command.timeout, stdin=subprocess.DEVNULL, errors="replace",
+                                      check=False)
                 done_outcome, exit_code = ("passed" if done.returncode == 0 else "failed"), done.returncode
                 output = (done.stdout or "") + (done.stderr or "")
             except subprocess.TimeoutExpired as exc:
@@ -428,11 +472,13 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
                 "status": "passed" if done_outcome == "passed" else "failed",
                 "exit_code": exit_code, "duration_s": round((datetime.now(timezone.utc) - started).total_seconds(), 2)}],
             "artifacts": [], "artifact_hashes": {}}
+        if state is not None and state.repositories is not None:
+            case["repo_id"] = repo_id
         _write_evidence(qdir, case, f"evidence/{case_id}/command.log", output[-100000:])
         for report in command_specs[case_id].get("reports", []):
-            source = (root / report).resolve()
+            source = (workdir / report).resolve()
             try:
-                source.relative_to(root)
+                source.relative_to(workdir)
             except ValueError:
                 raise click.ClickException(f"qa.commands report fuera del proyecto: {report}")
             if not source.is_file():
@@ -452,13 +498,18 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
             case.update({"classification": "environment" if done_outcome in ("not_runnable", "timeout")
                          else "product_defect", "error": output[-1500:] or done_outcome})
         results.append(case)
+    if state is not None and state.repositories is not None and build_sha != _combined_tree_hash(
+        store, store.load(run_id),
+    ):
+        raise click.ClickException("el código cambió durante QA; repite la ejecución con el nuevo árbol")
     report = {
         "build_sha": build_sha, "os": os_name, "device": device_name, "seed": seed,
         "environment_id": environment_id, "target_version": target_version,
         "producer": "devkit-qa-command-runner", "runner_version": "0.1.0", "cases": results}
     qa.write_json(qdir / "raw-report.json", qa.triage_report(report))
     qa.write_json(qdir / "environment.json", {
-        "environment_id": environment_id, "target_version": target_version, "target": qa_config.get("target"),
+        "environment_id": environment_id, "target_version": target_version,
+        "target": None if manual_only else qa_config.get("target"),
         "os": os_name, "device": device_name, "build_sha": build_sha, "seed": seed,
         "services": [{"name": s["name"], "container": s["container"]} for s in services],
         "captured_at": started_report.isoformat(timespec="seconds")})
@@ -501,6 +552,8 @@ def execute_cmd(run_id: str, report_file: Path, project_dir: Path, evidence: boo
         problems.append("build_sha: no coincide con el árbol fijado en el plan QA")
     service = _run_service(root)
     state = service.get(run_id)
+    if state.repositories is not None and report.get("build_sha") != _combined_tree_hash(service.store, state):
+        problems.append("build_sha: los repositorios cambiaron después de ejecutar QA")
     registered = {item.get("inputs_hash") for item in state.artifacts if item.get("kind") == "manual_attestation"}
     for case in report.get("cases", []):
         reference = (case.get("attestation") or {}).get("manual_record")
@@ -570,6 +623,9 @@ def attest_cmd(run_id: str, case_id: str, actor: str | None, expected: str | Non
                manual_report: Path | None, request_approval: bool, approval_id: str | None) -> None:
     """Registra QA manual por aprobacion exacta o mediante el flujo interactivo existente."""
     root = project_dir.resolve()
+    _, state = _run_state(root, run_id)
+    if state is not None and state.repositories is not None:
+        raise click.ClickException("la atestación QA manual multirrepositorio no está soportada; pausa y escala")
     qdir = _run_dir(root, run_id) / "qa"
     matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz")
     if manual_report is not None:

@@ -55,6 +55,12 @@ runs; ese waiver no convierte los casos omitidos en aprobados.
 
 ## Steps
 
+**Run multirrepositorio:** trabaja desde el coordinador. `qa tree-hash` identifica el conjunto de
+árboles; el gate unitario debe estar vigente en todos los repositorios. En `qa.commands`, declara
+`repo_id` en cada comando automático: se ejecutará y recogerá informes desde ese worktree. El
+informe QA queda obsoleto si cambia cualquier repositorio. La atestación manual por repositorio
+no está disponible en esta vía; si es necesaria, bloquea y escala, sin inventar evidencia.
+
 1. **PLAN:** `devtools qa plan <run> --acceptance ac.json --build-sha "$(devtools qa tree-hash <run>)" --cards plan.json --evidence` (gate `qa_plan`). Las fichas pasan a ser casos; los AC sin ficha se derivan a integración o E2E. No configures `unit` en QA.
 2. **CASES:** `devtools qa cases <run> --acceptance ac.json --evidence` genera casos y matriz trazables (gate `qa_cases`). Comprueba que cada AC tenga oráculo, entorno y modalidad de ejecución adecuados.
 3. **EXECUTE AUTOMATED:** para casos de backend/servicios, configura `.devkit/project.yaml` con `qa.commands` (un `argv` sin shell por `case_id`) y opcionalmente `qa.services` (`name`, `container`). Los servicios Docker deben estar iniciados y listos por el proyecto/CI: el runtime ejecuta los comandos configurados y captura la salida, `docker inspect` y `docker logs`, con redacción y hashes. Ejecuta `devtools qa run-configured <run> --build-sha <hash> --environment-id <id> --target-version <version>`. Para fichas Android usa `devtools qa run-cards <run> --cards plan.json --device <id> --app-id <pkg> --build-sha <hash> --os "Android 14"`; el runner captura logs y artefactos disponibles. No declares un caso aprobado solo por tener exit code cero si el oráculo funcional no se ha verificado.

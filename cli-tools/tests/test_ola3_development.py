@@ -20,7 +20,7 @@ from devtools.runtime.gaterun import changed_coverage, load_gate_spec, parse_cov
 from devtools.runtime.models import Evidence
 from devtools.runtime.scope import check_no_relaxation, check_scope
 from devtools.runtime.units import UnitStore, units_from_plan, validate_units
-from devtools.runtime.workspace import Workspace, diff_hash
+from devtools.runtime.workspace import Workspace, diff_hash, run_git_paths_z
 
 PY = sys.executable
 
@@ -82,6 +82,93 @@ def test_diff_hash_changes_with_content_and_includes_untracked(repo: Path) -> No
     h1 = diff_hash(repo, "HEAD", ["a.py", "n.py"])
     (repo / "n.py").write_text("2\n")
     assert len({h0, h1, diff_hash(repo, "HEAD", ["a.py", "n.py"])}) == 3
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "  fichero con espacios  ",
+        "canción ñ.txt",
+        "pestaña\tarchivo.txt",
+        "salto\nde línea\n.txt",
+        "retorno\rcarro.txt",
+        "carpeta con espacio/archivo\nñ.txt",
+        'comillas " -> fichero.txt',
+        "literal[1].txt",
+        ":(literal) prefijo.txt",
+    ],
+)
+def test_diff_hash_tracks_untracked_git_names_verbatim(repo: Path, name: str) -> None:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("primero\n", encoding="utf-8")
+    selected = diff_hash(repo, "HEAD", [name])
+    all_files = diff_hash(repo, "HEAD")
+
+    path.write_text("segundo\n", encoding="utf-8")
+
+    assert diff_hash(repo, "HEAD", [name]) != selected
+    assert diff_hash(repo, "HEAD") != all_files
+    assert diff_hash(repo, "HEAD", [name]) == diff_hash(repo, "HEAD", [name])
+
+
+def test_diff_hash_treats_existing_filename_with_glob_characters_as_literal(repo: Path) -> None:
+    target = repo / "literal[1].txt"
+    other = repo / "literal1.txt"
+    target.write_text("seleccionado\n")
+    other.write_text("ajeno\n")
+    selected = diff_hash(repo, "HEAD", [target.name])
+
+    other.write_text("ajeno modificado\n")
+    assert diff_hash(repo, "HEAD", [target.name]) == selected
+    target.write_text("seleccionado modificado\n")
+    assert diff_hash(repo, "HEAD", [target.name]) != selected
+
+
+def test_diff_hash_treats_absent_git_magic_filename_as_literal(repo: Path) -> None:
+    name = ":(exclude)*.txt"
+    original = diff_hash(repo, "HEAD", [name])
+
+    (repo / "a.py").write_text("a = 2\n")
+    assert diff_hash(repo, "HEAD", [name]) == original
+
+
+def test_diff_hash_preserves_globs_and_literal_staged_deletions(repo: Path) -> None:
+    directory = repo / "glob"
+    directory.mkdir()
+    literal = directory / "literal[1].txt"
+    other = directory / "literal1.txt"
+    literal.write_text("original\n")
+    other.write_text("otro\n")
+    git(repo, "add", "glob")
+    git(repo, "commit", "-q", "-m", "originales")
+    git(repo, "--literal-pathspecs", "rm", "--", "glob/literal[1].txt")
+    deleted = diff_hash(repo, "HEAD", ["glob/literal[1].txt"])
+
+    other.write_text("otro modificado\n")
+    assert diff_hash(repo, "HEAD", ["glob/literal[1].txt"]) == deleted
+    assert diff_hash(repo, "HEAD", ["glob/*.txt"]) != deleted
+    glob_hash = diff_hash(repo, "HEAD", ["glob/*.txt"])
+    other.write_text("otra modificación\n")
+    assert diff_hash(repo, "HEAD", ["glob/*.txt"]) != glob_hash
+
+
+def test_git_path_list_requires_nul_terminated_output(repo: Path) -> None:
+    with pytest.raises(PolicyViolation, match="NUL"):
+        run_git_paths_z(repo, "ls-files")
+    assert "a.py" in run_git_paths_z(repo, "ls-files", "-z")
+
+
+def test_diff_hash_accepts_repository_path_ending_in_newline(tmp_path: Path) -> None:
+    root = tmp_path / "repositorio \n"
+    root.mkdir()
+    git(root, "init", "-q")
+    (root / "tracked.txt").write_text("base\n")
+    git(root, "add", "tracked.txt")
+    git(root, "commit", "-q", "-m", "base")
+    (root / "nuevo\narchivo.txt").write_text("contenido\n")
+
+    assert diff_hash(root, "HEAD", ["nuevo\narchivo.txt"]).startswith("sha256:")
 
 
 def test_unit_set_hashes_planned_files_outside_repository(repo: Path) -> None:

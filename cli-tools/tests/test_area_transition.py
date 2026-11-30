@@ -89,6 +89,37 @@ def test_manual_to_agent_handoff_is_persisted_and_resumable(svc, store, at_init_
     assert "dev_manual_to_agent_handoff" in events
 
 
+@pytest.mark.parametrize(("initial", "target"), [("manual", "auto"), ("auto", "manual")])
+def test_dev_mode_command_allows_handoff_during_gates(svc, store, at_init_ready, initial, target):
+    svc.set_execution_mode(at_init_ready, initial)
+    params = machine.area_transition_hash(at_init_ready, "INIT.READY", execution_mode=initial)
+    approve(svc, at_init_ready, "area_transition", params)
+    svc.checkpoint(at_init_ready, _ready(at_init_ready, params))
+    walk_to(svc, at_init_ready, "DEV.GATES")
+    units = UnitStore(store.root / at_init_ready)
+    units.save([{
+        "id": "P1", "change_id": "C1", "title": "Añadir estado", "ac_refs": ["AC-1"],
+        "files": ["src/a.kt"], "tests": ["T1"], "status": "done", "owner": "human", "diff_hash": HASH,
+    }])
+
+    command = CliRunner().invoke(main, [
+        "dev", "mode", "set", at_init_ready, target, "--project-dir", str(store.root.parent.parent),
+    ])
+
+    assert command.exit_code == 0, command.output
+    state = svc.get(at_init_ready)
+    assert state.current_state == "DEV.GATES" and state.execution_mode == target
+    assert units.load()[0]["owner"] == "human"
+    expected_event = "dev_manual_to_agent_handoff" if target == "auto" else "dev_execution_mode_changed"
+    assert expected_event in [event["type"] for event in store.read_events(at_init_ready)]
+
+
+def test_dev_mode_cannot_change_in_qa(svc, at_init_ready):
+    walk_to(svc, at_init_ready, "QA.PLAN")
+    with pytest.raises(TransitionError, match="solo cambia durante DEV"):
+        svc.set_execution_mode(at_init_ready, "manual")
+
+
 def test_dev_mode_command_reassigns_open_units_and_reports_resume_point(svc, store, at_init_ready):
     project_dir = store.root.parent.parent
     selected = CliRunner().invoke(main, [

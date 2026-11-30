@@ -63,6 +63,18 @@ def digest(payload: Any) -> str:
     return "sha256:" + hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def min_confidence(project_dir: Path, override: float | None = None) -> float:
+    if override is not None:
+        return override
+    path = Path(project_dir) / ".devkit" / "project.yaml"
+    if path.is_file():
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        value = (data.get("knowledge") or {}).get("min_confidence") if isinstance(data, dict) else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
+            return float(value)
+    return MIN_CONFIDENCE
+
+
 def signals_from_files(files: list[str]) -> list[dict[str, Any]]:
     """Agrupa los ficheros cambiados por tipo de señal para guiar la búsqueda de candidatos."""
     grouped: dict[str, list[str]] = {}
@@ -118,7 +130,8 @@ def validate_candidates(candidates: Any, changed_files: list[str]) -> list[str]:
         if not isinstance(files, list) or not files:
             problems.append(f"{where}.files: lista no vacía de ficheros del diff")
         else:
-            problems += [f"{where}.files: {f} no está en el diff del run" for f in files if f not in changed]
+            problems += [f"{where}.files: {f} no está en el diff del run"
+                         for f in files if not isinstance(f, str) or f not in changed]
         problems += _secret_problems(where, cand)
     return problems
 
@@ -173,7 +186,8 @@ def _skill_classification_problems(where: str, item: dict[str, Any], kind: str, 
         problems.append(f"{where}.target: nombre de skill en kebab-case")
     elif kind == "platform-skill" and not target.startswith("devkit-"):
         problems.append(f"{where}.target: una skill de plataforma lleva prefijo devkit-")
-    if not [e for e in item.get("reuse_evidence", []) if str(e).strip()]:
+    reuse = item.get("reuse_evidence")
+    if not isinstance(reuse, list) or not any(isinstance(e, str) and e.strip() for e in reuse):
         problems.append(f"{where}.reuse_evidence: indica dónde más se reutilizaría (no se crean skills de un solo uso)")
     confidence = item.get("confidence")
     if not isinstance(confidence, (int, float)) or isinstance(confidence, bool) or not 0 <= confidence <= 1:
@@ -304,8 +318,7 @@ def check_skill_drafts(proposals_dir: Path, items: list[dict[str, Any]], work_di
             continue
         installed = project_skill_path(name)
         if not (Path(work_dir) / installed / "SKILL.md").is_file():
-            problems.append(f"{name}: la project-skill no está instalada en {installed}/ "
-                            "(ejecuta `devtools learn skills-install`)")
+            problems.append(f"{name}: la project-skill no está instalada en {installed}/")
         elif not any(f == installed or f.startswith(installed + "/") for f in changed_set):
             problems.append(f"{name}: la project-skill instalada no figura en el diff del run")
     return problems

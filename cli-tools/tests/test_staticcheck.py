@@ -310,6 +310,42 @@ def test_history_keeps_manual_findings_until_explicitly_resolved(repo: Path) -> 
     assert history["iterations"][2]["resolved_findings"][0]["resolution"] == "explicit"
 
 
+def test_previously_reviewed_manual_finding_is_legacy_only_if_file_is_unchanged(repo: Path) -> None:
+    source = repo / "legacy.py"
+    source.write_text("def calculate(value):\n    return value\n")
+    git(repo, "add", "legacy.py")
+    git(repo, "commit", "-q", "-m", "add legacy source")
+    (repo / "ok.py").write_text("def helper():\n    return 1\n")
+    message = "La función combina validación y cálculo y requiere separación."
+    finding = {"id": finding_key("clean_code", "legacy.py", "CC-PY-001", message), "severity": "HIGH",
+               "status": "open", "file": "legacy.py", "line": 1, "rule": "CC-PY-001", "message": message,
+               "origin": "manual", "legacy_baseline": True, "legacy_baseline_verified": True}
+    report = write_report(repo, "f.json", "clean_code", [finding], ["ok.py"])
+    args = ["findings", "check", "run-one", str(report), "--source", "clean_code", "--project-dir", str(repo)]
+
+    first = CliRunner().invoke(main, args)
+    assert first.exit_code == 1
+    assert "bloqueantes=1" in first.output
+
+    second = CliRunner().invoke(main, args)
+    assert second.exit_code == 0, second.output
+    assert "bloqueantes=0" in second.output
+    history_path = repo / ".devkit/runs/run-one/artifacts/quality/clean_code-iterations.json"
+    history = json.loads(history_path.read_text())
+    classified = next(item for item in history["iterations"][-1]["findings"] if item["id"] == finding["id"])
+    assert classified["legacy_baseline_verified"]
+    assert classified["legacy_baseline_evidence"].startswith("legacy.py unchanged against ")
+    assert history["iterations"][-1]["evaluation"]["legacy_baseline"] == [finding["id"]]
+
+    source.write_text("def calculate(value):\n    return value + 1\n")
+    changed = CliRunner().invoke(main, args)
+    assert changed.exit_code == 1
+    assert "bloqueantes=1" in changed.output
+    history = json.loads(history_path.read_text())
+    classified = next(item for item in history["iterations"][-1]["findings"] if item["id"] == finding["id"])
+    assert not classified.get("legacy_baseline_verified")
+
+
 def test_iteration_tracks_four_findings_reducing_to_three(repo: Path) -> None:
     (repo / "svc.py").write_text("def f():\n    return 1\n")
     findings = [{"id": f"F-{index}", "severity": "HIGH", "status": "open", "file": "svc.py",

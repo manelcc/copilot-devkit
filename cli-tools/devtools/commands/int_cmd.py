@@ -35,6 +35,12 @@ def _service(root: Path) -> RunService:
     return RunService(FileStateStore(runs_root(root)), git=GitPort(root))
 
 
+def _require_single_repo(root: Path, run_id: str) -> None:
+    store = FileStateStore(runs_root(root))
+    if (store._dir(run_id) / "state.json").is_file() and store.load(run_id).repositories is not None:
+        raise PolicyViolation("un run multirrepositorio requiere los comandos `devtools multirepo` con --repo")
+
+
 def _adapters(root: Path, env: str) -> tuple[Any, Any]:
     try:
         if env_provider(root, env) == "github":
@@ -167,6 +173,10 @@ def mr_cmd(run_id: str, branch: str, target: str, title: str, description_file: 
     root = project_dir.resolve()
     started = datetime.now(timezone.utc)
     service = _service(root)
+    try:
+        _require_single_repo(root, run_id)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
     if env_provider(root, env) == "local":
         _emit("mr_recorded", True, "devtools-int-mr", _hash_of(branch, "local"), started,
               "proyecto local: sin MR/PR; la integración se verifica con git en INT.MERGE", None, evidence)
@@ -208,6 +218,8 @@ def merge_cmd(run_id: str, branch: str, target: str, approved_sha: str, user_app
     service = _service(root)
     try:
         state = service.get(run_id)
+        if state.repositories is not None:
+            raise PolicyViolation("un run multirrepositorio requiere `devtools multirepo merge --repo`")
         if state.status != "active" or state.current_state != "INT.MERGE":
             raise PolicyViolation("el merge solo se permite en un run activo situado en INT.MERGE")
         if not user_approved:
@@ -363,6 +375,7 @@ def ci_retry(run_id: str, branch: str, sha: str, env: str, project_dir: Path) ->
     service = _service(root)
     key = f"ci-retry:{sha}"
     try:
+        _require_single_repo(root, run_id)
         if service.find_action(run_id, key):
             raise PolicyViolation("ya se reintentó el pipeline de este SHA: escalar en lugar de repetir")
         ci, pipeline = _pipeline(root, env, branch, sha)
@@ -394,6 +407,7 @@ def repair_record(run_id: str, gate: str, root_cause: str, hypothesis: str, chan
                   result: str, max_cycles: int, project_dir: Path) -> None:
     root = project_dir.resolve()
     try:
+        _require_single_repo(root, run_id)
         entry = RepairJournal(_run_dir(root, run_id), max_cycles).record(
             gate=gate, root_cause=root_cause, hypothesis=hypothesis, change=change, evidence=evidence_text,
             result=result)
@@ -415,6 +429,10 @@ def repair_status(run_id: str, max_cycles: int, base: str, check_relax: bool, pr
                   evidence: bool) -> None:
     """Gate repair_verified: el último ciclo pasó, sin escalado ni relajación de calidad."""
     root = project_dir.resolve()
+    try:
+        _require_single_repo(root, run_id)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
     started = datetime.now(timezone.utc)
     status = RepairJournal(_run_dir(root, run_id), max_cycles).status()
     problems = []

@@ -8,6 +8,7 @@ from typing import Any
 from .errors import ValidationError
 
 SCHEMA_VERSION = 1
+MULTI_REPOSITORY_SCHEMA_VERSION = 2
 
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,80}$")
 HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -206,18 +207,24 @@ class RunState:
     qa_policy: dict[str, Any] | None = None
     unit_tests_policy: dict[str, Any] | None = None
     execution_mode: str | None = None
+    repositories: dict[str, dict[str, Any]] | None = None
+    multirepo_plan_hash: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if self.schema_version == SCHEMA_VERSION:
+            data.pop("repositories")
+            data.pop("multirepo_plan_hash")
+        return data
 
     @classmethod
     def from_dict(cls, data: Any) -> RunState:
         if not isinstance(data, dict):
             raise ValidationError(["el estado debe ser un objeto JSON"])
         version = data.get("schema_version")
-        if version != SCHEMA_VERSION:
+        if version not in (SCHEMA_VERSION, MULTI_REPOSITORY_SCHEMA_VERSION):
             raise ValidationError(
-                [f"schema_version {version!r} no soportada (esperada {SCHEMA_VERSION}); requiere migración"]
+                [f"schema_version {version!r} no soportada; requiere migración explícita"]
             )
         problems: list[str] = []
         run_id = data.get("run_id")
@@ -228,6 +235,36 @@ class RunState:
         for key in ("work_item_id", "branch", "current_state", "created_at", "updated_at"):
             if not isinstance(data.get(key), str):
                 problems.append(f"'{key}' obligatorio")
+        repositories = data.get("repositories")
+        if version == SCHEMA_VERSION and repositories is not None:
+            problems.append("un run de esquema 1 no puede incorporar repositorios sin migración")
+        if version == MULTI_REPOSITORY_SCHEMA_VERSION:
+            if data.get("multirepo_plan_hash") is not None and not HASH_RE.fullmatch(
+                str(data["multirepo_plan_hash"])
+            ):
+                problems.append("'multirepo_plan_hash' no tiene formato sha256")
+            if not isinstance(repositories, dict) or not repositories:
+                problems.append("'repositories' debe ser un mapa no vacío")
+            else:
+                for repo_id, repo in repositories.items():
+                    if not isinstance(repo_id, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,40}", repo_id):
+                        problems.append(f"identificador de repositorio inválido: {repo_id!r}")
+                        continue
+                    if not isinstance(repo, dict):
+                        problems.append(f"repositories.{repo_id}: debe ser un objeto")
+                        continue
+                    for key in ("root", "git_common_dir", "base_branch", "base_sha"):
+                        if not isinstance(repo.get(key), str) or not repo[key]:
+                            problems.append(f"repositories.{repo_id}.{key}: obligatorio")
+                    if repo.get("status") not in ("pending", "creating", "ready"):
+                        problems.append(f"repositories.{repo_id}.status: inválido")
+                    if (not isinstance(repo.get("protected_branches"), list)
+                            or not all(isinstance(item, str) and item for item in repo["protected_branches"])):
+                        problems.append(f"repositories.{repo_id}.protected_branches: lista de patrones obligatoria")
+                    if repo.get("status") in ("creating", "ready"):
+                        for key in ("branch", "checkout"):
+                            if not isinstance(repo.get(key), str) or not repo[key]:
+                                problems.append(f"repositories.{repo_id}.{key}: obligatorio")
         if problems:
             raise ValidationError(problems)
         known = {f for f in cls.__dataclass_fields__}

@@ -35,7 +35,12 @@ class Report:
         return [{"code": f.code, "severity": f.severity, "message": f.message} for f in self.findings]
 
 
-def reconcile(state: RunState, actions: list[dict[str, Any]], git: GitPort) -> Report:
+def reconcile(
+    state: RunState,
+    actions: list[dict[str, Any]],
+    git: GitPort,
+    expected_branch: str | None = None,
+) -> Report:
     """Compara el estado persistido con git y con las acciones externas registradas (02 §3.5)."""
     report = Report()
     add = report.findings.append
@@ -44,7 +49,7 @@ def reconcile(state: RunState, actions: list[dict[str, Any]], git: GitPort) -> R
         return report
 
     branch = git.branch()
-    if branch != state.branch:
+    if branch != (expected_branch or state.branch):
         add(Finding("branch_changed", BLOCKING,
                     f"el run es de la rama '{state.branch}' y ahora estás en '{branch or 'HEAD desacoplado'}'"))
 

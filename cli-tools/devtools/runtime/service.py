@@ -14,11 +14,13 @@ from .errors import NotFound, PolicyViolation, TransitionError, ValidationError
 from .git import GitPort
 from .models import (
     HASH_RE,
+    MULTI_REPOSITORY_SCHEMA_VERSION,
     RUN_ABORTED,
     RUN_ACTIVE,
     RUN_BLOCKED,
     RUN_COMPLETED,
     RUN_PAUSED,
+    SCHEMA_VERSION,
     TERMINAL_RUN_STATUSES,
     RunState,
     StepResult,
@@ -27,6 +29,7 @@ from .projectconfig import DEFAULT_PROTECTED_BRANCHES, ProjectSettings
 from .reconcile import BLOCKING, WARNING, Finding, Report, reconcile
 from .redact import redact, redact_json
 from .store import FileStateStore
+from .workspace import Workspace
 
 Clock = Callable[[], datetime]
 
@@ -64,8 +67,19 @@ class RunService:
             "payload": payload,
         }
 
-    def _head(self) -> str | None:
-        return self.git.head() if self.git is not None and self.git.available() else None
+    def _git_for_run(self, run_id: str) -> tuple[GitPort | None, str | None]:
+        if self.git is None:
+            return None, None
+        workspace = Workspace(self.git.cwd, run_id)
+        if workspace.exists():
+            return GitPort(workspace.path), workspace.branch
+        return self.git, None
+
+    def _head(self, run_id: str | None = None) -> str | None:
+        if run_id is not None and self.store.load(run_id).repositories is not None:
+            return None
+        git = self.git if run_id is None else self._git_for_run(run_id)[0]
+        return git.head() if git is not None and git.available() else None
 
     # -- creación ---------------------------------------------------------
 
@@ -79,6 +93,7 @@ class RunService:
         reason: str = "",
         mr: str | None = None,
         pre_branch: bool = False,
+        repositories: dict[str, dict[str, Any]] | None = None,
     ) -> RunState:
         if not settings.agent.enabled:
             raise PolicyViolation("el agente está desactivado en este proyecto (agent.enabled: false)")
@@ -90,6 +105,8 @@ class RunService:
             raise ValidationError(["rama: obligatoria"])
         if pre_branch and area != "INIT":
             raise ValidationError(["--pre-branch solo aplica al empezar en INIT"])
+        if repositories is not None and (not repositories or area != "INIT" or adopt or pre_branch or mr):
+            raise ValidationError(["un run multirrepositorio nuevo debe comenzar en INIT sin adopción"])
         if is_protected_branch(branch, settings.protected_branches) and not pre_branch:
             raise PolicyViolation(
                 f"la rama '{branch}' está protegida: el trabajo debe hacerse en una rama de feature"
@@ -99,7 +116,9 @@ class RunService:
         slug = re.sub(r"[^a-z0-9]+", "-", work_item_id.lower()).strip("-") or "run"
         run_id = f"{slug}-{self._clock().strftime('%Y%m%d')}-{secrets.token_hex(3)}"
         requirements = machine.default_requirements()
-        if settings.ui_conventions_gate:
+        if settings.ui_conventions_gate or any(
+            repo.get("ui_conventions_gate") for repo in (repositories or {}).values()
+        ):
             requirements[DEV_GATES].append(UI_CONVENTIONS_GATE)
         state = RunState(
             run_id=run_id,
@@ -109,12 +128,15 @@ class RunService:
             current_state=machine.FIRST_STATE,
             created_at=now,
             updated_at=now,
+            schema_version=MULTI_REPOSITORY_SCHEMA_VERSION if repositories is not None else SCHEMA_VERSION,
             requirements=requirements,
             approval_requirements=machine.default_approval_requirements(),
             recovery={"last_safe_checkpoint": None, "resume_hint": None},
-            head_sha=self._head(),
+            head_sha=None if repositories is not None else self._head(),
             unit_tests_policy=unitpolicy.build_snapshot(settings.unit_tests, settings.config_hash, now),
+            repositories=repositories,
         )
+        RunState.from_dict(state.to_dict())
         if adopt:
             self._adopt(state, area, reason, mr, now)
         self.store.create(state)
@@ -166,6 +188,8 @@ class RunService:
         branch = branch.strip()
 
         def change(state: RunState) -> None:
+            if state.repositories is not None:
+                raise PolicyViolation("un run multirrepositorio necesita una rama por repositorio")
             if not state.current_state.startswith("INIT."):
                 raise TransitionError(["la rama solo se asocia mientras el run está en INIT"])
             if not branch or is_protected_branch(branch, settings.protected_branches):
@@ -194,7 +218,7 @@ class RunService:
                 ):
                     raise TransitionError(["cancela o resuelve la aprobación de transición antes de cambiar el modo"])
                 kind = "dev_execution_mode_selected" if state.execution_mode is None else "dev_execution_mode_changed"
-            elif state.current_state in {"DEV.PREPARE", "DEV.IMPLEMENT"}:
+            elif state.current_state in {"DEV.PREPARE", "DEV.IMPLEMENT", "DEV.GATES"}:
                 if state.execution_mode == mode:
                     return state
                 kind = ("dev_manual_to_agent_handoff" if state.execution_mode == "manual" and mode == "auto"
@@ -226,6 +250,8 @@ class RunService:
         with self.store.lock(run_id):
             state = self.store.load(run_id)
             expected_version = state.version
+            if state.repositories is not None:
+                raise PolicyViolation("la reasociación monorepositorio no aplica a un run multirrepositorio")
             if state.status != RUN_ACTIVE or state.current_state != "INT.PUSH":
                 raise TransitionError(["la rama solo se puede reasociar en un run activo en INT.PUSH"])
             if state.branch != expected_branch:
@@ -294,12 +320,39 @@ class RunService:
                                        "crea la rama de feature con `devtools run branch`"])
             problems = gates.evaluate(state, result, self._clock())
             problems.extend(manualevidence.checkpoint_problems(self, state, result))
+            if state.repositories is not None and result.status == "passed":
+                from . import multirepo, multirepo_gates, multirepo_integration
+                from .repositories import RepositoryCoordinator
+
+                problems.extend(multirepo.plan_problems(self.store, state, result))
+                problems.extend(multirepo_gates.checkpoint_problems(self.store, state, result))
+                problems.extend(multirepo_integration.checkpoint_problems(self.store, state, result.evidence))
+                problems.extend(multirepo.qa_problems(self.store, state, result))
+                if state.current_state == "INIT.PLAN" or not state.current_state.startswith("INIT."):
+                    report = RepositoryCoordinator(self.store.root.parent.parent).reconcile(state)
+                    problems.extend(f"[{finding.code}] {finding.message}" for finding in report.blocking)
+                if state.current_state == "DEV.PREPARE":
+                    problems.extend(multirepo.unit_problems(self.store, state, require_done=False))
+                elif state.current_state.startswith(("DEV.IMPLEMENT", "DEV.GATES", "DEV.READY", "QA.", "LEARN.", "INT.")):
+                    problems.extend(multirepo.unit_problems(self.store, state, require_done=True))
             if problems:
                 self.store.append_event(
                     run_id, self._event(state, "checkpoint_rejected", status=result.status, problems=problems)
                 )
                 raise TransitionError(problems)
+            qa_snapshot = None
+            if state.repositories is not None and result.status == "failed":
+                from . import multirepo
+
+                options = machine.allowed_next(
+                    state.current_state, "failed", multirepo=result.next_state is not None,
+                )
+                if options and (result.next_state or options[0]) == machine.REWORK_TARGET:
+                    qa_snapshot = multirepo.snapshot_qa(self.store, state)
             self._apply(state, result)
+            if qa_snapshot is not None:
+                state.artifacts.append({"kind": "qa_snapshot", "uri": qa_snapshot, "state": result.state,
+                                        "checkpoint": state.checkpoints[-1]["id"]})
             state.updated_at = self._now()
             self.store.save(state, expected)
             last = state.checkpoints[-1] if state.checkpoints else None
@@ -308,6 +361,66 @@ class RunService:
                 self._event(state, "checkpoint_accepted", status=result.status, checkpoint=last,
                             run_status=state.status, redactions=redacted),
             )
+            return state
+
+    def defer_qa(self, run_id: str) -> RunState:
+        """Difiere QA sin declarar superado el step ni alterar sus resultados."""
+        with self.store.lock(run_id):
+            state = self.store.load(run_id)
+            expected_version = state.version
+            origin = state.current_state
+            if state.status != RUN_ACTIVE or origin not in machine.QA_DEFER_SOURCES:
+                raise TransitionError(["el diferimiento iniciado solo se admite en QA.EXECUTE activo"])
+            if any(a.get("status") == gates.APPROVAL_PENDING for a in state.approvals):
+                raise TransitionError(["hay aprobaciones pendientes que deben resolverse antes de diferir QA"])
+            for gate_id in state.requirements.get(origin, []):
+                if gate_id == "qa_execution":
+                    continue
+                gate = state.gates.get(gate_id, {})
+                if gate.get("status") != "passed" or gate.get("stale"):
+                    raise TransitionError([f"el gate adicional '{gate_id}' no está superado"])
+            for filename in ("raw-report.json", "execution-report.json"):
+                report_path = self.store.root / run_id / "qa" / filename
+                if report_path.exists():
+                    report = manualevidence.read_object(report_path)
+                    cases = report.get("cases")
+                    if not isinstance(cases, list) or not all(isinstance(case, dict) for case in cases):
+                        raise ValidationError([f"{filename}: lista de casos QA inválida"])
+                    if any(case.get("status") == "failed"
+                           and case.get("classification") in (None, "product_defect") for case in cases):
+                        raise TransitionError(["hay fallos QA de producto o sin clasificar: requiere triage y rework"])
+            params = machine.area_transition_hash(run_id, origin, machine.QA_SKIP_TARGET)
+            approvals = [
+                gates.find_approval(state, action, params, self._clock())
+                for action in ("area_transition", machine.QA_WAIVER_ACTION)
+            ]
+            if any(approval is None for approval in approvals):
+                raise TransitionError(["diferir QA requiere area_transition y qa_waiver vigentes para este salto"])
+            now = self._now()
+            used = []
+            for approval in approvals:
+                assert approval is not None
+                approval["status"] = gates.APPROVAL_CONSUMED
+                approval["consumed_at"] = now
+                used.append(approval["id"])
+            checkpoint_id = f"cp-{len(state.checkpoints) + 1:04d}"
+            state.checkpoints.append({
+                "id": checkpoint_id, "state": origin, "status": "deferred", "at": now,
+                "head": self._head(run_id),
+            })
+            state.recovery["qa_deferral"] = {
+                "state": origin, "target": machine.QA_SKIP_TARGET, "at": now,
+                "reason": approvals[1]["reason"], "approvals": used,
+            }
+            state.recovery["last_safe_checkpoint"] = checkpoint_id
+            state.current_state = machine.QA_SKIP_TARGET
+            state.attempt = 0
+            state.updated_at = now
+            self.store.save(state, expected_version)
+            self.store.append_event(run_id, self._event(
+                state, "qa_deferred", origin=origin, target=state.current_state,
+                checkpoint=checkpoint_id, approvals=used, reason=approvals[1]["reason"],
+            ))
             return state
 
     def record_backlog_transition(
@@ -471,7 +584,7 @@ class RunService:
         now = self._now()
         origin = state.current_state
         checkpoint_id = f"cp-{len(state.checkpoints) + 1:04d}"
-        head = self._head()
+        head = self._head(state.run_id)
         state.checkpoints.append(
             {"id": checkpoint_id, "state": origin, "status": result.status, "at": now, "head": head}
         )
@@ -528,7 +641,9 @@ class RunService:
         state.blockers.append(blocker)
 
     def _apply_failure(self, state: RunState, result: StepResult, origin: str, now: str) -> None:
-        options = machine.allowed_next(origin, "failed")
+        options = machine.allowed_next(
+            origin, "failed", multirepo=state.repositories is not None and result.next_state is not None,
+        )
         if options:
             target = result.next_state or options[0]
             loops = state.loops.get(target, 0)
@@ -539,8 +654,19 @@ class RunService:
             state.loops[target] = loops + 1
             state.current_state = target
             state.attempt = 0
-            if origin in machine.REWORK_SOURCES and target == machine.REWORK_TARGET:
-                self._invalidate_dev_gates(state, result.summary)
+            if origin in (*machine.REWORK_SOURCES, *machine.LEARN_REWORK_SOURCES) and target == machine.REWORK_TARGET:
+                self._invalidate_dev_gates(state, result.summary, "LEARN" if origin.startswith("LEARN.") else "QA")
+                if state.repositories is not None and origin in machine.LEARN_REWORK_SOURCES:
+                    stale = [gate for gate, info in state.gates.items() if str(info.get("state", "")).startswith("LEARN.")]
+                    for gate in stale:
+                        state.gates[gate]["stale"] = True
+                    state.stale_gates = sorted(set(state.stale_gates) | set(stale))
+                    for approval in state.approvals:
+                        if approval.get("state") == origin and approval.get("status") in (
+                            gates.APPROVAL_PENDING, gates.APPROVAL_GRANTED,
+                        ):
+                            approval.update({"status": gates.APPROVAL_EXPIRED, "expired_at": now,
+                                             "expiry_reason": "rework"})
             return
         state.attempt += 1
         if state.attempt >= state.max_attempts:
@@ -548,15 +674,19 @@ class RunService:
                         f"se alcanzó el máximo de {state.max_attempts} intentos en {origin}")
 
     @staticmethod
-    def _invalidate_dev_gates(state: RunState, reason: str) -> None:
+    def _invalidate_dev_gates(state: RunState, reason: str, source: str = "QA") -> None:
         """Los gates de DEV dejan de valer tras el fix: hay que repetirlos antes de volver a QA."""
-        stale = sorted(g for g, info in state.gates.items() if str(info.get("state", "")).startswith("DEV."))
+        stale = sorted(
+            gate for gate, info in state.gates.items()
+            if str(info.get("state", "")).startswith("DEV.")
+            and (state.repositories is None or info.get("state") != "DEV.PREPARE")
+        )
         for gate_id in stale:
             state.gates[gate_id]["stale"] = True
         state.stale_gates = sorted(set(state.stale_gates) | set(stale))
         current = state.requirements.get(DEV_GATES, [])
         state.requirements[DEV_GATES] = list(dict.fromkeys([*current, *machine.DEFAULT_REQUIREMENTS[DEV_GATES]]))
-        state.pending_items = [f"corregir en DEV los defectos hallados en QA: {reason}", *state.pending_items]
+        state.pending_items = [f"corregir en DEV los defectos hallados en {source}: {reason}", *state.pending_items]
 
     @staticmethod
     def _block(state: RunState, origin: str, now: str, code: str, description: str) -> None:
@@ -600,16 +730,28 @@ class RunService:
             return state
 
     def _reconcile(self, run_id: str, state: RunState) -> Report:
-        if self.git is None:
+        if state.repositories is not None:
+            from .repositories import RepositoryCoordinator
+
+            return RepositoryCoordinator(self.store.root.parent.parent).reconcile(state)
+        git, expected_branch = self._git_for_run(run_id)
+        if git is None:
             return Report([Finding("git_unavailable", "info", "sin acceso a git: no se puede reconciliar")])
-        return reconcile(state, self.store.read_actions(run_id), self.git)
+        report = reconcile(state, self.store.read_actions(run_id), git, expected_branch)
+        if expected_branch and self.git is not None and not self.git.branch_exists(state.branch):
+            report.findings.append(Finding(
+                "feature_branch_missing",
+                BLOCKING,
+                f"la rama asociada al run '{state.branch}' ya no existe en local",
+            ))
+        return report
 
     def reconcile_run(self, run_id: str) -> Report:
         """Informe de solo lectura: qué diferencias hay entre el estado y el repositorio."""
         return self._reconcile(run_id, self.store.load(run_id))
 
     def _apply_reconciliation(self, state: RunState, report: Report) -> None:
-        head = self._head()
+        head = self._head(state.run_id)
         if head and (report.has("unrecorded_commits") or report.has("head_advanced_by_recorded_actions")):
             state.head_sha = head
         if not report.has("unrecorded_commits"):
@@ -815,6 +957,8 @@ class RunService:
 
         with self.store.lock(run_id):
             state = self.store.load(run_id)
+            if state.repositories is not None:
+                raise PolicyViolation("la atestación manual multirrepositorio no está soportada; pausa y escala")
             expected = state.version
             report = manualevidence.read_object(report_path)
             manualevidence.validate(report, report_path.parent, state, cwd, plan, kind, case_id)
@@ -935,6 +1079,7 @@ class RunService:
             "last_reconciliation": state.recovery.get("last_reconciliation", []),
             "unit_tests_policy": unitpolicy.effective(state),
             "artifacts": list(state.artifacts),
+            **({"repositories": state.repositories} if state.repositories is not None else {}),
         }
 
     def next_info(self, run_id: str) -> dict[str, Any]:
@@ -948,7 +1093,7 @@ class RunService:
             "required_approvals": list(machine.approvals_required(current, state.approval_requirements)),
             "allowed_next": {
                 "passed": list(machine.allowed_next(current, "passed")),
-                "failed": list(machine.allowed_next(current, "failed")),
+                "failed": list(machine.allowed_next(current, "failed", multirepo=state.repositories is not None)),
             },
             "max_attempts": state.max_attempts,
             "attempt": state.attempt,

@@ -36,6 +36,9 @@ class GitPort:
     def branch(self) -> str | None:
         return self._out("symbolic-ref", "--short", "-q", "HEAD")
 
+    def branch_exists(self, name: str) -> bool:
+        return bool(name) and self._ok("show-ref", "--verify", "--quiet", f"refs/heads/{name}")
+
     def is_dirty(self) -> bool:
         # El estado del propio runtime (.devkit/) no cuenta como cambio de trabajo.
         return bool(self._out("status", "--porcelain", "--", ".", ":(exclude).devkit"))

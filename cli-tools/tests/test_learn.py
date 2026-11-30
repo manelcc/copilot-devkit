@@ -81,6 +81,7 @@ def cand(**over):
 def test_no_candidates_is_valid_and_files_must_be_in_the_diff():
     assert learn.validate_candidates([], []) == []
     assert any("no está en el diff" in p for p in learn.validate_candidates([cand()], ["otro.kt"]))
+    assert learn.validate_candidates([cand(files=[{"path": "app/Retry.kt"}])], ["app/Retry.kt"])
     assert learn.validate_candidates([cand()], ["app/Retry.kt"]) == []
 
 
@@ -106,6 +107,8 @@ def test_skill_needs_reuse_confidence_prefix_and_no_duplicate():
     assert any("umbral" in p for p in low)
     assert any("reuse_evidence" in p for p in learn.validate_classification(
         [skill_item(reuse_evidence=[])], [cand()], set()))
+    assert any("reuse_evidence" in p for p in learn.validate_classification(
+        [skill_item(reuse_evidence=42)], [cand()], set()))
     assert any("prefijo" in p for p in learn.validate_classification(
         [skill_item(target="retry-backoff")], [cand()], set()))
     assert any("ya existe" in p for p in learn.validate_classification(

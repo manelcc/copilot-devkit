@@ -125,7 +125,7 @@ def _check_passed(state: RunState, result: StepResult, now: datetime) -> list[st
         evidence = by_gate.get(gate_id)
         if evidence is None:
             problems.append(f"falta la evidencia del gate '{gate_id}'")
-        elif gate_id == unitpolicy.GATE_ID:
+        elif gate_id == unitpolicy.GATE_ID and state.repositories is None:
             problems.extend(unitpolicy.status_problems(state, evidence))
         elif evidence.status != "passed":
             problems.append(f"el gate '{gate_id}' no está superado")
@@ -165,7 +165,9 @@ def _check_approvals(state: RunState, result: StepResult, now: datetime) -> list
 
 
 def _check_next_state(state: RunState, result: StepResult, outcome: str, required: bool) -> list[str]:
-    allowed = machine.allowed_next(state.current_state, outcome)
+    allowed = machine.allowed_next(
+        state.current_state, outcome, multirepo=state.repositories is not None and result.next_state is not None,
+    )
     if result.next_state is None:
         if required and len(allowed) != 1 and state.current_state not in machine.DEFAULT_NEXT:
             return [f"next_state obligatorio: opciones {list(allowed)}"]

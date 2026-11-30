@@ -22,6 +22,7 @@ from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.units import UnitStore
 from devtools.runtime.workitem import GitLabConfig, WorkItemUnavailable
+from devtools.runtime.workspace import diff_hash
 
 TOKEN = "glpat-" + "x" * 24
 
@@ -120,6 +121,343 @@ def test_plan_commits_expands_directories_and_globs(env: dict[str, Any]) -> None
     plan = scm_git.plan_commits(repo, units)
     assert plan["unexpected"] == []
     assert plan["groups"][0]["files"] == ["src/main/kotlin/A.kt", "src/main/kotlin/EnvB.kt"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "  nombre con espacios  ",
+        "acción ñ.txt",
+        "nombre\tcon tabulador.txt",
+        "nombre\ncon salto\n.txt",
+        "retorno\rcarro.txt",
+        "carpeta con espacio/archivo\nñ.txt",
+        '  comillas " y -> flecha.txt  ',
+        "literal[1].txt",
+        ":(literal) prefijo.txt",
+    ],
+)
+def test_plan_and_commit_keep_untracked_git_names(env: dict[str, Any], name: str) -> None:
+    repo = env["repo"]
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("contenido\n", encoding="utf-8")
+    plan = scm_git.plan_commits(repo, [{"id": "u1", "files": [name]}])
+
+    assert plan["unexpected"] == []
+    assert plan["groups"][0]["files"] == [name]
+    result = scm_git.commit_group(repo, plan["groups"][0], "git names")
+
+    assert result["diff_hash"].startswith("sha256:")
+    assert git(repo, "show", f"HEAD:{name}") == "contenido\n"
+    assert git(repo, "status", "--porcelain=v1", "-z", "-uall") == ""
+
+
+def test_plan_and_commit_staged_rename_with_git_names(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    old = "origen\tñ -> nombre.txt"
+    new = 'destino\n"acción -> final".txt'
+    (repo / old).write_text("contenido renombrado\n")
+    git(repo, "add", "--", old)
+    git(repo, "commit", "-q", "-m", "archivo original")
+    git(repo, "config", "status.renames", "false")
+    git(repo, "config", "core.quotepath", "false")
+    git(repo, "mv", "--", old, new)
+    plan = scm_git.plan_commits(repo, [{"id": "u1", "files": [new]}])
+
+    assert plan["unexpected"] == []
+    assert plan["groups"][0]["files"] == sorted([old, new])
+    result = scm_git.commit_group(repo, plan["groups"][0], "renombrar")
+
+    assert git(repo, "show", f"HEAD:{new}") == "contenido renombrado\n"
+    assert result["diff_hash"] == diff_hash(repo, "HEAD~1", [old, new])
+    assert result["diff_hash"] != diff_hash(repo, "HEAD~1", [new])
+    tree = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"], cwd=repo, check=True, capture_output=True
+    ).stdout.split(b"\0")
+    assert old.encode() not in tree
+    assert git(repo, "status", "--porcelain=v1", "-z", "-uall") == ""
+
+
+def test_staged_rename_split_between_units_is_blocked(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    old, new = "origen\nñ.txt", "destino\tñ.txt"
+    (repo / old).write_text("contenido\n")
+    git(repo, "add", "--", old)
+    git(repo, "commit", "-q", "-m", "original")
+    git(repo, "mv", "--", old, new)
+    plan = scm_git.plan_commits(repo, [
+        {"id": "u1", "files": [old]}, {"id": "u2", "files": [new]},
+    ])
+    assert plan["unexpected"] == []
+    assert [group["files"] for group in plan["groups"]] == [[old], [new]]
+    before = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"],
+        cwd=repo, check=True, capture_output=True,
+    ).stdout
+    head = git(repo, "rev-parse", "HEAD")
+
+    for group in plan["groups"]:
+        with pytest.raises(PolicyViolation):
+            scm_git.commit_group(repo, group, "no mezclar unidades")
+
+    after = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"],
+        cwd=repo, check=True, capture_output=True,
+    ).stdout
+    assert after == before
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert (repo / new).read_text() == "contenido\n"
+
+
+def test_staged_rename_with_recreated_source_requires_explicit_scope(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    old, new = "origen\nñ.txt", "destino\tñ.txt"
+    (repo / old).write_text("contenido\n")
+    git(repo, "add", "--", old)
+    git(repo, "commit", "-q", "-m", "original")
+    git(repo, "mv", "--", old, new)
+    (repo / old).write_text("recreado\n")
+
+    plan = scm_git.plan_commits(repo, [{"id": "u1", "files": [new]}])
+
+    assert plan["groups"][0]["files"] == [new]
+    assert plan["unexpected"] == [old]
+    with pytest.raises(PolicyViolation):
+        scm_git.commit_group(repo, plan["groups"][0], "no mezclar")
+    assert (repo / old).read_text() == "recreado\n"
+    assert git(repo, "show", f":{new}") == "contenido\n"
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_plan_and_commit_modified_tracked_git_name(env: dict[str, Any], staged: bool) -> None:
+    repo = env["repo"]
+    name = "archivo\tcon ñ y\nsalto.txt"
+    (repo / name).write_text("original\n")
+    git(repo, "add", "--", name)
+    git(repo, "commit", "-q", "-m", "original")
+    (repo / name).write_text("modificado\n")
+    if staged:
+        git(repo, "add", "--", name)
+
+    plan = scm_git.plan_commits(repo, [{"id": "u1", "files": [name]}])
+    assert plan["unexpected"] == []
+    assert plan["groups"][0]["files"] == [name]
+    scm_git.commit_group(repo, plan["groups"][0], "modificar")
+
+    assert git(repo, "show", f"HEAD:{name}") == "modificado\n"
+    assert git(repo, "status", "--porcelain=v1", "-z", "-uall") == ""
+
+
+def test_plan_and_commit_unstaged_rename_and_staged_deletion(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    old, new = "viejo\tñ.txt", "nuevo\nnombre.txt"
+    deleted = "eliminado\narchivo.txt"
+    for name in (old, deleted):
+        (repo / name).write_text(name, encoding="utf-8")
+    git(repo, "add", "--", old, deleted)
+    git(repo, "commit", "-q", "-m", "archivos originales")
+    (repo / old).rename(repo / new)
+    (repo / deleted).unlink()
+    git(repo, "add", "--", deleted)
+    plan = scm_git.plan_commits(repo, [{"id": "u1", "files": [old, new, deleted]}])
+
+    assert plan["unexpected"] == []
+    assert set(plan["groups"][0]["files"]) == {old, new, deleted}
+    scm_git.commit_group(repo, plan["groups"][0], "renombrar y eliminar")
+
+    assert git(repo, "show", f"HEAD:{new}") == old
+    tree = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"], cwd=repo, check=True, capture_output=True
+    ).stdout.split(b"\0")
+    assert old.encode() not in tree and deleted.encode() not in tree
+    assert git(repo, "status", "--porcelain=v1", "-z", "-uall") == ""
+
+
+def test_commit_group_preserves_other_staged_changes(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    first, second = "primer archivo\nñ.txt", "segundo archivo\tñ.txt"
+    (repo / first).write_text("primero\n")
+    (repo / second).write_text("segundo\n")
+    git(repo, "add", "--", second)
+    plan = scm_git.plan_commits(repo, [
+        {"id": "u1", "files": [first]}, {"id": "u2", "files": [second]},
+    ])
+    assert plan["unexpected"] == []
+    assert [group["files"] for group in plan["groups"]] == [[first], [second]]
+    head = git(repo, "rev-parse", "HEAD")
+
+    with pytest.raises(PolicyViolation, match="staged|índice|index"):
+        scm_git.commit_group(repo, plan["groups"][0], "primero")
+    staged = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "-z"], cwd=repo, check=True, capture_output=True
+    ).stdout.split(b"\0")
+    assert staged == [second.encode(), b""]
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert (repo / first).read_text() == "primero\n"
+    assert (repo / second).read_text() == "segundo\n"
+
+    scm_git.commit_group(repo, plan["groups"][1], "segundo")
+    scm_git.commit_group(repo, plan["groups"][0], "primero")
+    assert git(repo, "show", f"HEAD:{second}") == "segundo\n"
+    assert git(repo, "status", "--porcelain=v1", "-z", "-uall") == ""
+
+
+def test_commit_group_uses_literal_git_pathspecs(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    selected, unrelated = "nombre[1]\nñ.txt", "nombre1\nñ.txt"
+    (repo / selected).write_text("seleccionado\n")
+    (repo / unrelated).write_text("ajeno\n")
+    plan = scm_git.plan_commits(repo, [{"id": "u1", "files": [selected]}])
+    assert plan["groups"][0]["files"] == [selected]
+    assert plan["unexpected"] == [unrelated]
+
+    scm_git.commit_group(repo, plan["groups"][0], "ruta literal")
+
+    assert git(repo, "show", f"HEAD:{selected}") == "seleccionado\n"
+    assert (repo / unrelated).read_text() == "ajeno\n"
+    status = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "-uall"], cwd=repo, check=True, capture_output=True
+    ).stdout
+    assert status == b"?? " + unrelated.encode() + b"\0"
+
+
+def test_foreign_staged_filename_matching_glob_is_blocked(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    selected, unrelated = "nombre[1]\nñ.txt", "nombre1\nñ.txt"
+    (repo / selected).write_text("seleccionado\n")
+    (repo / unrelated).write_text("ajeno\n")
+    git(repo, "add", "--", unrelated)
+    before = git(repo, "rev-parse", "HEAD")
+
+    with pytest.raises(PolicyViolation, match="índice"):
+        scm_git.commit_group(repo, {"files": [selected]}, "ruta literal")
+
+    staged = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "-z"], cwd=repo, check=True, capture_output=True
+    ).stdout
+    assert staged == unrelated.encode() + b"\0"
+    assert (repo / selected).read_text() == "seleccionado\n"
+    assert (repo / unrelated).read_text() == "ajeno\n"
+    assert git(repo, "rev-parse", "HEAD") == before
+
+
+def test_staged_file_inside_replaced_directory_is_not_in_file_group(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    (repo / "reemplazado").mkdir()
+    (repo / "reemplazado/ajeno.txt").write_text("ajeno\n")
+    git(repo, "add", "--", "reemplazado/ajeno.txt")
+    git(repo, "commit", "-q", "-m", "directorio")
+    git(repo, "rm", "-q", "--", "reemplazado/ajeno.txt")
+    (repo / "reemplazado").write_text("archivo nuevo\n")
+    before = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "-z"], cwd=repo, check=True, capture_output=True
+    ).stdout
+
+    with pytest.raises(PolicyViolation, match="índice"):
+        scm_git.commit_group(repo, {"files": ["reemplazado"]}, "reemplazo")
+
+    after = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "-z"], cwd=repo, check=True, capture_output=True
+    ).stdout
+    assert after == before == b"reemplazado/ajeno.txt\0"
+    assert (repo / "reemplazado").read_text() == "archivo nuevo\n"
+
+
+def test_plan_does_not_match_glob_when_literal_filename_exists(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    literal, unrelated = "nombre[1]\nñ.txt", "nombre1\nñ.txt"
+    (repo / literal).write_text("literal\n")
+    git(repo, "--literal-pathspecs", "add", "--", literal)
+    git(repo, "commit", "-q", "-m", "literal")
+    (repo / unrelated).write_text("ajeno\n")
+
+    plan = scm_git.plan_commits(repo, [{"id": "u1", "files": [literal]}])
+
+    assert plan["groups"] == []
+    assert plan["unexpected"] == [unrelated]
+
+
+def test_commit_group_accepts_repository_subdirectory(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    directory = repo / "carpeta ñ"
+    directory.mkdir()
+    name = "carpeta ñ/archivo\nnuevo.txt"
+    (repo / name).write_text("contenido\n")
+    plan = scm_git.plan_commits(directory, [{"id": "u1", "files": [name]}])
+
+    assert plan["unexpected"] == []
+    scm_git.commit_group(directory, plan["groups"][0], "subdirectorio")
+
+    assert git(repo, "show", f"HEAD:{name}") == "contenido\n"
+
+
+def test_commit_rename_checks_source_quality_config(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    old, new = ".github/workflows/calidad\nñ.yml", "archivo\nnuevo.yml"
+    (repo / old).parent.mkdir(parents=True)
+    (repo / old).write_text("job: 1\n")
+    git(repo, "add", "--", old)
+    git(repo, "commit", "-q", "-m", "quality")
+    git(repo, "mv", "--", old, new)
+    group = scm_git.plan_commits(repo, [{"id": "u1", "files": [new]}])["groups"][0]
+    before = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"],
+        cwd=repo, check=True, capture_output=True,
+    ).stdout
+
+    with pytest.raises(PolicyViolation, match="quality_or_ci_config"):
+        scm_git.commit_group(repo, group, "renombrar configuración")
+
+    after = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"],
+        cwd=repo, check=True, capture_output=True,
+    ).stdout
+    assert after == before
+    assert (repo / new).read_text() == "job: 1\n"
+
+
+def test_commit_group_does_not_discard_staged_file_deleted_in_worktree(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    name = "solo en índice\narchivo.txt"
+    (repo / name).write_text("contenido preparado\n")
+    git(repo, "add", "--", name)
+    (repo / name).unlink()
+    group = scm_git.plan_commits(repo, [{"id": "u1", "files": [name]}])["groups"][0]
+    before = git(repo, "show", f":{name}")
+
+    with pytest.raises(PolicyViolation):
+        scm_git.commit_group(repo, group, "no descartar")
+
+    assert git(repo, "show", f":{name}") == before
+
+
+def test_commit_group_does_not_resolve_conflicts_implicitly(env: dict[str, Any]) -> None:
+    repo = env["repo"]
+    name = "conflicto\nñ.txt"
+    (repo / name).write_text("base\n")
+    git(repo, "add", "--", name)
+    git(repo, "commit", "-q", "-m", "base")
+    git(repo, "checkout", "-q", "-b", "otra-rama")
+    (repo / name).write_text("otro\n")
+    git(repo, "commit", "-qam", "otro")
+    git(repo, "checkout", "-q", "feature/us-1")
+    (repo / name).write_text("nuestro\n")
+    git(repo, "commit", "-qam", "nuestro")
+    merge = subprocess.run(
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "merge", "otra-rama"],
+        cwd=repo, capture_output=True, check=False,
+    )
+    assert merge.returncode != 0
+    before = subprocess.run(["git", "ls-files", "-u", "-z"], cwd=repo, check=True, capture_output=True).stdout
+    assert before
+    group = scm_git.plan_commits(repo, [{"id": "u1", "files": [name]}])["groups"][0]
+
+    with pytest.raises(PolicyViolation, match="conflicto"):
+        scm_git.commit_group(repo, group, "no resolver")
+
+    after = subprocess.run(["git", "ls-files", "-u", "-z"], cwd=repo, check=True, capture_output=True).stdout
+    assert after == before
 
 
 def test_gradle_wrapper_is_the_only_allowed_binary(env: dict[str, Any]) -> None:

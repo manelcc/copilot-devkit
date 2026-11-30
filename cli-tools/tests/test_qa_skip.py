@@ -1,14 +1,18 @@
 from __future__ import annotations
 
-import pytest
+import json
 
+import pytest
+from click.testing import CliRunner
+
+from devtools.cli import main
 from devtools.runtime import machine
 from devtools.runtime.errors import TransitionError
 from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 
-from .helpers import approve, result, walk_to
+from .helpers import HASH, approve, result, walk_to
 
 
 @pytest.fixture
@@ -79,3 +83,74 @@ def test_waiver_is_not_needed_when_plan_has_no_automatable_cards(svc, at_dev_rea
     payload, params = _skip(at_dev_ready)
     approve(svc, at_dev_ready, "area_transition", params)
     assert svc.checkpoint(at_dev_ready, payload).current_state == "LEARN.HARVEST"
+
+
+@pytest.fixture
+def at_qa_execute(svc: RunService) -> str:
+    run_id = svc.start("US-2", "feature/x", ProjectSettings()).run_id
+    walk_to(svc, run_id, "QA.EXECUTE")
+    return run_id
+
+
+def test_started_qa_deferral_requires_both_approvals_and_preserves_pending(svc, at_qa_execute):
+    params = machine.area_transition_hash(at_qa_execute, "QA.EXECUTE", machine.QA_SKIP_TARGET)
+    with pytest.raises(TransitionError, match="area_transition y qa_waiver"):
+        svc.defer_qa(at_qa_execute)
+    approve(svc, at_qa_execute, "area_transition", params)
+    with pytest.raises(TransitionError, match="area_transition y qa_waiver"):
+        svc.defer_qa(at_qa_execute)
+    approve(svc, at_qa_execute, "qa_waiver", params)
+    before = svc.get(at_qa_execute)
+    state = svc.defer_qa(at_qa_execute)
+    assert state.current_state == "LEARN.HARVEST"
+    assert state.checkpoints[-1]["status"] == "deferred"
+    assert state.pending_items == before.pending_items
+    assert state.gates == before.gates
+    assert not any(step["id"] == "QA.EXECUTE" for step in state.completed_steps)
+    assert {a["status"] for a in state.approvals if a["state"] == "QA.EXECUTE"} == {"consumed"}
+
+
+def test_started_qa_deferral_refuses_unclassified_failure(svc, store, at_qa_execute):
+    params = machine.area_transition_hash(at_qa_execute, "QA.EXECUTE", machine.QA_SKIP_TARGET)
+    approve(svc, at_qa_execute, "area_transition", params)
+    approve(svc, at_qa_execute, "qa_waiver", params)
+    qdir = store.root / at_qa_execute / "qa"
+    qdir.mkdir()
+    (qdir / "raw-report.json").write_text(json.dumps({"cases": [{"status": "failed"}]}))
+    with pytest.raises(TransitionError, match="triage"):
+        svc.defer_qa(at_qa_execute)
+    assert svc.get(at_qa_execute).current_state == "QA.EXECUTE"
+
+
+def test_started_qa_deferral_cannot_reuse_wrong_target_approval(svc, at_qa_execute):
+    correct = machine.area_transition_hash(at_qa_execute, "QA.EXECUTE", machine.QA_SKIP_TARGET)
+    approve(svc, at_qa_execute, "area_transition", correct)
+    approve(svc, at_qa_execute, "qa_waiver", HASH)
+    with pytest.raises(TransitionError, match="qa_waiver"):
+        svc.defer_qa(at_qa_execute)
+
+
+def test_started_qa_deferral_does_not_skip_other_required_gates(svc, store, at_qa_execute):
+    state = svc.get(at_qa_execute)
+    state.requirements["QA.EXECUTE"] = ["qa_execution", "security_review"]
+    store.save(state, state.version)
+    with pytest.raises(TransitionError, match="security_review"):
+        svc.defer_qa(at_qa_execute)
+
+
+def test_cli_requests_both_approvals_for_started_qa(svc, store, at_qa_execute):
+    project_dir = store.root.parent.parent
+    runner = CliRunner()
+    response = runner.invoke(main, [
+        "run", "--project-dir", str(project_dir), "request-area-approval", at_qa_execute,
+        "--skip-qa", "--reason", "diferir QA", "--json",
+    ])
+    assert response.exit_code == 0, response.output
+    request = json.loads(response.output)
+    assert request["qa_waiver"]["action"] == "qa_waiver"
+    assert set(request["approval_params"]) == {"area_transition", "qa_waiver"}
+    for approval in (request, request["qa_waiver"]):
+        svc.decide_approval(at_qa_execute, approval["id"], True, {"user": "tester"})
+    response = runner.invoke(main, ["run", "--project-dir", str(project_dir), "defer-qa", at_qa_execute, "--json"])
+    assert response.exit_code == 0, response.output
+    assert json.loads(response.output)["qa"] == "deferred"

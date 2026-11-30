@@ -48,6 +48,20 @@ Las fichas QA se diseñan durante INIT. Para planes compatibles que no contienen
 plan de pruebas enumera únicamente los `tests` y `smoke` declarados y advierte que no hay fichas
 detalladas ni evidencia de ejecución; no se modifica la política de QA.
 
+### 2.2 Entorno de la guía manual
+
+El especialista de INIT registra en `tutorial_overview.environments` los módulos iOS afectados,
+sus perfiles detectados y el IDE. La elección predeterminada es Xcode; una preferencia expresa por
+otro IDE se conserva en el plan y prevalece para ese módulo. La guía describe la creación y
+comprobación de archivos desde el IDE elegido, sin pedir como acciones de Xcode la edición manual de
+las referencias que genera. Un `tutorial_appendices` opcional puede documentar alternativas
+verificadas al final. Entornos y apéndices forman parte del JSON y su hash de aprobación.
+
+El validador detecta algunos fragmentos explícitos de registros PBX en el recorrido Xcode, pero no sustituye
+la revisión de todas las instrucciones ni verifica que el código funcione. Los planes v3 anteriores
+sin entornos conservan su comportamiento; para modificar una guía aprobada se prepara una revisión
+nueva y se solicita otra aprobación.
+
 ## 3. Descubrimiento mobile (DISCOVER)
 
 - Android: Gradle, version catalogs, módulos, Compose vs Views (reglas del orquestador Android existente), DI, navegación, lint, Detekt/Ktlint/Spotless, tests unitarios e instrumentados.

@@ -371,6 +371,11 @@ def plan_request_approval(project_dir: Path, run_id: str, plan_file: Path, work_
     root = project_dir.resolve()
     service = RunService(FileStateStore(runs_root(root)), git=GitPort(root))
     try:
+        state = service.get(run_id)
+        if state.repositories is not None:
+            from devtools.runtime.multirepo import save_plan
+
+            save_plan(service.store, run_id, plan_data)
         approval = service.request_approval(run_id, "plan_approval", plan_hash(plan_data),
                                             f"Plan de la US {item.get('id')}: {item.get('title', '')}", ttl_hours)
         service.set_qa_policy(run_id, {**qa_policy(plan_data), "plan_hash": plan_hash(plan_data)})

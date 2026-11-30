@@ -202,6 +202,26 @@ Guías: [uso diario](agentic-architecture/14-guia-uso-diario.md) · [troubleshoo
 Transversales: `devtools run metrics|trace|events|event|prune` (retención: ADR-002), `devtools eval run`, `devtools policy`, `devtools secrets scan`, `devtools repo audit`.
 Migración y reversión: `devtools config migrate [--write]` genera `project.yaml` desde `.github/devkit-project.config.md`; `devtools config set-mode legacy` vuelve al ciclo por chat sin perder configuración. Diseño: `docs/agentic-architecture/`.
 
+#### Orden de candidatas del backlog
+
+En `.devkit/project.yaml` se pueden activar independientemente estas opciones:
+
+```yaml
+backlog:
+  candidate_order: priority
+  exclude_gates: true
+```
+
+- Sin opciones, `candidate_order: in_progress_first` conserva el comportamiento anterior: solo la primera página de cada estado, IN-PROGRESS en el orden recibido y después BACKLOG por prioridad, rango e IID.
+- `priority` reúne IN-PROGRESS y BACKLOG y los ordena juntos por la label numérica `priority/pN` (convención `p0..p3`, sin distinguir mayúsculas), el sufijo numérico de `Rank: Pn.0000` y el IID numérico. Sin label de prioridad, la candidata va después de las priorizadas; sin rango, después de las que tienen rango de su misma prioridad. El límite se aplica al final.
+- En `priority`, se rechaza con el IID cualquier candidata con varias labels `priority/` o con prefijo `Pn` de `Rank` distinto al de su label numérica. Se comprueban todas las candidatas antes de aplicar el límite; los gates excluidos no participan en esta validación. Si una issue aparece en ambas consultas de estado, también se informa de su IID y se pide repetir o revisar sus labels.
+- `exclude_gates: true` excluye de las candidatas las issues con label `kind/gate`, sin exigir `kind/us`. No modifica ni elimina las issues del proveedor. El valor predeterminado es `false`.
+- Con `candidate_order: priority` o `exclude_gates: true` se consultan todas las páginas de ambos estados hasta una página vacía, incluso si una página es corta. Si falla una página, se repite, devuelve issues ya vistas, elementos que no son objetos o IIDs no numéricos positivos, se informa del error con la página sin devolver una lista parcial. Los IIDs admiten enteros o cadenas ASCII de dígitos decimales positivos. Las consultas no forman una instantánea: si el backlog cambia durante la lectura, conviene repetirla.
+
+El orden no verifica dependencias, decisiones ni gates, y no acredita que una US sea ejecutable. Una dependencia en TESTING aún no está DONE; `relates_to` por sí solo no demuestra un bloqueo. Antes de recomendar una US como ejecutable hay que comprobar esas condiciones con evidencia fiable o indicar que su elegibilidad no está verificada.
+
+El campo JSON legado `rank: 9999` representa tanto un rango ausente como `Pn.9999`, por lo que la salida de texto tampoco muestra este último. La ordenación `priority` sí distingue ambos al leer la descripción.
+
 ### Instrucción de Copilot
 
 | Fichero | Alcance |

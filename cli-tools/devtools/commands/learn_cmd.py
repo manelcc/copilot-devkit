@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import click
-import yaml
 
 from devtools.commands.dev_cmd import _base, _emit, _run_dir, _workdir
 from devtools.commands.init_cmd import _evidence_option, _project_option
@@ -23,15 +22,7 @@ _base_option = click.option("--base", default=None, help="Rama o SHA base del di
 
 
 def _min_confidence(root: Path, override: float | None) -> float:
-    if override is not None:
-        return override
-    path = root / ".devkit" / "project.yaml"
-    if path.is_file():
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        value = (data.get("knowledge") or {}).get("min_confidence") if isinstance(data, dict) else None
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
-            return float(value)
-    return learn.MIN_CONFIDENCE
+    return learn.min_confidence(root, override)
 
 
 def _kdir(root: Path, run_id: str) -> Path:

@@ -41,6 +41,7 @@ futuros agentes puedan reutilizar, a nivel de proyecto o de plataforma. Modo run
 
 1. Run activo en `LEARN.*`, worktree con el diff final y plan aprobado (impacto documental).
 2. Fuente documental de `documentation` en `.devkit/project.yaml` accesible; si es obligatoria y no lo está, bloquea y pide resolución.
+3. Si el run contiene `repositories`, sigue exclusivamente la sección multirrepo de `devkit-run-learning`: un conjunto de candidatos, clasificación, parches y borradores por repo y un agregado por gate. Las instrucciones de instalación y promoción automáticas de abajo son solo monorrepo; en multirrepo conserva los borradores y respeta las limitaciones de la skill.
 
 ## Skills consumidas
 
@@ -51,7 +52,7 @@ futuros agentes puedan reutilizar, a nivel de proyecto o de plataforma. Modo run
 
 - Lee el índice y las páginas relevantes de `documentation` antes de decidir qué actualizar; no sustituyas una fuente obligatoria por suposiciones.
 - Una skill solo si hay reutilización probada (`reuse_evidence`), confianza sobre el umbral y sin duplicar una existente (extiéndela con `action: extend`). Ante la duda, clasifica `none` con motivo.
-- **Ejecuta lo que clasificas.** No te limites a listar candidatos: cada `doc-update`/`new-doc`/`adr` se edita en el worktree y cada `project-skill` se redacta, valida (`skills-check`) e instala con `devtools learn skills-install`. No pidas permiso para esto: la revisión humana es el MR. LEARN no pasa a `LEARN.READY` con candidatos clasificados sin realizar; si no vale la pena realizarlos, reclasifica a `none` con motivo.
+- **Ejecuta lo que clasificas.** No te limites a listar candidatos: cada `doc-update`/`new-doc`/`adr` debe estar en el diff y cada `project-skill` redactada, validada e instalada. En monorrepo usa `devtools learn skills-install`; en multirrepo debe estar previamente planificada y validada en DEV/QA, sin alterar esos resultados. LEARN no pasa a `LEARN.READY` con candidatos clasificados sin realizar; si no vale la pena realizarlos, clasifica `none` con motivo.
 - No registres secretos, credenciales, datos personales ni código propietario en candidatos, docs ni skills; las rutas absolutas de usuario tampoco.
 - Las ediciones de doc del repo van en el worktree y entran en el MR. Una wiki remota o repo documental aparte se trata como parche en `knowledge/docs-patch/` hasta que una persona lo autorice.
 - `project-skill`: se instalan en `.github/skills/` con `devtools learn skills-install` y viajan en el MR. `platform-skill`: se redacta y valida igualmente; solo su empaquetado se hace tras el merge verificado con `promote_skill`. Abrir el MR en el repo DevKit lo hace una persona.

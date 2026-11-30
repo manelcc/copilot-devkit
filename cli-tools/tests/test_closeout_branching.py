@@ -11,6 +11,7 @@ from click.testing import CliRunner
 from devtools.cli import main
 from devtools.runtime.branching import feature_branch_name
 from devtools.runtime.errors import ValidationError
+from devtools.runtime.workspace import Workspace
 
 
 def git(root: Path, *args: str) -> str:
@@ -34,12 +35,15 @@ def start(repo: Path, *extra: str):
     ("US-05", "Adaptador CardioScore", "feature/us-05-adaptador-cardioscore"),
     ("US-013-PLUS", "x", "feature/us-013-plus-x"),
     ("US-01F", "", "feature/us-01f"),
+    ("US-FIX-02", "Validación de score real en Transform", "feature/us-fix-02-validacion-de-score-real-en-transform"),
+    ("US-V1-SCI-03", "", "feature/us-v1-sci-03"),
+    ("US-V1-PARALLEL", "paralelizar enriquecimiento", "feature/us-v1-parallel-paralelizar-enriquecimiento"),
 ])
 def test_branch_name(us: str, slug: str, expected: str) -> None:
     assert feature_branch_name(us, slug) == expected
 
 
-@pytest.mark.parametrize("invalid", ["22", "#22", "US-22.0", "!!!"])
+@pytest.mark.parametrize("invalid", ["22", "#22", "US-22.0", "US-FIX", "!!!"])
 def test_tracker_issue_id_is_not_accepted_as_user_story_key(invalid: str) -> None:
     with pytest.raises(ValidationError):
         feature_branch_name(invalid, "")
@@ -80,6 +84,52 @@ def test_dirty_tree_blocks_branch_creation(repo: Path) -> None:
     git(repo, "add", "a.txt")
     assert start(repo, "--create-branch").exit_code != 0
     assert git(repo, "branch", "--show-current") == "develop"
+
+
+def test_branch_with_dirty_checkout_requires_clean_run_worktree(repo: Path) -> None:
+    started = start(repo, "--pre-branch")
+    assert started.exit_code == 0, started.output
+    run_id = json.loads(started.output)["run_id"]
+    workspace = Workspace(repo, run_id)
+    workspace.create("HEAD")
+    (repo / "local-delete.md").write_text("preserve local change")
+
+    branched = CliRunner().invoke(
+        main,
+        [
+            "run", "--project-dir", str(repo), "branch", run_id,
+            "--us-key", "US-V1-PARALLEL", "--slug", "paralelizar enriquecimiento", "--json",
+        ],
+    )
+
+    expected_branch = "feature/us-v1-parallel-paralelizar-enriquecimiento"
+    assert branched.exit_code == 0, branched.output
+    assert json.loads(branched.output)["branch"] == expected_branch
+    assert git(repo, "branch", "--show-current") == "develop"
+    assert git(repo, "rev-parse", expected_branch) == git(repo, "rev-parse", "develop")
+    assert (repo / "local-delete.md").read_text() == "preserve local change"
+    assert Workspace(repo, run_id).status()["dirty"] is False
+
+
+def test_branch_with_dirty_checkout_without_run_worktree_is_refused(repo: Path) -> None:
+    started = start(repo, "--pre-branch")
+    assert started.exit_code == 0, started.output
+    run_id = json.loads(started.output)["run_id"]
+    (repo / "local-delete.md").write_text("preserve local change")
+
+    branched = CliRunner().invoke(
+        main,
+        [
+            "run", "--project-dir", str(repo), "branch", run_id,
+            "--us-key", "US-V1-PARALLEL", "--slug", "paralelizar enriquecimiento", "--json",
+        ],
+    )
+
+    assert branched.exit_code != 0
+    assert "no dispone de un worktree aislado" in branched.output
+    assert git(repo, "branch", "--show-current") == "develop"
+    assert git(repo, "branch", "--list", "feature/us-v1-parallel-paralelizar-enriquecimiento") == ""
+    assert (repo / "local-delete.md").read_text() == "preserve local change"
 
 
 def test_existing_branch_is_not_overwritten(repo: Path) -> None:

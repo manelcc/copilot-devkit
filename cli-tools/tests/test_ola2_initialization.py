@@ -55,6 +55,20 @@ def test_parse_acceptance_criteria() -> None:
     assert parse_acceptance_criteria("sin sección\n- item") == []
 
 
+def test_parse_acceptance_criteria_joins_indented_wrapped_lines() -> None:
+    criteria = parse_acceptance_criteria(
+        "## Criterios de aceptación\n"
+        "- Con seis ingredientes, se compara con la referencia de\n"
+        "  `3,46 s` sin degradar el resultado.\n"
+        "- El número máximo es configurable.\n"
+        "\n## Validación\n"
+    )
+    assert criteria == [
+        {"id": "AC-1", "text": "Con seis ingredientes, se compara con la referencia de `3,46 s` sin degradar el resultado."},
+        {"id": "AC-2", "text": "El número máximo es configurable."},
+    ]
+
+
 @pytest.mark.parametrize("explicit, branch, expected", [
     ("US-123", None, "123"), ("#45", None, "45"), ("7", "feature/us-7-login", "7"),
     (None, "feature/us-042-login", "042"), (None, "feat/123-algo", "123"),
@@ -434,6 +448,20 @@ def test_valid_plan_has_no_problems_and_renders() -> None:
         assert expected in manual
     assert manual.index("#### 1. Crear la clase") < manual.index("#### 2. Añadir la operación")
     assert manual.index("fun execute() = Unit") < manual.index("Declara la función")
+
+
+def test_multirepo_plan_documents_show_repository_and_all_unit_files() -> None:
+    from devtools.runtime.plan import render_manual_implementation_plan
+
+    plan = good_plan()
+    plan["changes"][0]["repo_id"] = "middleware"
+    plan["changes"][0]["files"].append("tests/prueba con espacio.kt")
+    plan["implementation_steps"][0]["files"] = ["src/Login.kt", "tests/prueba con espacio.kt"]
+    markdown = render_markdown(plan, work_item())
+    manual = render_manual_implementation_plan(plan, work_item())
+    assert "**Repository**: `middleware`" in markdown
+    assert "**Repositorio:** `middleware`" in manual
+    assert "`tests/prueba con espacio.kt`" in manual
 
 
 def test_plan_render_writes_and_links_all_documents_without_qa_cards(tmp_path: Path) -> None:
@@ -820,6 +848,247 @@ def test_guide_distinguishes_replacement_and_removal_and_escapes_code_fences() -
     assert "```` ``` ````: Marca el fragmento" in manual
 
 
+def ios_guide_plan() -> dict:
+    plan = good_plan()
+    plan["tutorial_overview"]["environments"] = [{"module": "ios", "profile": "ios-uikit"}]
+    step = plan["implementation_steps"][0]
+    step.update(file="ios/Entities/Countdown.swift", target="Countdown", code_language="swift")
+    plan["changes"][0]["files"] = [step["file"]]
+    step["tutorial"]["actions"] = [{
+        "title": "Crear el tipo en Xcode", "operation": "create",
+        "location": "En Xcode, en el grupo Entities.",
+        "instruction": "Usa File > New > File y selecciona el target de la aplicación.",
+        "why": "El cálculo tendrá una ubicación propia.",
+        "symbol": "Countdown", "code": "struct Countdown {}",
+        "explanations": [{"fragment": "struct Countdown", "meaning": "Declara el tipo."}],
+    }]
+    return plan
+
+
+def pbx_registration_action() -> dict:
+    code = "0123456789ABCDEF01234567 /* Countdown.swift in Sources */ = {isa = PBXBuildFile; };"
+    return {
+        "title": "Registrar el archivo", "operation": "insert",
+        "location": "En project.pbxproj, sección PBXBuildFile.",
+        "instruction": "Inserta la referencia de compilación.",
+        "why": "Relaciona el archivo con la fase de fuentes.",
+        "symbol": "PBXBuildFile", "code": code,
+        "explanations": [{"fragment": "isa = PBXBuildFile", "meaning": "Declara la referencia."}],
+    }
+
+
+@pytest.mark.parametrize("profile", ["ios-uikit", "ios-swiftui"])
+def test_ios_manual_guide_defaults_to_xcode(profile: str) -> None:
+    from devtools.runtime.plan import render_manual_implementation_plan
+
+    plan = ios_guide_plan()
+    plan["tutorial_overview"]["environments"][0]["profile"] = profile
+    assert validate_plan(plan, ACS) == []
+    manual = render_manual_implementation_plan(plan, work_item())
+    assert "Xcode" in manual and "File > New > File" in manual
+    assert "Target Membership" in manual and "Compile Sources" in manual
+    assert "project.pbxproj" in manual
+    assert manual.index("Entornos de trabajo") < manual.index("## Pasos de implementación")
+
+
+def test_ios_manual_guide_honors_an_explicit_alternative_editor() -> None:
+    from devtools.runtime.plan import render_manual_implementation_plan
+
+    plan = ios_guide_plan()
+    plan["tutorial_overview"]["environments"][0]["ide"] = "Visual Studio Code"
+    step = plan["implementation_steps"][0]
+    step["tutorial"]["actions"][0].update(
+        title="Crear el tipo en Visual Studio Code",
+        location="En Visual Studio Code, dentro de ios/Entities.",
+        instruction="Crea Countdown.swift y escribe el contenido.",
+    )
+    step["tutorial"]["actions"].append(pbx_registration_action())
+    assert validate_plan(plan, ACS) == []
+    manual = render_manual_implementation_plan(plan, work_item())
+    assert "Visual Studio Code" in manual
+    assert "Xcode (por defecto)" not in manual
+    assert "File > New > File" not in manual
+    assert "isa = PBXBuildFile" in manual
+
+
+def test_xcode_plan_rejects_manual_pbx_registration_but_accepts_ide_configuration() -> None:
+    plan = ios_guide_plan()
+    actions = plan["implementation_steps"][0]["tutorial"]["actions"]
+    actions.append(pbx_registration_action())
+    problems = validate_plan(plan, ACS)
+    assert any("implementation_steps[0].tutorial.actions[1]" in p and "Xcode" in p for p in problems)
+
+    actions.pop()
+    actions.append({
+        "title": "Comprobar el target", "operation": "inspect",
+        "location": "En Xcode, en File Inspector y Compile Sources.",
+        "instruction": "Verifica el target sin editar project.pbxproj a mano.",
+        "why": "Evita duplicados en la app y la extensión.",
+    })
+    actions.append({
+        "title": "Configurar el target", "operation": "configure",
+        "location": "En Xcode, en Build Settings del target.",
+        "instruction": "Selecciona la configuración de compilación requerida.",
+        "why": "El ajuste no se crea automáticamente con el archivo.",
+    })
+    assert validate_plan(plan, ACS) == []
+
+
+@pytest.mark.parametrize("section, code", [
+    ("PBXFileReference", "AABBCCDDEEFF001122334455 = {isa = PBXFileReference; };"),
+    ("PBXGroup", "AABBCCDDEEFF001122334455 /* Countdown.swift */,"),
+    ("PBXSourcesBuildPhase", "AABBCCDDEEFF001122334455 /* Countdown.swift in Sources */,"),
+])
+def test_xcode_plan_rejects_each_generated_pbx_registration(section: str, code: str) -> None:
+    plan = ios_guide_plan()
+    action = pbx_registration_action()
+    action.update(
+        location=f"En project.pbxproj, sección {section}.",
+        symbol=section, code=code,
+        explanations=[{"fragment": "AABBCCDDEEFF001122334455", "meaning": "Identifica la referencia."}],
+    )
+    plan["implementation_steps"][0]["tutorial"]["actions"].append(action)
+    assert any("Xcode" in problem for problem in validate_plan(plan, ACS))
+
+
+@pytest.mark.parametrize("ide", ["Xcode", "xcode", "Xcode 16.4"])
+def test_explicit_xcode_versions_keep_the_registration_guard(ide: str) -> None:
+    from devtools.runtime.plan import render_manual_implementation_plan
+
+    plan = ios_guide_plan()
+    plan["tutorial_overview"]["environments"][0]["ide"] = ide
+    assert f"`{ide}` (indicado)" in render_manual_implementation_plan(plan, work_item())
+    plan["implementation_steps"][0]["tutorial"]["actions"].append(pbx_registration_action())
+    assert any("Xcode" in problem for problem in validate_plan(plan, ACS))
+
+
+def test_xcode_registration_blocks_cli_plan_validation_and_render(tmp_path: Path) -> None:
+    plan = ios_guide_plan()
+    plan["implementation_steps"][0]["tutorial"]["actions"].append(pbx_registration_action())
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    args = ["--project-dir", str(tmp_path), "--plan", str(plan_file), "--work-item", str(item_file)]
+    runner = CliRunner()
+    validation = runner.invoke(main, ["plan", "validate", *args, "--evidence"])
+    assert validation.exit_code != 0 and "Xcode" in validation.output
+    rendering = runner.invoke(main, ["plan", "render", *args, "--output", str(tmp_path / "plan.md")])
+    assert rendering.exit_code != 0 and "Xcode" in rendering.output
+    assert not (tmp_path / "PLAN DE IMPLEMENTACIÓN MANUAL.md").exists()
+
+
+def test_xcode_registration_check_only_applies_to_the_ios_module() -> None:
+    plan = ios_guide_plan()
+    plan["implementation_steps"][1]["tutorial"]["actions"].append(pbx_registration_action())
+    assert validate_plan(plan, ACS) == []
+
+
+def test_ios_manual_guide_renders_optional_alternative_appendix_and_hashes_it(tmp_path: Path) -> None:
+    plan = ios_guide_plan()
+    plan["tutorial_appendices"] = [{
+        "title": "Registro con otro IDE", "context": "Solo si no se utiliza Xcode.",
+        "actions": [pbx_registration_action()],
+    }]
+    assert validate_plan(plan, ACS) == []
+    original_hash = plan_hash(plan)
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    args = [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "implementation-plan.md"), "--json",
+    ]
+    runner = CliRunner()
+    rendered = runner.invoke(main, args)
+    assert rendered.exit_code == 0, rendered.output
+    assert json.loads(rendered.output)["plan_hash"] == original_hash
+    manual = (tmp_path / "PLAN DE IMPLEMENTACIÓN MANUAL.md").read_text(encoding="utf-8")
+    assert manual.index("## Al terminar") < manual.index("## Apéndices opcionales")
+    assert "Registro con otro IDE" in manual and "isa = PBXBuildFile" in manual
+    assert runner.invoke(main, [*args, "--check"]).exit_code == 0
+
+    plan["tutorial_appendices"][0]["context"] = "Otro texto sujeto a aprobación."
+    assert plan_hash(plan) != original_hash
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    rejected = runner.invoke(main, [*args, "--check"])
+    assert rejected.exit_code != 0 and "no corresponde" in rejected.output
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("Xcode", "environments"),
+    ([{"module": "ios", "profile": "desconocido"}], "profile"),
+    ([{"module": "ios", "profile": []}], "profile"),
+    ([{"module": "ios", "profile": {}}], "profile"),
+    ([{"module": [], "profile": "ios-uikit"}], "module"),
+    ([{"module": "ios", "profile": "ios-uikit", "ide": ""}], "ide"),
+    ([{"module": "ios", "profile": "ios-uikit", "ide": []}], "ide"),
+    ([{"module": "../ios", "profile": "ios-uikit"}], "module"),
+    ([{"module": "ios", "profile": "ios-uikit"}, {"module": "ios", "profile": "ios-swiftui"}], "module"),
+])
+def test_manual_guide_rejects_invalid_environments(value, expected: str) -> None:
+    plan = ios_guide_plan()
+    plan["tutorial_overview"]["environments"] = value
+    assert expected in " ".join(validate_plan(plan, ACS))
+
+
+def test_manual_guide_rejects_invalid_appendix() -> None:
+    plan = ios_guide_plan()
+    plan["tutorial_appendices"] = [{"title": "Otro IDE", "context": "Opcional", "actions": [{}]}]
+    problems = " ".join(validate_plan(plan, ACS))
+    assert "tutorial_appendices[0].actions[0]" in problems
+
+
+def test_old_and_non_ios_manual_guides_do_not_gain_an_xcode_default() -> None:
+    from devtools.runtime.plan import render_manual_implementation_plan
+
+    plan = good_plan()
+    old_manual = render_manual_implementation_plan(plan, work_item())
+    plan["tutorial_overview"]["environments"] = [{"module": ".", "profile": "android-compose"}]
+    assert validate_plan(plan, ACS) == []
+    assert render_manual_implementation_plan(plan, work_item()) == old_manual
+    assert "Xcode" not in old_manual
+
+
+def test_nested_other_stack_does_not_inherit_the_ios_environment() -> None:
+    plan = ios_guide_plan()
+    plan["tutorial_overview"]["environments"].append({
+        "module": "ios/shared", "profile": "kmp",
+    })
+    step = plan["implementation_steps"][0]
+    step["file"] = "ios/shared/Shared.kt"
+    plan["changes"][0]["files"] = [step["file"]]
+    step["tutorial"]["actions"].append(pbx_registration_action())
+    assert validate_plan(plan, ACS) == []
+
+
+def test_ios_modules_can_use_distinct_editors() -> None:
+    from devtools.runtime.plan import render_manual_implementation_plan
+
+    plan = ios_guide_plan()
+    plan["tutorial_overview"]["environments"].append({
+        "module": "ios/widget", "profile": "ios-swiftui", "ide": "Visual Studio Code",
+    })
+    step = plan["implementation_steps"][0]
+    step["file"] = "ios/widget/Countdown.swift"
+    plan["changes"][0]["files"] = [step["file"]]
+    step["tutorial"]["actions"][0].update(
+        title="Crear el tipo en Visual Studio Code",
+        location="En Visual Studio Code, dentro de ios/widget.",
+        instruction="Crea Countdown.swift y escribe el contenido.",
+    )
+    step["tutorial"]["actions"].append(pbx_registration_action())
+    assert validate_plan(plan, ACS) == []
+    manual = render_manual_implementation_plan(plan, work_item())
+    assert "Xcode (por defecto)" in manual and "Visual Studio Code" in manual
+
+
+def test_manual_guide_editor_choice_changes_approval_hash() -> None:
+    plan = ios_guide_plan()
+    original = plan_hash(plan)
+    plan["tutorial_overview"]["environments"][0]["ide"] = "Visual Studio Code"
+    assert plan_hash(plan) != original
+
+
 def test_documented_swift_tutorial_matches_the_plan_contract() -> None:
     reference = (Path(__file__).resolve().parents[2] / "skills" / "global" /
                  "devkit-run-initialization" / "references" / "manual-guide.md").read_text(encoding="utf-8")
@@ -834,12 +1103,22 @@ def test_documented_swift_tutorial_matches_the_plan_contract() -> None:
         "acceptance_criteria": ["AC-1"], "tests": ["T1"], "risks": ["R1"],
     }]
     plan["tests"] = [{"id": "T1", "title": "Fin de la cuenta", "type": "unit", "covers": ["AC-1"]}]
+    plan.update(json.loads(blocks[3].split("\n```", 1)[0]))
     assert validate_plan(plan, ["AC-1"]) == []
     from devtools.runtime.plan import render_manual_implementation_plan
     manual = render_manual_implementation_plan(plan, work_item())
-    assert "En Xcode" in manual and "```swift\nstruct Countdown" in manual
+    assert "File > New > File" in manual and "```swift\nstruct Countdown" in manual
     assert "`elapsed >= duration`: Devuelve true" in manual
     assert "Resultado esperado" in manual and "`T1` — Fin de la cuenta" in manual
+    assert manual.index("## Al terminar") < manual.index("Uso de otro IDE")
+
+
+def test_initialization_manual_skill_matches_workspace_copy() -> None:
+    root = Path(__file__).resolve().parents[2]
+    source = root / "skills" / "global" / "devkit-run-initialization"
+    workspace = root / ".github" / "skills" / "devkit-run-initialization"
+    for relative in ("SKILL.md", "references/manual-guide.md"):
+        assert (source / relative).read_bytes() == (workspace / relative).read_bytes()
 
 
 def test_plan_v3_does_not_hide_legacy_code_fields() -> None:

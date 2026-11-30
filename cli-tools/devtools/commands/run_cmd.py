@@ -19,6 +19,7 @@ from devtools.runtime.projectconfig import load_settings
 from devtools.runtime.redact import redact
 from devtools.runtime.service import RunService, is_protected_branch
 from devtools.runtime.store import FileStateStore
+from devtools.runtime.workspace import Workspace
 
 
 def runs_root(project_dir: Path) -> Path:
@@ -82,6 +83,11 @@ def _status_text(s: dict[str, Any]) -> str:
                      f"{', '.join(a['required_evidence'])}")
     if s.get("stale_gates"):
         lines.append(f"Gates obsoletos (hay que repetirlos): {', '.join(s['stale_gates'])}")
+    if s.get("repositories"):
+        lines.append("Repositorios:")
+        for repo_id, repo in s["repositories"].items():
+            lines.append(f"  - {repo_id}: {repo['status']}; base {repo['base_sha']}; "
+                         f"rama {repo.get('branch') or '-'}; checkout {repo.get('checkout') or '-'}")
     policy = s.get("unit_tests_policy") or {}
     if policy.get("policy") == "not_applicable":
         lines.append(f"Unit tests: NO APLICA (política {policy.get('source')}): {policy.get('reason')}")
@@ -123,11 +129,15 @@ def run(ctx: click.Context, project_dir: Path) -> None:
 @click.option("--adopt", is_flag=True, help="Entra en el área dando por hechos los steps previos (sin verificar).")
 @click.option("--reason", default="", help="Motivo de la adopción (obligatorio con --adopt).")
 @click.option("--mr", default=None, help="Merge request existente (áreas integration y qa).")
+@click.option("--multi-repo", is_flag=True, help="Crea un run nuevo coordinado para varios repositorios.")
+@click.option("--repo", "repo_ids", multiple=True,
+              help="Repositorio de repository.repos que participa; repetible (por defecto, todos).")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
 def start_cmd(
     ctx: click.Context, work_item: str, branch: str | None, create_branch: bool, base: str, pre_branch: bool,
-    slug: str, us_key: str | None, area: str, adopt: bool, reason: str, mr: str | None, as_json: bool,
+    slug: str, us_key: str | None, area: str, adopt: bool, reason: str, mr: str | None, multi_repo: bool,
+    repo_ids: tuple[str, ...], as_json: bool,
 ) -> None:
     """Crea un run. Se niega en ramas protegidas o si el agente está desactivado."""
     from devtools.runtime import branching
@@ -138,16 +148,37 @@ def start_cmd(
         raise click.ClickException("--create-branch solo se usa al empezar en initialization")
     if pre_branch and (create_branch or branch):
         raise click.ClickException("--pre-branch no se combina con --create-branch ni --branch")
+    if repo_ids and not multi_repo:
+        raise click.ClickException("--repo requiere --multi-repo")
+    if multi_repo and (branch or create_branch or pre_branch or adopt or mr or
+                       machine.AREA_ALIASES[area] != "INIT"):
+        raise click.ClickException("--multi-repo inicia en INIT sin --branch, --create-branch ni adopción")
     created: str | None = None
     previous = ""
     try:
         settings = load_settings(project_dir)
+        repositories = None
+        if multi_repo:
+            from datetime import datetime, timezone
+            from devtools.runtime import unitpolicy
+            from devtools.runtime.repositories import snapshot_repositories
+
+            repositories = snapshot_repositories(project_dir, repo_ids, base)
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            for repo in repositories.values():
+                repo_settings = load_settings(Path(repo["root"]))
+                repo["unit_tests_policy"] = unitpolicy.build_snapshot(
+                    repo_settings.unit_tests, repo_settings.config_hash, now,
+                )
+                repo["config_hash"] = repo_settings.config_hash
+                repo["ui_conventions_gate"] = repo_settings.ui_conventions_gate
         if create_branch:
             previous = _current_branch(project_dir)
             created = branching.create_feature_branch(project_dir, us_key or work_item, slug, base)
         state = _service(ctx).start(
-            work_item, created or branch or _current_branch(project_dir), settings,
+            work_item, created or branch or ("multirepo" if multi_repo else _current_branch(project_dir)), settings,
             area=machine.AREA_ALIASES[area], adopt=adopt, reason=reason, mr=mr, pre_branch=pre_branch,
+            repositories=repositories,
         )
     except DevkitRuntimeError as exc:
         if created:
@@ -158,7 +189,58 @@ def start_cmd(
         text += (f"\nADOPTADO: {len(state.adoption['unverified_steps'])} steps previos sin verificar; "
                  f"evidencia exigida: {', '.join(state.adoption['required_evidence'])}")
     _emit({"run_id": state.run_id, "current_state": state.current_state, "adoption": state.adoption,
-           "branch": state.branch, "branch_created": bool(created)}, as_json, text)
+           "branch": state.branch, "branch_created": bool(created),
+           **({"repositories": state.repositories} if state.repositories is not None else {})}, as_json, text)
+
+
+@run.group("repository")
+def repository_group() -> None:
+    """Ramas y worktrees de cada repositorio de un run multirrepositorio."""
+
+
+@repository_group.command("request-branch")
+@click.argument("run_id")
+@click.argument("repo_id")
+@click.option("--branch", required=True, help="Rama de trabajo propuesta para este repositorio.")
+@click.option("--ttl-hours", type=click.IntRange(1, 168), default=24, show_default=True)
+@click.pass_context
+def repository_request_branch(ctx: click.Context, run_id: str, repo_id: str, branch: str, ttl_hours: int) -> None:
+    from devtools.runtime.repositories import RepositoryCoordinator
+
+    try:
+        approval = RepositoryCoordinator(ctx.obj["project_dir"]).request_branch(run_id, repo_id, branch, ttl_hours)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(json.dumps(approval, ensure_ascii=False, indent=2))
+
+
+@repository_group.command("create-branch")
+@click.argument("run_id")
+@click.argument("repo_id")
+@click.option("--branch", required=True)
+@click.option("--approval-id", required=True)
+@click.pass_context
+def repository_create_branch(ctx: click.Context, run_id: str, repo_id: str, branch: str, approval_id: str) -> None:
+    from devtools.runtime.repositories import RepositoryCoordinator
+
+    try:
+        result = RepositoryCoordinator(ctx.obj["project_dir"]).create_branch(run_id, repo_id, branch, approval_id)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+@repository_group.command("list")
+@click.argument("run_id")
+@click.pass_context
+def repository_list(ctx: click.Context, run_id: str) -> None:
+    try:
+        state = _service(ctx).get(run_id)
+        if state.repositories is None:
+            raise ValidationError(["este run no es multirrepositorio"])
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    click.echo(json.dumps(state.repositories, ensure_ascii=False, indent=2))
 
 
 @run.command("branch")
@@ -174,9 +256,12 @@ def branch_cmd(ctx: click.Context, run_id: str | None, slug: str, us_key: str, b
     project_dir = ctx.obj["project_dir"]
     service = _service(ctx)
     created, previous = None, ""
+    created_as_ref = False
     try:
         settings = load_settings(project_dir)
         state = service.get(_resolve_run_id(service, run_id))
+        if state.repositories is not None:
+            raise click.ClickException("usa `run repository request-branch` para cada repositorio")
         if not state.current_state.startswith("INIT."):
             raise click.ClickException("la rama solo se crea mientras el run está en INIT")
         previous = _current_branch(project_dir)
@@ -184,11 +269,25 @@ def branch_cmd(ctx: click.Context, run_id: str | None, slug: str, us_key: str, b
             raise click.ClickException(f"el run es de '{state.branch}' y estás en '{previous}'")
         if not is_protected_branch(state.branch, settings.protected_branches):
             raise click.ClickException(f"el run ya está en la rama de feature '{state.branch}'")
-        created = branching.create_feature_branch(project_dir, us_key, slug, base)
+        if GitPort(project_dir).is_dirty():
+            workspace = Workspace(project_dir, state.run_id)
+            if not workspace.exists():
+                raise ValidationError([
+                    "el checkout principal tiene cambios y el run no dispone de un worktree aislado"
+                ])
+            if workspace.status()["dirty"]:
+                raise ValidationError(["el worktree del run debe estar limpio para crear la referencia de rama"])
+            created = branching.create_feature_branch_ref(project_dir, us_key, slug, base)
+            created_as_ref = True
+        else:
+            created = branching.create_feature_branch(project_dir, us_key, slug, base)
         state = service.bind_branch(state.run_id, created, settings)
     except DevkitRuntimeError as exc:
         if created:
-            branching.discard_branch(project_dir, created, previous)
+            if created_as_ref:
+                branching.discard_feature_branch_ref(project_dir, created)
+            else:
+                branching.discard_branch(project_dir, created, previous)
         raise _fail(exc) from exc
     _emit({"run_id": state.run_id, "branch": created, "base": base}, as_json, f"Rama creada: {created} (desde {base})")
 
@@ -292,14 +391,16 @@ def checkpoint_cmd(ctx: click.Context, run_id: str, result_path: str, as_json: b
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
 def rework_cmd(ctx: click.Context, run_id: str | None, reason: str, as_json: bool) -> None:
-    """Devuelve el run de QA a DEV.IMPLEMENT para corregir fallos; después se repiten DEV.GATES y QA."""
+    """Devuelve QA o LEARN multirrepo a DEV.IMPLEMENT para repetir DEV.GATES y QA."""
     service = _service(ctx)
     try:
         target = _resolve_run_id(service, run_id)
         state = service.get(target)
-        if state.current_state not in machine.REWORK_SOURCES:
+        learn_rework = state.repositories is not None and state.current_state in machine.LEARN_REWORK_SOURCES
+        if state.current_state not in machine.REWORK_SOURCES and not learn_rework:
             raise click.ClickException(
-                f"solo se vuelve a DEV desde {', '.join(machine.REWORK_SOURCES)} (el run está en {state.current_state})")
+                f"solo se vuelve a DEV desde {', '.join(machine.REWORK_SOURCES)} o LEARN multirrepo "
+                f"(el run está en {state.current_state})")
         payload = {"run_id": target, "state": state.current_state, "status": "failed", "summary": reason,
                    "next_state": machine.REWORK_TARGET, "resume_hint": "corrige en DEV y repite DEV.GATES"}
         state = service.checkpoint(target, payload, load_settings(ctx.obj["project_dir"]).protected_branches)
@@ -364,10 +465,13 @@ def _control(name: str, help_text: str, with_text: str) -> None:
                 state = service.resume(target, text)
             else:
                 state = service.abort(target, text)
-                _cleanup_workspace(ctx, target)
+                if state.repositories is None:
+                    _cleanup_workspace(ctx, target)
         except DevkitRuntimeError as exc:
             raise _fail(exc) from exc
         click.echo(f"Run {state.run_id}: {state.status} ({state.current_state})")
+        if name == "abort" and state.repositories is not None:
+            click.echo("Los worktrees y sus cambios se conservan; revísalos antes de cualquier limpieza manual.")
         if name == "resume":
             for finding in state.recovery.get("last_reconciliation", []):
                 click.echo(f"  [{finding['severity']}] {finding['code']}: {finding['message']}")
@@ -424,7 +528,7 @@ def request_approval_cmd(
 @run.command("request-area-approval")
 @click.argument("run_id")
 @click.option("--reason", default="", help="Resumen del informe de área mostrado al usuario.")
-@click.option("--skip-qa", is_flag=True, help="Solo en DEV.READY: salta QA (diferida o renunciada) y entra en LEARN.")
+@click.option("--skip-qa", is_flag=True, help="Difiere QA desde DEV.READY o QA.EXECUTE y entra en LEARN.")
 @click.option("--learn", is_flag=True, hidden=True,
               help="Obsoleto: LEARN es obligatorio y se entra siempre; se mantiene por compatibilidad.")
 @click.option("--json", "as_json", is_flag=True)
@@ -435,11 +539,12 @@ def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, skip
     service = _service(ctx)
     try:
         state = service.get(run_id)
-        if "area_transition" not in machine.approvals_required(state.current_state, state.approval_requirements):
+        defer_in_progress = skip_qa and state.current_state in machine.QA_DEFER_SOURCES
+        if not defer_in_progress and "area_transition" not in machine.approvals_required(state.current_state, state.approval_requirements):
             raise click.ClickException(f"el step {state.current_state} no exige aprobación de cambio de área")
         target = machine.QA_SKIP_TARGET if skip_qa else None
-        if skip_qa and state.current_state != "DEV.READY":
-            raise click.ClickException("--skip-qa solo aplica en DEV.READY")
+        if skip_qa and state.current_state != "DEV.READY" and not defer_in_progress:
+            raise click.ClickException("--skip-qa solo aplica en DEV.READY o QA.EXECUTE")
         if skip_qa and not reason.strip():
             raise click.ClickException("saltar QA requiere --reason (motivo del diferimiento o la renuncia)")
         if state.current_state == "INIT.READY" and state.execution_mode not in {"manual", "auto"}:
@@ -451,19 +556,36 @@ def request_area_approval_cmd(ctx: click.Context, run_id: str, reason: str, skip
             state.execution_mode if state.current_state == "INIT.READY" else None,
         )
         approval = service.request_approval(run_id, "area_transition", params, reason)
-        if skip_qa and (state.qa_policy or {}).get("required"):
+        needs_waiver = skip_qa and (defer_in_progress or (state.qa_policy or {}).get("required"))
+        waiver = None
+        if needs_waiver:
             waiver = service.request_approval(run_id, machine.QA_WAIVER_ACTION, params, reason)
-            click.echo(f"El plan tiene fichas automatizables: renuncia {waiver['id']} ({machine.QA_WAIVER_ACTION}) "
-                       f"{waiver['status']}; también requiere `run grant`.")
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
-    approval = {**approval, "approval_params": {"area_transition": params,
+    approval = {**approval, "qa_waiver": waiver, "approval_params": {"area_transition": params,
                                                 **({machine.QA_WAIVER_ACTION: params}
-                                                   if skip_qa and (state.qa_policy or {}).get("required") else {})}}
+                                                   if needs_waiver else {})}}
+    waiver_text = (f"\nAprobación {waiver['id']} (qa_waiver) {waiver['status']}; también requiere `run grant`."
+                   if waiver else "")
     _emit(approval, as_json,
           f"Aprobación {approval['id']} (area_transition) {approval['status']}; caduca {approval['expires_at']}\n"
-          f"approval_params del checkpoint: {json.dumps(approval['approval_params'])}\n"
+          f"approval_params del checkpoint: {json.dumps(approval['approval_params'])}{waiver_text}\n"
           f"Pregunta a la persona en el chat; si responde que sí: devtools run grant {run_id} {approval['id']} --user-message \"<su mensaje>\"")
+
+
+@run.command("defer-qa")
+@click.argument("run_id")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def defer_qa_cmd(ctx: click.Context, run_id: str, as_json: bool) -> None:
+    """Aplica el diferimiento aprobado desde QA.EXECUTE sin aprobar los casos."""
+    try:
+        state = _service(ctx).defer_qa(run_id)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    data = {"run_id": run_id, "status": state.status, "current_state": state.current_state,
+            "checkpoint": state.checkpoints[-1]["id"], "qa": "deferred"}
+    _emit(data, as_json, f"QA diferida; run {run_id} en {state.current_state}.")
 
 
 @run.command("request-protected-write")

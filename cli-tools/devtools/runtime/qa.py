@@ -202,6 +202,15 @@ def dev_unit_evidence_problems(run_dir: Path) -> list[str]:
     `required`: gate verde con el informe nativo conservado e íntegro. `not_applicable`: solo el registro
     autorizado por la política congelada, sin informe nativo.
     """
+    state = _unit_policy_state(run_dir)
+    if state is not None and state.repositories is not None:
+        from .multirepo_gates import aggregate
+
+        try:
+            aggregate(FileStateStore(Path(run_dir).parent), state, "unit_tests")
+        except (ValidationError, PolicyViolation) as exc:
+            return [str(exc)]
+        return []
     gate_path = Path(run_dir) / "artifacts" / "gates" / "unit_tests.json"
     if not gate_path.is_file():
         return ["falta la evidencia DEV.GATES unit_tests; QA no repite tests unitarios"]
@@ -209,7 +218,6 @@ def dev_unit_evidence_problems(run_dir: Path) -> list[str]:
         gate = json.loads(gate_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return [f"no se pudo leer la evidencia unit_tests de DEV: {exc}"]
-    state = _unit_policy_state(run_dir)
     if state is not None and unitpolicy.is_not_applicable(state):
         return _not_applicable_problems(state, gate)
     if not isinstance(gate, dict) or gate.get("status") != "passed":

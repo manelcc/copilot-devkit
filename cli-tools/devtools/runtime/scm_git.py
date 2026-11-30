@@ -1,14 +1,27 @@
 """Adaptador git local (WP-06.2): commits agrupados por unidad, push con guarda, sin --amend ni force."""
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from devtools.runtime.errors import PolicyViolation
 from devtools.runtime.redact import scan_paths
-from devtools.runtime.scope import CI_CONFIG_GLOBS, QUALITY_CONFIG_GLOBS, _exists_in_base, _matches
-from devtools.runtime.workspace import _git, diff_hash, run_git
+from devtools.runtime.scope import (
+    CI_CONFIG_GLOBS,
+    QUALITY_CONFIG_GLOBS,
+    _exists_in_base,
+    _matches,
+)
+from devtools.runtime.workspace import (
+    _git,
+    _git_root,
+    _run_git_bytes,
+    diff_hash,
+    run_git,
+    run_git_paths_z,
+)
 
 QUALITY_REPORTS_DIR = "docs/quality/"
 QUALITY_REPORTS_UNIT = "quality-reports"
@@ -30,20 +43,44 @@ def _commit_ident(cwd: Path) -> tuple[str, ...]:
     return () if name and email else _IDENT
 
 
+def _porcelain_entries(cwd: Path) -> list[tuple[str, str, str | None]]:
+    records = iter(_run_git_bytes(cwd, "status", "--porcelain=v1", "--renames", "-z", "-uall").split(b"\0"))
+    entries = []
+    for record in records:
+        if not record:
+            continue
+        if len(record) < 4 or record[2:3] != b" ":
+            raise PolicyViolation("salida git status incompleta")
+        status = record[:2].decode("ascii")
+        name = os.fsdecode(record[3:])
+        source = None
+        if "R" in status or "C" in status:
+            original = next(records, None)
+            if not original:
+                raise PolicyViolation("renombrado incompleto en git status")
+            source = os.fsdecode(original)
+        entries.append((status, name, source))
+    return entries
+
+
+def _pending_files(entries: list[tuple[str, str, str | None]]) -> list[str]:
+    names = {name for _, name, _ in entries if not name.startswith(".devkit/")}
+    names.update(source for status, _, source in entries
+                 if "R" in status and source and not source.startswith(".devkit/"))
+    return sorted(names)
+
+
 def _porcelain_files(cwd: Path) -> list[str]:
-    files = []
-    for line in run_git(cwd, "status", "--porcelain", "-uall").splitlines():
-        name = line[3:].split(" -> ")[-1].strip().strip('"')
-        if name and not name.startswith(".devkit/"):
-            files.append(name)
-    return sorted(set(files))
+    return _pending_files(_porcelain_entries(cwd))
 
 
-def _claims(entries: set[str], path: str) -> bool:
-    """Una entrada del plan puede ser una ruta exacta, un directorio (termina en `/`) o un glob."""
+def _claims(entries: set[str], path: str, literal_entries: set[str]) -> bool:
+    """Una ruta existente prevalece sobre su interpretación como glob."""
     for entry in entries:
         if path == entry:
             return True
+        if entry in literal_entries:
+            continue
         if entry.endswith("/") and path.startswith(entry):
             return True
         if any(ch in entry for ch in "*?[") and _matches(path, [entry]):
@@ -53,15 +90,30 @@ def _claims(entries: set[str], path: str) -> bool:
 
 def plan_commits(cwd: Path, units: list[dict[str, Any]]) -> dict[str, Any]:
     """Agrupa los cambios pendientes por unidad; lo que no pertenece a ninguna unidad es inesperado."""
-    pending = _porcelain_files(cwd)
+    root = _git_root(cwd)
+    entries_status = _porcelain_entries(root)
+    pending = _pending_files(entries_status)
+    pending_set = set(pending)
     groups, claimed = [], set()
     for unit in units:
         entries = set(unit.get("files", [])) | set(unit.get("tests", []))
-        files = [f for f in pending if f not in claimed and _claims(entries, f)]
+        literal_entries = {entry for entry in entries if entry in pending_set
+                           or (not entry.endswith("/") and os.path.lexists(root / entry))}
+        files = [f for f in pending if f not in claimed and _claims(entries, f, literal_entries)]
         if files:
             claimed.update(files)
             groups.append({"unit": unit["id"], "title": unit.get("title", ""), "ac_refs": unit.get("ac_refs", []),
                            "files": files})
+    # Un renombrado sin otra unidad propietaria incluye su origen en el grupo del destino.
+    for status, name, source in entries_status:
+        if ("R" not in status or not source or name not in claimed or source in claimed
+                or source not in pending_set or os.path.lexists(root / source)
+                or source in GRADLE_WRAPPER_FILES or source.startswith(QUALITY_REPORTS_DIR)):
+            continue
+        group = next(group for group in groups if name in group["files"])
+        group["files"].append(source)
+        group["files"].sort()
+        claimed.add(source)
     rest = [f for f in pending if f not in claimed]
     wrapper = [f for f in rest if f in GRADLE_WRAPPER_FILES]
     if wrapper:
@@ -78,8 +130,9 @@ def _is_additive_ci_change(cwd: Path, name: str) -> bool:
     """Un fichero de CI existente al que solo se añaden líneas no relaja ningún gate."""
     if not _matches(name, CI_CONFIG_GLOBS):
         return False
-    stat = run_git(cwd, "diff", "--numstat", "HEAD", "--", name).split()
-    return len(stat) >= 2 and stat[1] == "0"
+    output = _run_git_bytes(cwd, "--literal-pathspecs", "diff", "--numstat", "-z", "HEAD", "--", name)
+    stat = output.split(b"\0", 1)[0].split(b"\t", 2)
+    return len(stat) >= 2 and stat[1] == b"0"
 
 
 def precheck_files(cwd: Path, files: list[str]) -> list[dict[str, str]]:
@@ -94,19 +147,62 @@ def precheck_files(cwd: Path, files: list[str]) -> list[dict[str, str]]:
     return problems
 
 
+def _in_group(cwd: Path, path: str, files: list[str]) -> bool:
+    for item in files:
+        if not item:
+            continue
+        if item in (".", "./") or path == item.rstrip("/"):
+            return True
+        selected = cwd / item
+        if path.startswith(item.rstrip("/") + "/") and (
+            item.endswith("/") or (selected.is_dir() and not selected.is_symlink())
+        ):
+            return True
+    return False
+
+
+def _assert_only_group_staged(cwd: Path, files: list[str]) -> list[str]:
+    staged = run_git_paths_z(cwd, "diff", "--cached", "--name-only", "--no-renames", "-z")
+    foreign = [name for name in staged if not _in_group(cwd, name, files)]
+    if foreign:
+        raise PolicyViolation(f"el índice contiene ficheros ajenos al grupo: {foreign!r}")
+    return staged
+
+
 def commit_group(cwd: Path, group: dict[str, Any], message: str) -> dict[str, str]:
-    problems = precheck_files(cwd, group["files"])
+    cwd = _git_root(cwd)
+    files = group["files"]
+    if not files:
+        raise PolicyViolation("nada que confirmar para este grupo")
+    entries = _porcelain_entries(cwd)
+    for status, name, source in entries:
+        if not _in_group(cwd, name, files):
+            continue
+        if "U" in status or status in ("AA", "DD"):
+            raise PolicyViolation(f"el fichero {name!r} tiene un conflicto sin resolver")
+        if status[1] == "D" and status[0] not in " ?!":
+            raise PolicyViolation(f"el fichero {name!r} tiene cambios en el índice y está eliminado del árbol")
+        if "R" in status and source and not _in_group(cwd, source, files):
+            raise PolicyViolation(f"el origen del renombrado {source!r} está fuera del grupo")
+    commit_files = list(dict.fromkeys(files))
+    _assert_only_group_staged(cwd, commit_files)
+    problems = precheck_files(cwd, commit_files)
     if problems:
         raise PolicyViolation(f"commit bloqueado: {problems}")
-    run_git(cwd, "add", "--", *group["files"])
-    staged = run_git(cwd, "diff", "--cached", "--name-only").split()
+    indexed = run_git_paths_z(cwd, "--literal-pathspecs", "ls-files", "-z", "--", *files)
+    to_add = [name for name in files if os.path.lexists(cwd / name)
+              or any(_in_group(cwd, path, [name]) for path in indexed)]
+    if to_add:
+        run_git(cwd, "--literal-pathspecs", "add", "--", *to_add)
+    staged = _assert_only_group_staged(cwd, commit_files)
     if not staged:
         raise PolicyViolation("nada que confirmar para este grupo")
-    done = _git(cwd, *_commit_ident(cwd), "commit", "-q", "-m", message)
+    done = _git(cwd, *_commit_ident(cwd), "--literal-pathspecs", "commit", "-q", "--only", "-m", message,
+                "--", *commit_files)
     if done.returncode != 0:
         raise PolicyViolation(f"git commit falló: {done.stderr.strip()[:200]}")
     sha = run_git(cwd, "rev-parse", "HEAD").strip()
-    return {"sha": sha, "diff_hash": diff_hash(cwd, f"{sha}~1", group["files"])}
+    return {"sha": sha, "diff_hash": diff_hash(cwd, f"{sha}~1", commit_files)}
 
 
 def merge_local(cwd: Path, branch: str, target: str, approved_sha: str) -> dict[str, str]:

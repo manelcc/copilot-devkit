@@ -11,7 +11,9 @@ from devtools.runtime.manualguide import (
     require_text,
     validate_legacy_step,
     validate_tutorial,
+    validate_tutorial_appendices,
     validate_tutorial_overview,
+    validate_xcode_project_actions,
 )
 
 render_manual_implementation_plan = manualguide.render_manual_implementation_plan
@@ -74,6 +76,7 @@ def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, An
         problems.append(f"schema_version: debe ser {SCHEMA_VERSION}")
     if not legacy:
         validate_tutorial_overview(plan, problems)
+        validate_tutorial_appendices(plan, problems)
     for key in _REQUIRED_TEXT:
         if not isinstance(plan.get(key), str) or not plan[key].strip():
             problems.append(f"{key}: obligatorio y no vacío")
@@ -155,6 +158,7 @@ def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, An
         covered_changes = {step.get("change_id") for step in implementation_steps if isinstance(step.get("change_id"), str)}
         for change_id in sorted(change_ids - covered_changes):
             problems.append(f"{change_id}: ningún paso de implementación lo desarrolla")
+        validate_xcode_project_actions(plan, problems)
     for ac in sorted(ac_ids):
         if not covered_by_change[ac]:
             problems.append(f"{ac}: ningún cambio lo implementa")
@@ -187,8 +191,10 @@ def render_markdown(plan: dict[str, Any], work_item: dict[str, Any]) -> str:
                      f"{', '.join(tests)} | {', '.join(risks) or '-'} |")
     lines += ["", "## 3. Implementation Steps", ""]
     for change in plan["changes"]:
-        lines += [f"### {change['id']}: {change.get('title', '')}", "",
-                  f"- **Files affected**: {', '.join(f'`{f}`' for f in change['files'])}", ""]
+        lines += [f"### {change['id']}: {change.get('title', '')}", ""]
+        if change.get("repo_id"):
+            lines.append(f"- **Repository**: `{change['repo_id']}`")
+        lines += [f"- **Files affected**: {', '.join(f'`{f}`' for f in change['files'])}", ""]
     lines += ["## 4. Test Strategy", ""]
     lines += [f"- `{t['id']}` ({t['type']}): {t.get('title', '')}" for t in plan["tests"]]
     lines += ["", f"Smoke: {', '.join(map(str, plan['smoke']))}", "", "## 5. Risks", ""]
