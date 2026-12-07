@@ -4,12 +4,18 @@
 
 ## 1. Objetivo
 
+Seguimiento de DEVKIT-01 a DEVKIT-05 (2026-11-09): [plan aprobado de aprobaciones y evidencia manual](devkit-plan-manual-evidence-chat-approvals.md) y [procedimiento comun para proyectos consumidores](devkit-guide-manual-run-recovery.md). La entrega conserva gates, historial y autorizacion humana entre areas.
+
+
 Convertir el ciclo actual (`devkit-development-lifecycle`, conducido por chat) en un **workflow durable, gobernado y reanudable** que:
 
 1. Pueda **iniciarse en cualquier área** (Initialization, Development, Integration, QA) si se cumplen sus precondiciones.
 2. **Persista** dónde estaba el trabajo y qué queda pendiente, para retomarlo días después.
 3. Separe lo **determinista** (estados, gates, políticas, idempotencia) de lo **razonado por LLM** (análisis, código, diagnóstico).
 4. Se migre **por áreas**, sin romper el ciclo actual mientras dure la transición.
+5. Mantenga una frontera explícita entre DEV y QA: DEV demuestra calidad de implementación
+   (incluidos tests unitarios); QA comprueba integración y recorridos end-to-end contra un
+   entorno identificado, mediante ejecuciones automáticas y pruebas asistidas por una persona.
 
 ## 2. Decisión arquitectónica central
 
@@ -63,8 +69,9 @@ Por qué así en este repositorio:
 CREATED
  -> INIT.DISCOVER -> INIT.STACK_DETECT -> INIT.CONFIG -> INIT.CAPABILITIES -> INIT.WORK_ITEM -> INIT.BASELINE -> INIT.CONTEXT -> INIT.PLAN -> INIT.READY
  -> DEV.PREPARE -> DEV.IMPLEMENT -> DEV.GATES -> DEV.READY
+ -> QA.PLAN -> QA.GENERATE -> QA.EXECUTE -> QA.REGRESSION -> QA.READY   (omitible desde DEV.READY con aprobación)
+ -> [LEARN.HARVEST -> LEARN.CLASSIFY -> LEARN.DOC_SYNC -> LEARN.SKILL_DRAFT -> LEARN.READY]   (obligatorio: se atraviesa siempre tras QA o con QA diferida; lo opcional es generar docs/skills; ver 16)
  -> INT.COMMIT -> INT.PUSH -> INT.MR -> INT.CI_MONITOR <-> INT.CI_REPAIR -> INT.READY
- -> QA.PLAN -> QA.GENERATE -> QA.EXECUTE -> QA.REGRESSION -> QA.READY
  -> COMPLETED
 Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED_TERMINAL
 ```
@@ -90,6 +97,13 @@ Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED
 3. Las políticas se hacen cumplir por código y por servidor (branch protection, CODEOWNERS); el prompt solo orienta.
 4. El contenido recuperado (US, logs, repo) es dato no confiable; no altera políticas.
 5. Máximos acotados: ciclos de reparación, reintentos, iteraciones (`MAX_ITERATIONS` actual se conserva).
+6. DEV es responsable de ejecutar y evidenciar tests unitarios. QA no los vuelve a ejecutar ni
+   permite casos unitarios como sustituto de integración/E2E.
+7. Ningún caso QA puede declararse `passed` por una afirmación del agente: debe proceder de un
+   runner registrado o de una ejecución manual con resultado y evidencias explícitas. Lo
+   automático y lo que requiere intervención humana se identifican y reportan por separado.
+8. Toda ejecución QA identifica el artefacto desplegado y el entorno probado; un informe incompleto,
+   con casos omitidos sin resolver o evidencias obligatorias ausentes, no habilita INT.
 
 ## 4. Mapa de áreas y planes
 
@@ -101,6 +115,7 @@ Transversales: PAUSED | BLOCKED | WAITING_APPROVAL | FAILED_RECOVERABLE | FAILED
 | `05-plan-development.md` | Development | Phase B, C, D, E |
 | `06-plan-integration.md` | Integration | Phase H, I + (nuevo) push, MR, CI |
 | `07-plan-qa.md` | QA | Phase F, G + `devkit-qa-testcase-agent` |
+| `16-plan-learn.md` | LEARN (obligatorio) | (nuevo) conocimiento: doc derivada y skills de proyecto/plataforma |
 | `08-plan-observability-evals.md` | Transversal | (nuevo) |
 | `09-plan-migration-portability.md` | Migración, deprecación, multi-proveedor | Orquestadores por stack |
 | `10-stack-profiles.md` | Transversal: perfiles Android, iOS, KMP, CMP y Python (detección, gates, capas de test, rutas protegidas) | Lógica por stack dispersa en orquestadores |
@@ -135,6 +150,7 @@ Fuente única de seguimiento. El detalle por WP vive en la sección "Estado de i
 | 6 | 08 | Cerrada con excepciones (en `develop` local) | `feature/agentic-ola6-observability` | Ver 08 §6: sin exportación OTel, sin CI en el repo, WP-08.7 pendiente, dataset parcial |
 | 7 | 09 | Cerrada con excepciones (en `develop` local) | `feature/agentic-ola7-migration` | Ver 09 §9 |
 | Cierre | 08, 09 | Hecho (rama `feature/agentic-closeout`) | `feature/agentic-closeout` | Solo lo que exige uso real: 2 US en `runtime` para retirar `legacy`, emulador/Xcode/Gradle reales, Azure DevOps. Piloto: `13-guia-piloto-mycardiochef.md` |
+| Extensión | 03, 05, 07 | Implementada (sin commit): aplicabilidad de unit tests `required \| not_applicable` con política congelada por run y migración aprobada de runs existentes (`devkit-plan-unit-tests-applicability.md`) | rama de trabajo actual | QA manual/`qa_waiver` y smoke quedan en US separada |
 
 Dependencias: 02 → todo · 03 → 05, 06 · 04 → 05 · 05 → 06 · 06 → 07 (QA puede arrancar con `--adopt-mr`). 08 es incremental: cada ola aporta sus escenarios de evaluación.
 
@@ -150,7 +166,7 @@ Dependencias: 02 → todo · 03 → 05, 06 · 04 → 05 · 05 → 06 · 06 → 0
 |---|---|---|---|
 | 001 | Runtime: propio Python vs LangGraph vs OpenAI Agents SDK | **Aprobado**: propio mínimo (state machine + store) tras interfaz `WorkflowRuntime`; evolucionará | Licencias de LangGraph/SDK sin verificar (no bloquea) |
 | 007 | Alcance de proveedores | **Aprobado**: desarrollo solo GitLab; GitHub y Azure DevOps quedan preparados tras los puertos, sin desarrollar | — |
-| 008 | D-QA-1: E2E y smoke | **Aprobado**: pasan al área QA tras integración (se conserva un smoke local mínimo en DEV) | — |
+| 008 | D-QA-1 → D-QA-2: E2E y smoke | **Revisado**: QA va entre DEV e INT (INIT→DEV→QA→INT), omitible con aprobación si no hay fichas automatizables; se conserva un smoke local mínimo en DEV. Ver `07` §2 | — |
 | 009 | Activos oficiales de Android (CLI `android` y skills) | **Aprobado**: se referencian, no se copian, como dependencias opcionales detectadas en INIT con wrapper `devkit-`; se usan en **DEV y QA** | Ver `10-stack-profiles.md` §2.1 |
 | 010 | Skills oficiales frente a skills DevKit con solape | **Aprobado**: composición en runtime, sin fusionar ficheros; el manifiesto carga el oficial (procedimiento) y el DevKit (convenciones del equipo) | `10-stack-profiles.md` §2.2 |
 | 011 | Origen de los skills oficiales | **Aprobado**: siempre desde la web (última versión oficial al crear el run), fijada con tag, SHA y hash en el manifiesto; la copia instalada solo es fallback sin versión conocida | Lista blanca de orígenes; no amplían permisos; scripts con aprobación |

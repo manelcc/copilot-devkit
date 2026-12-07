@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from devtools.runtime.stackdetect import detect_stacks
 
 
@@ -122,6 +121,22 @@ def test_python_service(tmp_path: Path) -> None:
     assert "framework web declarado" in module["evidence"]
 
 
+def test_angular_web_project(tmp_path: Path) -> None:
+    write(tmp_path, "package.json", '{"dependencies": {"@angular/core": "^19.0.0"}}')
+    write(tmp_path, "angular.json", '{"version": 1, "projects": {"app": {}}}')
+    write(tmp_path, "src/app/app.component.ts", "export class AppComponent {}")
+    module = by_path(detect_stacks(tmp_path))["."]
+    assert module["profile"] == "web-angular"
+    assert module["confidence"] == "high"
+    assert "@angular/core en package.json" in module["evidence"]
+
+
+def test_generic_node_project_is_not_classified_as_angular(tmp_path: Path) -> None:
+    write(tmp_path, "package.json", '{"dependencies": {"express": "^5.0.0"}}')
+    write(tmp_path, "src/index.ts", "export const value = 1")
+    assert detect_stacks(tmp_path)["modules"] == []
+
+
 def test_mixed_monorepo_one_profile_per_module(tmp_path: Path) -> None:
     write(tmp_path, "android/build.gradle.kts", COMPOSE_BUILD)
     write(tmp_path, "android/src/Main.kt", "@Composable fun A() {}")
@@ -137,6 +152,29 @@ def test_mixed_monorepo_one_profile_per_module(tmp_path: Path) -> None:
 def test_empty_project_has_no_modules(tmp_path: Path) -> None:
     write(tmp_path, "README.md", "hola")
     assert detect_stacks(tmp_path)["modules"] == []
+
+
+def test_empty_project_can_declare_bootstrap_target(tmp_path: Path) -> None:
+    result = detect_stacks(tmp_path, target_profile="web-angular")
+    module = by_path(result)["."]
+    assert module["profile"] == "web-angular"
+    assert module["confidence"] == "declared"
+    assert module["status"] == "resolved"
+    assert module["evidence"] == ["stack objetivo declarado explícitamente para bootstrap"]
+    assert result["unresolved"] == []
+
+
+def test_unclassified_root_manifest_can_declare_bootstrap_target(tmp_path: Path) -> None:
+    write(tmp_path, "package.json", '{"dependencies": {"vite": "^6.0.0"}}')
+    result = detect_stacks(tmp_path, target_profile="web-angular")
+    assert by_path(result)["."]["confidence"] == "declared"
+    assert result["profiles"] == ["web-angular"]
+
+
+def test_target_profile_cannot_override_detected_module(tmp_path: Path) -> None:
+    write(tmp_path, "package.json", '{"dependencies": {"@angular/core": "^19.0.0"}}')
+    with pytest.raises(ValueError, match="solo se puede declarar"):
+        detect_stacks(tmp_path, target_profile="web-angular")
 
 
 def test_skipped_directories_are_ignored(tmp_path: Path) -> None:

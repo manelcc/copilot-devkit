@@ -1,0 +1,222 @@
+{
+  "catalog": "clean-code-typescript-rules",
+  "version": "1.0.0",
+  "schema": "clean-code-rule-v1",
+  "language": "typescript",
+  "rule_count": 10,
+  "rules": [
+    {
+      "id": "CC-TS-001",
+      "language": "typescript",
+      "category": "classes",
+      "severity": "high",
+      "title": "Keep one responsibility per type",
+      "description": "A class, service, component, or module should have one cohesive reason to change.",
+      "rationale": "Types that combine unrelated UI, transport, persistence, and business responsibilities are difficult to test and evolve.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Identify the reasons to change from public methods, injected dependencies, and side effects; do not infer a violation from a generic name alone."
+      },
+      "bad_example": "class AccountService { renderAccount(); saveAccount(); sendMarketingEmail(); }",
+      "good_example": "class AccountRepository { saveAccount(); } class AccountPresenter { renderAccount(); }",
+      "fix_strategy": [
+        "List the distinct reasons the type changes.",
+        "Extract cohesive responsibilities behind explicit interfaces where needed."
+      ],
+      "tags": ["srp", "cohesion", "angular"],
+      "references": ["https://angular.dev/style-guide"]
+    },
+    {
+      "id": "CC-TS-002",
+      "language": "typescript",
+      "category": "functions",
+      "severity": "medium",
+      "title": "Keep functions focused on one operation",
+      "description": "A function should perform one coherent operation at a consistent level of abstraction.",
+      "rationale": "Functions that validate input, coordinate unrelated effects, transform data, and render output are harder to reason about and test.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Review branches, side effects, and distinct abstraction levels; line count alone is not proof of a violation."
+      },
+      "bad_example": "function submitOrder() { validate(); save(); sendEmail(); updateDashboard(); }",
+      "good_example": "function submitOrder() { const order = validateOrder(); return orderRepository.save(order); }",
+      "fix_strategy": [
+        "Separate independent effects into cohesive functions.",
+        "Keep orchestration readable and delegate focused work to named helpers."
+      ],
+      "tags": ["functions", "single-purpose"],
+      "references": ["https://www.typescriptlang.org/docs/"]
+    },
+    {
+      "id": "CC-TS-003",
+      "language": "typescript",
+      "category": "complexity",
+      "severity": "medium",
+      "title": "Limit branching and nesting",
+      "description": "Avoid deeply nested conditionals and functions with many independent decision paths.",
+      "rationale": "High branching complexity increases the number of behaviors that must be understood and tested.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Record the branches or nesting in the affected symbol and explain the resulting decision paths."
+      },
+      "bad_example": "if (a) { if (b) { if (c) { doWork(); } } }",
+      "good_example": "if (!a || !b || !c) return; doWork();",
+      "fix_strategy": [
+        "Use guard clauses for invalid or exceptional cases.",
+        "Extract a named predicate or cohesive decision when it reduces cognitive load."
+      ],
+      "tags": ["complexity", "readability"],
+      "references": ["https://www.typescriptlang.org/docs/"]
+    },
+    {
+      "id": "CC-TS-004",
+      "language": "typescript",
+      "category": "general",
+      "severity": "high",
+      "title": "Avoid unchecked any at boundaries",
+      "description": "Do not allow unvalidated any values to flow through application logic or public APIs.",
+      "rationale": "Unchecked any disables type checking and can propagate invalid runtime data across many call sites.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Distinguish deliberate, narrowly-scoped interop from unvalidated values that cross module or API boundaries."
+      },
+      "bad_example": "function loadUser(response: any) { return response.user.name; }",
+      "good_example": "function loadUser(response: unknown): User { return userSchema.parse(response); }",
+      "fix_strategy": [
+        "Use unknown at untrusted boundaries.",
+        "Validate or narrow values before use and expose explicit domain types."
+      ],
+      "tags": ["types", "validation", "boundaries"],
+      "references": ["https://www.typescriptlang.org/docs/handbook/2/narrowing.html"]
+    },
+    {
+      "id": "CC-TS-005",
+      "language": "typescript",
+      "category": "error-handling",
+      "severity": "medium",
+      "title": "Handle asynchronous failures explicitly",
+      "description": "Promise-based operations must expose or handle rejection paths instead of silently discarding failures.",
+      "rationale": "Unobserved failures create misleading success behavior and make runtime errors difficult to diagnose.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Trace rejected promises through callers and verify the application's established error-handling policy."
+      },
+      "bad_example": "void saveSettings();",
+      "good_example": "await saveSettings();",
+      "fix_strategy": [
+        "Await the operation or return its Promise to the caller.",
+        "Handle expected failures at the boundary with the project's standard error reporting."
+      ],
+      "tags": ["async", "errors"],
+      "references": ["https://www.typescriptlang.org/docs/"]
+    },
+    {
+      "id": "CC-TS-006",
+      "language": "typescript",
+      "category": "architecture",
+      "severity": "medium",
+      "title": "Keep Angular components focused on presentation",
+      "description": "Components should coordinate view state and presentation rather than own substantial transport, persistence, or domain workflows.",
+      "rationale": "Moving reusable application and data-access behavior out of components improves testability and keeps UI changes localized.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Judge responsibility from actual behavior and dependencies; simple component-local state and event handling are appropriate."
+      },
+      "bad_example": "@Component({}) class OrdersComponent { async load() { /* fetch, map, persist, calculate */ } }",
+      "good_example": "@Component({}) class OrdersComponent { readonly orders = this.ordersPort.orders; }",
+      "fix_strategy": [
+        "Move reusable workflows or data access to an appropriately scoped service or port.",
+        "Keep view-specific state and rendering decisions in the component."
+      ],
+      "tags": ["angular", "components", "srp"],
+      "references": ["https://angular.dev/style-guide"]
+    },
+    {
+      "id": "CC-TS-007",
+      "language": "typescript",
+      "category": "naming",
+      "severity": "low",
+      "title": "Use names that reveal intent",
+      "description": "Names should communicate a symbol's role and avoid unexplained abbreviations or overly generic terms.",
+      "rationale": "Intent-revealing names reduce the need for comments and lower the cost of understanding call sites.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Report only names whose ambiguity is demonstrated by their usage or domain context."
+      },
+      "bad_example": "const x = getData();",
+      "good_example": "const patientProfile = loadPatientProfile();",
+      "fix_strategy": [
+        "Rename the symbol using domain terminology and its actual behavior.",
+        "Update call sites consistently."
+      ],
+      "tags": ["naming"],
+      "references": ["https://angular.dev/style-guide"]
+    },
+    {
+      "id": "CC-TS-008",
+      "language": "typescript",
+      "category": "general",
+      "severity": "low",
+      "title": "Replace unexplained literals with named constants",
+      "description": "Repeated or domain-significant literal values should be represented by a descriptive constant.",
+      "rationale": "Named constants communicate intent and prevent inconsistent changes to the same policy value.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Do not flag self-explanatory values such as array indexes or values whose meaning is clear from the immediate operation."
+      },
+      "bad_example": "if (retryCount > 4) stopRetrying();",
+      "good_example": "const MAX_RETRIES = 4; if (retryCount > MAX_RETRIES) stopRetrying();",
+      "fix_strategy": [
+        "Name the value at the narrowest appropriate scope.",
+        "Use the same constant at all call sites governed by that policy."
+      ],
+      "tags": ["constants", "magic-values"],
+      "references": ["https://www.typescriptlang.org/docs/"]
+    },
+    {
+      "id": "CC-TS-009",
+      "language": "typescript",
+      "category": "functions",
+      "severity": "medium",
+      "title": "Keep function parameters focused",
+      "description": "Functions with many independent parameters should use a cohesive options or input type.",
+      "rationale": "Long positional parameter lists are hard to call correctly and often indicate mixed responsibilities.",
+      "detection": {
+        "type": "threshold",
+        "metric": "non-context function parameters",
+        "operator": ">",
+        "value": 3,
+        "notes": "Exclude framework-injected context and assess options objects for cohesion before reporting."
+      },
+      "bad_example": "createUser(name, email, role, locale, timezone)",
+      "good_example": "createUser({ name, email, role, locale, timezone })",
+      "fix_strategy": [
+        "Group cohesive optional inputs into a named options type.",
+        "Split unrelated operations when parameters represent different responsibilities."
+      ],
+      "tags": ["functions", "parameters"],
+      "references": ["https://www.typescriptlang.org/docs/"]
+    },
+    {
+      "id": "CC-TS-010",
+      "language": "typescript",
+      "category": "comments",
+      "severity": "low",
+      "title": "Remove commented-out implementation code",
+      "description": "Do not retain obsolete executable statements as comments alongside the active implementation.",
+      "rationale": "Commented code obscures the current behavior and is not a reliable history mechanism.",
+      "detection": {
+        "type": "semantic",
+        "notes": "Report only comments that are demonstrably executable code, not explanatory examples or documentation."
+      },
+      "bad_example": "// saveProfile(profile);",
+      "good_example": "saveProfile(profile);",
+      "fix_strategy": [
+        "Delete obsolete commented code.",
+        "Keep explanatory comments only when they add intent that code cannot express."
+      ],
+      "tags": ["comments", "maintenance"],
+      "references": ["https://www.typescriptlang.org/docs/"]
+    }
+  ]
+}

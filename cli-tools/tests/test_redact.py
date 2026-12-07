@@ -6,9 +6,14 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
-from devtools.runtime.redact import find_secrets, redact, redact_json, scan_file, scan_paths
+from devtools.runtime.redact import (
+    find_secrets,
+    redact,
+    redact_json,
+    scan_file,
+    scan_paths,
+)
 
 # Valores sintéticos con el formato de cada proveedor; no son credenciales reales.
 AWS = "AKIA" + "ABCDEFGHIJKLMNOP"
@@ -58,6 +63,49 @@ def test_placeholders_and_types_are_not_flagged(text):
     assert find_secrets(text) == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"@csstools/css-tokenizer": "8.1.0"',
+        '"@inquirer/password": "2.1.0"',
+        '{"@scope/access-key-helper": {"version": "1.0.0"}}',
+    ],
+)
+def test_dependency_names_containing_secret_keywords_are_not_flagged(text):
+    assert find_secrets(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "val password = request.password",
+        "password = getPasswordFromVault()",
+        "token = tokenProvider.currentToken",
+        "const passwordError = 'login.password.error'",
+        "password_error_message = invalid_password_message",
+        'passwordField = "inputPassword"',
+        'password: "changeme123"',
+        "api_key_header = X-Api-Key-Header",
+        "if (password == confirmPassword) {",
+        'val secret = "aaaaaaaaaaaa"',
+        'tokenUrl = "https://example.com/oauth/token"',
+    ],
+)
+def test_code_expressions_and_metadata_are_not_flagged(text):
+    assert find_secrets(text, "src/Login.kt") == []
+
+
+def test_unquoted_values_count_only_in_config_files():
+    assert find_secrets("storePassword=Abc12345!", "gradle.properties")
+    assert find_secrets("val storePassword = Abc12345!", "Build.kt") == []
+    assert find_secrets('val storePassword = "Abc12345!"', "Build.kt")
+
+
+def test_generic_credentials_are_ignored_in_tests_but_provider_formats_are_not():
+    assert find_secrets('password = "hunter2hunter2"', "src/test/LoginTest.kt") == []
+    assert find_secrets(f"key={AWS}", "src/test/LoginTest.kt")
+
+
 def test_findings_report_the_line_but_never_the_value():
     findings = find_secrets(f"uno\ndos\nkey={AWS}\n")
     assert findings and findings[0].line == 3
@@ -90,6 +138,18 @@ def test_scan_file_skips_binary_and_large_files(tmp_path):
     assert scan_file(tmp_path / "missing") is None
 
 
+def test_scan_package_lock_ignores_dependency_names_but_scans_other_values(tmp_path):
+    lockfile = tmp_path / "package-lock.json"
+    lockfile.write_text(
+        '{\n  "dependencies": {\n'
+        '    "js-tokens": "4.0.0",\n'
+        '    "@csstools/css-tokenizer": "8.1.0"\n'
+        '  },\n  "password": "hunter2hunter2"\n}\n'
+    )
+    findings = scan_file(lockfile)
+    assert [(finding.kind, finding.line) for finding in findings] == [("credential_assignment", 6)]
+
+
 def test_scan_paths_reports_files_lines_and_skips(tmp_path):
     (tmp_path / "ok.txt").write_text("nada\n")
     (tmp_path / "bad.env").write_text(f"x=1\nkey={AWS}\n")
@@ -110,7 +170,7 @@ def test_secrets_never_reach_state_or_events(service, settings, store):
     raw = (store.root / run_id / "state.json").read_text() + (store.root / run_id / "events.jsonl").read_text()
     assert GITLAB not in raw and GITHUB not in raw
     assert state.recovery["resume_hint"] == "token: [REDACTED:github_token]"
-    accepted = [e for e in store.read_events(run_id) if e["type"] == "checkpoint_accepted"][0]
+    accepted = next(e for e in store.read_events(run_id) if e["type"] == "checkpoint_accepted")
     assert accepted["payload"]["redactions"] == 2
 
 

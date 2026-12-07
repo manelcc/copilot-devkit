@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-
 from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore

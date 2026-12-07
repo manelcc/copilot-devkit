@@ -1,4 +1,4 @@
-"""Plantilla de MR v2 (WP-06.7): trazable a run, plan, SHA y criterios de aceptación."""
+"""Fallback de MR v2 (WP-06.7): trazable a run, plan, SHA y criterios de aceptación."""
 from __future__ import annotations
 
 from typing import Any

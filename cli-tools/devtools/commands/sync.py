@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,6 +12,72 @@ import click
 
 MANIFEST_FILE = "devtools.manifest.json"
 LOCK_FILE = "devtools.lock.json"
+GIT_CACHE_DIR = Path.home() / ".cache" / "devtools" / "sources"
+DEFAULT_SKILLS = ("devkit-clean-code-guardian", "devkit-clean-architecture-quality")
+
+
+def _git(*args: str, cwd: Path | None = None) -> None:
+    try:
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as exc:
+        raise click.ClickException(f"git {' '.join(args)} falló: {exc.stderr.strip()}") from exc
+
+
+def _locate_manifest(explicit: str | None) -> Path:
+    if explicit:
+        return Path(explicit)
+    preferred = Path(".devkit") / MANIFEST_FILE
+    legacy = Path(MANIFEST_FILE)
+    if not preferred.exists() and legacy.exists():
+        return legacy
+    return preferred
+
+
+def _default_source_path() -> Path:
+    """DEVKIT_SOURCE env var, or the repo that contains this CLI (editable install)."""
+    env = os.environ.get("DEVKIT_SOURCE")
+    candidate = Path(env) if env else Path(__file__).resolve().parents[3]
+    if not (candidate / "skills").is_dir():
+        raise click.ClickException(
+            f"No se pudo determinar el origen de DEVKIT ('{candidate}'). "
+            "Define DEVKIT_SOURCE con la ruta del repo o crea el manifest a mano."
+        )
+    return candidate
+
+
+def _create_default_manifest(manifest_file: Path) -> None:
+    manifest = {
+        "source": {"type": "local", "path": str(_default_source_path())},
+        "sync": {"destination_base": ".github"},
+        "artifacts": [
+            {
+                "type": "skills",
+                "namespace": "global",
+                "destination": "skills",
+                "items": list(DEFAULT_SKILLS),
+            }
+        ],
+    }
+    manifest_file.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    click.echo(f"  [INIT] '{manifest_file}' no existía: creado con las skills por defecto")
+
+
+def _resolve_git_source(source_cfg: dict) -> Path:
+    """Clone/update the source repo into a local cache and return its path."""
+    url = source_cfg.get("url", "")
+    ref = source_cfg.get("ref", "main")
+    if not url or url.startswith("-") or ref.startswith("-"):
+        raise click.ClickException("source.url/source.ref inválidos para type='git'.")
+
+    cache = GIT_CACHE_DIR / hashlib.sha256(url.encode()).hexdigest()[:12]
+    if not (cache / ".git").is_dir():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        _git("clone", "--depth", "1", "--no-checkout", "--", url, str(cache))
+    _git("fetch", "--depth", "1", "origin", ref, cwd=cache)
+    _git("checkout", "--force", "FETCH_HEAD", cwd=cache)
+
+    subpath = source_cfg.get("path", "")
+    return cache / subpath if subpath else cache
 
 
 # ---------------------------------------------------------------------------
@@ -124,41 +192,90 @@ def _resolve_items(source_base: Path, artifact: dict) -> list[tuple[str, Path]]:
     return [(item, base / item) for item in artifact.get("items", [])]
 
 
+def _discover_new_items(manifest: dict, source_base: Path) -> list[tuple[dict, list[str]]]:
+    """Artefactos del origen, en los namespaces ya declarados, que el manifest aún no lista."""
+    found: list[tuple[dict, list[str]]] = []
+    for artifact in manifest.get("artifacts", []):
+        artifact_type = artifact.get("type", "skills")
+        namespace = artifact.get("namespace", "")
+        base = source_base / artifact_type / namespace if namespace else source_base / artifact_type
+        if not base.is_dir():
+            continue
+        if artifact_type == "skills":
+            available = [p.name for p in base.iterdir() if (p / "SKILL.md").is_file()]
+        elif artifact_type == "agents":
+            available = [p.name for p in base.iterdir() if p.is_file() and p.name.endswith(".agent.md")]
+        elif artifact_type == "instructions":
+            available = [p.name for p in base.iterdir() if p.is_file() and p.name.endswith(".instructions.md")]
+        else:
+            continue
+        known = set(artifact.get("items", []))
+        new = sorted(n for n in available if n not in known and not n.startswith("_"))
+        if new:
+            found.append((artifact, new))
+    return found
+
+
 @click.command()
 @click.option(
     "--manifest",
     "manifest_path",
-    default=MANIFEST_FILE,
-    show_default=True,
-    help="Ruta al archivo devtools.manifest.json.",
+    default=None,
+    help=(
+        "Ruta al devtools.manifest.json. Por defecto: .devkit/devtools.manifest.json, "
+        "o el de la raíz si ya existe."
+    ),
 )
 @click.option("--dry-run", is_flag=True, help="Muestra qué se copiaría sin aplicar cambios.")
 @click.option("--force", is_flag=True, help="Sobreescribe cambios locales sin preguntar.")
-def sync(manifest_path: str, dry_run: bool, force: bool) -> None:
+@click.option(
+    "--add-new",
+    is_flag=True,
+    help="Añade al manifest los artefactos nuevos del origen (en los namespaces ya declarados).",
+)
+def sync(manifest_path: str | None, dry_run: bool, force: bool, add_new: bool) -> None:
     """Importa artefactos desde DevTools-AI según devtools.manifest.json."""
-    manifest_file = Path(manifest_path)
+    manifest_file = _locate_manifest(manifest_path)
     if not manifest_file.exists():
-        raise click.ClickException(
-            f"No se encontró '{manifest_path}'. "
-            "Crea un devtools.manifest.json en la raíz del proyecto consumidor."
-        )
+        manifest_file.parent.mkdir(parents=True, exist_ok=True)
+        _create_default_manifest(manifest_file)
 
     manifest = _load_manifest(manifest_file)
 
     source_cfg = manifest.get("source", {})
-    if source_cfg.get("type") != "local":
+    source_type = source_cfg.get("type")
+    if source_type == "git":
+        source_base = _resolve_git_source(source_cfg)
+    elif source_type == "local":
+        source_base = Path(source_cfg.get("path", ""))
+    else:
         raise click.ClickException(
-            "Solo se soporta source.type='local' en esta versión."
+            "source.type debe ser 'local' o 'git'."
         )
-
-    source_base = Path(source_cfg.get("path", ""))
     if not source_base.is_dir():
         raise click.ClickException(f"source.path no existe o no es un directorio: '{source_base}'")
+
+    new_items = _discover_new_items(manifest, source_base)
+    if new_items:
+        listing = [f"{a.get('type', 'skills')}/{a.get('namespace', '')}/{n}".replace("//", "/")
+                   for a, names in new_items for n in names]
+        if add_new:
+            for artifact, names in new_items:
+                artifact["items"] = [*artifact.get("items", []), *names]
+            verb = "se añadirían" if dry_run else "añadidos"
+            click.echo(f"  [NEW] {len(listing)} artefacto(s) {verb} al manifest: {', '.join(listing)}")
+            if not dry_run:
+                manifest_file.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        else:
+            click.echo(
+                f"  [NEW] {len(listing)} artefacto(s) del origen no están en el manifest: {', '.join(listing)}\n"
+                "        Ejecuta `devtools sync --add-new` para añadirlos."
+            )
 
     sync_cfg = manifest.get("sync", {})
     destination_base = Path(sync_cfg.get("destination_base", ".github"))
 
-    lock_path = Path(LOCK_FILE)
+    lock_path = manifest_file.parent / LOCK_FILE
     lock_data = _load_lock(lock_path)
     lock_index: dict[str, dict] = {
         a["artifact"]: a for a in lock_data.get("artifacts", [])
@@ -214,10 +331,16 @@ def sync(manifest_path: str, dry_run: bool, force: bool) -> None:
                         click.echo(f"  [SKIP] Conservando '{dest_path}'")
                         continue
 
+            if dest_path.is_symlink() and dest_path.resolve() == source_path.resolve():
+                click.echo(f"  [OK] '{dest_path}' ya enlaza a la fuente (symlink): siempre actualizado")
+                continue
+
             if dry_run:
                 click.echo(f"  [DRY-RUN] Copiaría: '{source_path}' → '{dest_path}'")
             else:
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
+                if dest_path.is_symlink():
+                    dest_path.unlink()
                 if source_path.is_dir():
                     if dest_path.exists():
                         shutil.rmtree(dest_path)

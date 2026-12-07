@@ -1,10 +1,10 @@
 import click
 
-from devtools.commands.sync import sync
-from devtools.commands.scaffold import scaffold
-from devtools.commands.validate import validate
 from devtools.commands.list_cmd import list_cmd
 from devtools.commands.promote import promote
+from devtools.commands.scaffold import scaffold
+from devtools.commands.sync import sync
+from devtools.commands.validate import validate
 
 
 @click.group()

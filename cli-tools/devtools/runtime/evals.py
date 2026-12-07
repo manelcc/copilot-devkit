@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from . import observability, qa
 from .cifailure import classify as classify_ci

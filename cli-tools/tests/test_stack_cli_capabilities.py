@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.capabilities import SearchRoots, resolve_capabilities
 from devtools.runtime.inventory import build_inventory
@@ -36,7 +35,31 @@ def all_names(profile_id: str) -> tuple[list[str], list[str]]:
 
 def test_registry_is_coherent() -> None:
     assert validate_registry() == []
-    assert {"android-compose", "android-legacy", "ios-swiftui", "ios-uikit", "kmp", "cmp", "python"} <= set(PROFILES)
+    assert {"android-compose", "android-legacy", "ios-swiftui", "ios-uikit", "kmp", "cmp", "python",
+            "web-angular"} <= set(PROFILES)
+    architecture_skills = {
+        "android-compose": "devkit-android-clean-architecture-quality",
+        "android-legacy": "devkit-android-clean-architecture-quality",
+        "ios-swiftui": "devkit-ios-clean-architecture-quality",
+        "ios-uikit": "devkit-ios-clean-architecture-quality",
+        "python": "devkit-python-clean-architecture-quality",
+    }
+    for profile_id, profile in PROFILES.items():
+        if profile_id == "web-angular":
+            assert "devkit-angular-development" in profile.areas["DEV"].skills
+            continue
+        expected = architecture_skills.get(profile_id, "devkit-clean-architecture-quality")
+        assert expected in profile.areas["DEV"].skills
+
+
+def test_angular_profile_resolves_angular_agent_and_skill(tmp_path: Path) -> None:
+    agents, skills = all_names("web-angular")
+    roots = make_roots(tmp_path, agents, skills)
+    manifest = resolve_capabilities(tmp_path, ["web-angular"], roots, which=lambda _name: "/usr/bin/x")
+    assert manifest["status"] == "ready"
+    assert "devkit-angular-expert" in [item["name"] for item in manifest["areas"]["DEV"]["agents"]]
+    resolved_skills = {item["name"]: item for item in manifest["areas"]["DEV"]["skills"]}
+    assert resolved_skills["devkit-angular-development"]["status"] == "found"
 
 
 def test_manifest_ready_when_everything_exists(tmp_path: Path) -> None:
@@ -136,6 +159,43 @@ def test_cli_empty_project_fails(tmp_path: Path) -> None:
     assert "Sin señales" in result.output
 
 
+def test_cli_empty_project_declares_and_reuses_bootstrap_target(tmp_path: Path) -> None:
+    declared = invoke("stack", "detect", "--project-dir", str(tmp_path), "--target-profile", "web-angular",
+                      "--json")
+    assert declared.exit_code == 0, declared.output
+    module = json.loads(declared.output)["modules"][0]
+    assert module["confidence"] == "declared"
+    assert module["profile"] == "web-angular"
+
+    inventory = invoke("project", "inventory", "--project-dir", str(tmp_path), "--target-profile", "web-angular")
+    assert inventory.exit_code == 0, inventory.output
+    assert json.loads(inventory.output)["modules"] == [
+        {"path": ".", "languages": ["typescript"], "profile": "web-angular"}
+    ]
+
+    capabilities = invoke("capabilities", "resolve", "--project-dir", str(tmp_path), "--profile", "web-angular")
+    assert capabilities.exit_code == 0, capabilities.output
+    assert json.loads(capabilities.output)["profiles"] == ["web-angular"]
+
+    context = invoke("context", "build", "--project-dir", str(tmp_path), "--target-profile", "web-angular")
+    assert context.exit_code == 0, context.output
+    assert json.loads(context.output)["modules"][0]["profile"] == "web-angular"
+    assert not (tmp_path / ".devkit" / "project.yaml").exists()
+
+
+def test_cli_target_profile_requires_empty_project_and_valid_profile(tmp_path: Path) -> None:
+    touch(tmp_path / "package.json", '{"dependencies": {"@angular/core": "^19.0.0"}}')
+    detected = invoke("stack", "detect", "--project-dir", str(tmp_path), "--target-profile", "web-angular")
+    assert detected.exit_code != 0
+    assert "sin módulos detectados" in detected.output
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    unknown = invoke("stack", "detect", "--project-dir", str(empty), "--target-profile", "cobol")
+    assert unknown.exit_code != 0
+    assert "cobol" in unknown.output
+
+
 def test_cli_profiles_and_inventory(tmp_path: Path) -> None:
     assert "android-compose" in invoke("stack", "profiles").output
     touch(tmp_path / "pyproject.toml")
@@ -155,3 +215,15 @@ def test_cli_capabilities_profile_unknown(tmp_path: Path) -> None:
     result = invoke("capabilities", "resolve", "--project-dir", str(tmp_path), "--profile", "cobol")
     assert result.exit_code != 0
     assert "perfil desconocido" in result.output
+
+
+def test_skill_found_through_nested_symlinked_directory(tmp_path: Path) -> None:
+    from devtools.runtime.capabilities import _find_skill
+    real = tmp_path / "devkit" / "skills" / "android" / "compose" / "devkit-x"
+    real.mkdir(parents=True)
+    (real / "SKILL.md").write_text("---\nname: devkit-x\n---\n")
+    root = tmp_path / "project" / ".github" / "skills"
+    (root / "android" / "compose").mkdir(parents=True)
+    (root / "android" / "compose" / "devkit-x").symlink_to(real, target_is_directory=True)
+    assert _find_skill("devkit-x", (root,)) == str(root / "android" / "compose" / "devkit-x")
+    assert _find_skill("devkit-y", (root,)) is None

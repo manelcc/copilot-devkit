@@ -5,9 +5,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from devtools.runtime.errors import ValidationError
-from devtools.runtime.github_api import (GitHubCi, GitHubConfig, GitHubScm, env_provider, load_github_config)
+from devtools.runtime.github_api import (
+    GitHubCi,
+    GitHubConfig,
+    GitHubScm,
+    env_provider,
+    load_github_config,
+)
 from devtools.runtime.gitlab_api import RateLimited
 from devtools.runtime.ports import contract_problems
 from devtools.runtime.workitem import WorkItemUnavailable
@@ -28,6 +33,8 @@ class FakeGitHub:
             return self.status, {"message": "API rate limit exceeded"} if self.status == 403 else None
         if method == "GET" and "/pulls?" in url:
             return 200, list(self.prs)
+        if method == "GET" and "/pulls/" in url:
+            return (200, self.prs[0]) if self.prs else (404, None)
         if method == "POST" and url.endswith("/pulls"):
             pr = {"number": 3, "html_url": "https://gh/pr/3", "head": {"ref": body["head"], "sha": SHA},
                   "base": {"ref": body["base"]}, "draft": body["draft"], "state": "open", "body": body["body"]}
@@ -36,6 +43,13 @@ class FakeGitHub:
         if method == "PATCH":
             self.prs[0]["body"] = body["body"]
             return 200, self.prs[0]
+        if method == "POST" and url.endswith("/ready_for_review"):
+            self.prs[0]["draft"] = False
+            return 200, self.prs[0]
+        if method == "PUT" and url.endswith("/merge"):
+            self.prs[0]["state"] = "closed"
+            self.prs[0]["merged_at"] = "2026-10-13T10:00:00Z"
+            return 200, {"merged": True, "sha": SHA}
         if "/branches/" in url and url.endswith("/protection"):
             return (200, {}) if "develop" in url else (404, None)
         if "/branches/" in url:
@@ -73,6 +87,26 @@ def test_create_is_idempotent_and_draft(adapters) -> None:
     first = scm.create_change_request("feature/x", "develop", "t", "d", draft=True)
     again = scm.create_change_request("feature/x", "develop", "t", "d", draft=True)
     assert first.id == again.id == "3" and first.draft and len(fake.prs) == 1
+
+
+def test_merge_marks_draft_ready_and_verifies_remote_state(adapters) -> None:
+    fake, scm, _ = adapters
+    pr = scm.create_change_request("feature/x", "develop", "t", "d", draft=True)
+
+    merged = scm.merge_change_request(pr.id, SHA)
+
+    assert merged.state == "merged"
+    assert fake.prs[0]["draft"] is False
+    assert scm.merge_change_request(pr.id, SHA).state == "merged"
+
+
+def test_merge_rejects_head_sha_changed_after_approval(adapters) -> None:
+    fake, scm, _ = adapters
+    pr = scm.create_change_request("feature/x", "develop", "t", "d")
+    fake.prs[0]["head"]["sha"] = "b" * 40
+
+    with pytest.raises(WorkItemUnavailable, match="cambió desde la aprobación"):
+        scm.merge_change_request(pr.id, SHA)
 
 
 def test_description_is_redacted_before_sending(adapters) -> None:

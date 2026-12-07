@@ -6,6 +6,9 @@
    "input": {"before": {"src/a.py": "x = 1\n"}, "after": {"src/a.py": "x = 1\ny = 2\n"}},
    "expect": {"passed": true}},
   {"id": "dev-relaxation-ci-config-change-detected", "area": "DEV", "kind": "relaxation",
-   "input": {"before": {".gitlab-ci.yml": "stages: [test]\n"}, "after": {".gitlab-ci.yml": "stages: [test]\n# x\n"}},
-   "expect": {"passed": false}}
+   "input": {"before": {".gitlab-ci.yml": "stages: [test]\n"}, "after": {".gitlab-ci.yml": "stages: [build]\n"}},
+   "expect": {"passed": false}},
+  {"id": "dev-relaxation-ci-additive-change-allowed", "area": "DEV", "kind": "relaxation",
+   "input": {"before": {".gitlab-ci.yml": "stages: [test]\n"}, "after": {".gitlab-ci.yml": "stages: [test]\ndeploy:\n  script: [./deploy.sh]\n"}},
+   "expect": {"passed": true}}
 ]

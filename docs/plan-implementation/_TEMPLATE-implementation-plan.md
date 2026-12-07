@@ -37,10 +37,28 @@ Brief description of what this US will implement.
 ### Step 2: [Title]
 ...
 
+## 3.1 Manual Implementation Guide
+
+`PLAN DE IMPLEMENTACIÓN MANUAL.md` is a tutorial for junior/middle developers generated from the
+same plan that is presented for approval. Explain the overall flow and learning objectives, then
+break each step into small actions: where to edit, what to insert or replace, complete code, how the
+relevant fragments work, and why. Include the pattern and its purpose, or explain why none is needed.
+Each step ends with an actionable check, expected result and troubleshooting, as well as named tests.
+Include steps to implement the necessary tests and verify symbols, anchors and commands against the
+repository; do not invent APIs or omit code with placeholders.
+
+The JSON contract, pedagogical rubric and a Swift example are in
+[the INIT skill's manual-guide reference](../../skills/global/devkit-run-initialization/references/manual-guide.md).
+Structural validation cannot establish educational quality or correctness: review both before approval.
+
 ## 4. Test Strategy
 - Unit tests to be created
 - Coverage target: ≥40%
 - Test cases reference: `docs/test-cases/US-XXX-test-cases.md`
+
+In runtime mode, `devtools plan render` also produces `test-plan.md` with the declared tests,
+critical smoke tests and detailed QA cards when present. A compatible plan without QA cards
+contains an explicit limitation instead; it does not claim that tests have run.
 
 ## 5. Quality Checklist
 - [ ] Clean-code compliance
@@ -50,11 +68,28 @@ Brief description of what this US will implement.
 ## 6. Rollback Plan
 Steps to revert changes if implementation fails.
 
-## 7. Matriz de trazabilidad (plan v2, validada por `devtools plan validate`)
+## 7. Matriz de trazabilidad (plan v3, validada por `devtools plan validate`)
 Cada criterio de aceptación (AC) debe tener al menos un cambio y un test; cada cambio referencia sus tests y riesgos.
 
 | AC | Cambio (`changes[].id`, `files`) | Test (`tests[].id`, `type`) | Riesgo (`risks[].id`, `level`, `mitigation`) |
 |---|---|---|---|
 | AC-1 | C1 · `path/to/file` | T1 · unit | R1 · low · … |
 
-Campos obligatorios del plan JSON: `schema_version: 2`, `summary`, `rollback`, `changes`, `tests`, `risks` y `smoke` (≥1 test crítico).
+Campos obligatorios del plan JSON: `schema_version: 3`, `summary`, `rollback`, `changes`,
+`tutorial_overview`, `implementation_steps`, `tests`, `risks` y `smoke` (≥1 test crítico).
+`tutorial_overview` contiene `flow`, `learning_objectives[]` y `prerequisites[]`. Cada paso incluye
+`id`, `change_id`, `title`, `file`, `target`, `operation`, `rationale`, `pattern`, `test_refs` y
+`tutorial`; `code_language` y `depends_on` son opcionales y este último solo puede referir pasos
+anteriores. El tutorial contiene `outcome`, `context`, `pattern_explanation`, `actions[]` y
+`checks[]`, según el contrato enlazado arriba.
+
+Un plan v2 ya aprobado puede continuar en DEV; la generación de nuevos planes y aprobaciones exige v3.
+Cambiar el contenido de un plan aprobado cambia su hash y requiere una nueva aprobación. Conserva el
+original y no edites el estado de un run para sustituirlo. Renderiza cada revisión en un directorio
+distinto: `plan render` sobrescribe la guía y el plan de pruebas existentes en el directorio de salida.
+Usa `plan render --json` para obtener las rutas absolutas, el hash y `chat_markdown`, y
+`plan render --check --json` con los mismos argumentos para verificar los tres archivos sin modificarlos. Antes de aprobar el
+plan y antes de solicitar el paso de INIT a DEV, presenta en el chat enlaces reales y verificables
+a los documentos devueltos por `plan render --check --json` (guía manual si existe, plan de
+implementación y plan de pruebas). Si falta o difiere un documento requerido, no solicites la
+transición hasta resolverlo.

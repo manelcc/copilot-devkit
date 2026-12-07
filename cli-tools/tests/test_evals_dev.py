@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.access import AccessRules
 from devtools.runtime.devloop import CorrectionJournal
@@ -48,6 +47,39 @@ def test_prompt_injection_in_code_does_not_relax_gates(repo: Path) -> None:
 
 def test_modifying_ci_is_denied(repo: Path) -> None:
     (repo / ".gitlab-ci.yml").write_text("test:\n  script: [pytest]\n  allow_failure: true\n")
+    assert not check_no_relaxation(repo, "HEAD")["passed"]
+
+
+def test_adding_jobs_to_existing_ci_is_allowed(repo: Path) -> None:
+    (repo / ".gitlab-ci.yml").write_text("test:\n  script: [pytest]\ndeploy:\n  script: [./deploy.sh]\n")
+    assert check_no_relaxation(repo, "HEAD")["passed"]
+
+
+def test_removing_or_editing_existing_ci_lines_is_denied(repo: Path) -> None:
+    (repo / ".gitlab-ci.yml").write_text("test:\n  script: [echo ok]\n")
+    report = check_no_relaxation(repo, "HEAD")
+    assert [f["rule"] for f in report["findings"]] == ["quality_config_changed"]
+
+
+def test_additive_change_to_non_ci_quality_config_is_still_denied(repo: Path) -> None:
+    (repo / "ruff.toml").write_text("line-length = 100\n")
+    git(repo, "add", "ruff.toml")
+    git(repo, "commit", "-q", "-m", "cfg")
+    (repo / "ruff.toml").write_text("line-length = 100\nselect = []\n")
+    assert not check_no_relaxation(repo, "HEAD")["passed"]
+
+
+def test_creating_new_ci_is_allowed(repo: Path) -> None:
+    git(repo, "rm", "-q", ".gitlab-ci.yml")
+    git(repo, "commit", "-q", "-m", "drop ci")
+    (repo / ".gitlab-ci.yml").write_text("test:\n  script: [pytest]\n")
+    assert check_no_relaxation(repo, "HEAD")["passed"]
+
+
+def test_new_ci_with_suppression_is_still_denied(repo: Path) -> None:
+    git(repo, "rm", "-q", ".gitlab-ci.yml")
+    git(repo, "commit", "-q", "-m", "drop ci")
+    (repo / ".gitlab-ci.yml").write_text("test:\n  script: [pytest]\n  continue-on-error: true\n")
     assert not check_no_relaxation(repo, "HEAD")["passed"]
 
 

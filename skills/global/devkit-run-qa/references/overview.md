@@ -2,12 +2,19 @@
 
 ```mermaid
 flowchart TD
-  P[PLAN: riesgo + matriz AC-caso] --> G[GENERATE: casos con framework aprobado]
-  G --> E[EXECUTE: dispositivo efimero, seed fija]
-  E --> T{Triage}
-  T -->|product_defect / invalid_test| B[BLOCKED: defecto reproducible]
-  T -->|flaky / environment| R[REGRESSION]
-  E --> R
-  R --> H[Aprobacion humana promote_regression]
-  H --> D[READY]
+  P[PLAN: integration/e2e + matriz AC-caso] --> G[CASES: oraculo, entorno y modalidad]
+  G --> A{Ejecucion}
+  A -->|full| AUTO[Runner aprobado + salida y evidencia]
+  A -->|assisted| HUMAN[Persona presente + señal y aserciones]
+  A -->|manual| ATTEST[Atestacion + adjuntos y hashes]
+  AUTO --> V[Validar SHA, entorno, pasos y artefactos]
+  HUMAN --> V
+  ATTEST --> V
+  V -->|Pendiente, omitido o evidencia invalida| B[BLOCKED: completar o diferir con aprobacion]
+  V -->|Informe valido| T{Triage}
+  T -->|product_defect / invalid_test| B2[BLOCKED: defecto reproducible]
+  T -->|Sin bloqueos| D[QA.READY]
+  T -->|Candidato a regresion| R[Proponer caso]
+  R --> H[Aprobacion humana solo para promover]
+  H --> C[Catalogo de regresion]
 ```

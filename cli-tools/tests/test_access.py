@@ -4,8 +4,13 @@ import os
 from pathlib import Path
 
 import pytest
-
-from devtools.runtime.access import OP_READ, OP_WRITE, AccessRules, compile_pattern, parse_rules
+from devtools.runtime.access import (
+    OP_READ,
+    OP_WRITE,
+    AccessRules,
+    compile_pattern,
+    parse_rules,
+)
 from devtools.runtime.errors import ValidationError
 
 
@@ -50,12 +55,10 @@ def test_default_is_allow(tmp_path):
     assert _action(_rules(tmp_path), "src/main/App.kt") == "allow"
 
 
-def test_base_catalog_protects_infra_but_project_can_make_exceptions(tmp_path):
-    base = _rules(tmp_path)
-    assert _action(base, "infra/main.tf") == "deny"
-    relaxed = _rules(tmp_path, "allow infra/docs/**")
-    assert _action(relaxed, "infra/docs/readme.md") == "allow"
-    assert _action(relaxed, "infra/main.tf") == "deny"
+def test_infra_and_compose_cannot_be_relaxed_by_the_project(tmp_path):
+    relaxed = _rules(tmp_path, "allow infra/**\nallow docker-compose.yml\nallow **")
+    for path in ("infra/main.tf", "docker-compose.yml", "docker-compose.dev.yaml", "fastlane/Fastfile"):
+        assert _action(relaxed, path) == "deny"
 
 
 def test_last_matching_rule_wins(tmp_path):

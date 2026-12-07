@@ -1,7 +1,7 @@
 # DevTools-AI Constitution
 
 > Documento rector del repositorio centralizado de agentes, skills y prompts  
-> para stacks mobile, multiplatform y backend.
+> para stacks web, mobile, multiplatform y backend.
 
 ---
 
@@ -22,7 +22,7 @@ La estructura de directorios refleja el stack tecnológico:
 
 ```
 agents/ skills/ prompts/
-├── global/           # Cross-stack (git, clean-code, MR, feature-lifecycle)
+├── global/           # Cross-stack agents and skills, including profile-loaded guidance
 ├── android/
 │   ├── compose/      # Kotlin + Jetpack Compose
 │   ├── legacy/       # XML Views + Java
@@ -64,6 +64,7 @@ Toda skill incluye:
 
 | Stack | Lenguaje principal | Frameworks clave |
 |---|---|---|
+| Web Angular | TypeScript | Angular, RxJS, Signals, NgRx, Nx |
 | Android Compose | Kotlin | Jetpack Compose, Coroutines, Hilt, Navigation 3 |
 | Android Legacy | Java + Kotlin | XML Views, ViewBinding, Retrofit |
 | iOS SwiftUI | Swift | SwiftUI, Combine, SPM |

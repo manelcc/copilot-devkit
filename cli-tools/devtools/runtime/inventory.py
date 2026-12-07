@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+from devtools.runtime.access import AccessRules
+from devtools.runtime.backlog import load_stack_resolutions
 from devtools.runtime.stackdetect import SKIP_DIRS, detect_stacks
 
 SCHEMA_VERSION = 1
@@ -49,10 +51,12 @@ def _test_dirs(root: Path) -> list[str]:
     return found
 
 
-def build_inventory(project_dir: Path, resolutions: dict[str, str] | None = None) -> dict:
+def build_inventory(project_dir: Path, resolutions: dict[str, str] | None = None,
+                    target_profile: str | None = None, *, access_rules: tuple[AccessRules, ...] = ()) -> dict:
     """Inventario del proyecto para INIT.DISCOVER: módulos, build, CI, plantillas y herramientas de calidad."""
     root = project_dir.resolve()
-    detection = detect_stacks(root, resolutions)
+    configured = {} if target_profile else load_stack_resolutions(root)
+    detection = detect_stacks(root, {**configured, **(resolutions or {})}, target_profile, access_rules=access_rules)
     ci = [*_existing(root, _CI_FILES), *_workflow_files(root)]
     return {
         "schema_version": SCHEMA_VERSION,

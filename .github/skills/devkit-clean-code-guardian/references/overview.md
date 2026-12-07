@@ -35,5 +35,5 @@ flowchart TD
 | Reglas | Se aplican siempre rules.md + catalogo del lenguaje activo. |
 | No mezcla | Un fichero Kotlin no usa reglas Java y viceversa. |
 | Reporte | Cada hallazgo se informa con id de regla, linea y sugerencia. |
-| Template | Se usa obligatoriamente `/Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-clean-code-report.md`. |
+| Template | Se usa obligatoriamente `assets/report-template-clean-code.md`. |
 | Validacion | Se recomienda validar con build/test del modulo afectado. |

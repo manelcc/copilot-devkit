@@ -3,8 +3,8 @@ name: "devkit-project-config-wizard"
 description: >
   Conducts an interactive interview to configure the development lifecycle for a consumer project.
   Asks about stack, testing strategy (unit/E2E/smoke), quality gates and thresholds, branch strategy,
-  and MR/PR rules. Generates `.github/devkit-project.config.md` that the development lifecycle skill
-  reads automatically on every cycle.
+  MR/PR rules, and the authoritative documentation repository or wiki. Generates `.github/devkit-project.config.md`
+  and records the documentation source in `.devkit/project.yaml` for agentic runtime projects.
 triggers:
   - "configura el ciclo de desarrollo de este proyecto"
   - "setup lifecycle for this project"
@@ -51,12 +51,13 @@ Generate the file `.github/devkit-project.config.md` through a structured interv
 | Branch prefix | No | `feature/` | Prefix used for feature branches |
 | Unit test framework | No | JUnit5/MockK (kotlin), pytest (python), XCTest (ios), JUnit5 (spring) | Testing framework |
 | Coverage threshold | No | `40` | Minimum line coverage % |
+| Documentation source | Yes for runtime | — | Repository path or wiki URL and index page used as project context |
 
 ---
 
 ## Steps
 
-Conduct the interview in **4 blocks**. Ask all questions in a block together (not one by one) to minimize round-trips. Provide defaults in brackets — if the user says "default" or just presses Enter, use them.
+Conduct the interview in **5 blocks**. Ask all questions in a block together (not one by one) to minimize round-trips. Provide defaults in brackets — if the user says "default" or just presses Enter, use them. Do not invent a documentation location; ask when it is unknown.
 
 ---
 
@@ -132,11 +133,62 @@ Bloque 4 / 4 — Git y MR/PR
     — Si sí: ¿ruta? [.github/PULL_REQUEST_TEMPLATE.md]
 ```
 
+### Block 5 — Project Documentation
+
+```
+Bloque 5 / 5 — Documentación del proyecto
+
+17. ¿Cuál es la fuente documental oficial que deben consultar los agentes?
+    repository | wiki
+18. Si repository: ¿ruta relativa al workspace/proyecto y fichero índice? [docs / README.md]
+    Si la wiki GitLab está clonada localmente, configúrala como repository
+    (por ejemplo location: product-wiki, index: home.md).
+    Si wiki remota: ¿URL de navegación y nombre exacto de la página índice?
+    (No URL de clone Git; ejemplo: https://gitlab.example.com/group/project/-/wikis/home)
+19. ¿Es obligatorio detenerse si la documentación configurada no está accesible? [sí]
+20. (Solo Android Legacy) ¿Convenciones de UI del proyecto? Estructura preferida (p. ej. ConstraintLayout),
+    contenedores desaconsejados, sustituciones de vistas (p. ej. TextView → BKTextView) y severidad.
+    Se guardan en `conventions.android.ui` de `.devkit/project.yaml` (ver `devkit-android-xml-conventions`).
+```
+
 ---
 
 ## Config File Generation
 
 After completing the interview, generate `.github/devkit-project.config.md` with the following structure. Include all values — never leave a field empty; use the default if the user didn't specify.
+
+For projects using `lifecycle.mode: runtime`, also persist the agreed documentation source in
+`.devkit/project.yaml` under `documentation`. Preserve all existing keys and request confirmation before
+changing an existing source:
+
+```yaml
+documentation:
+  source: repository # repository | wiki
+  location: docs # relative workspace path, or HTTP(S) wiki URL
+  index: README.md # file or wiki page
+  required: true
+```
+
+For a wiki, set `source: wiki`, use its HTTP(S) URL as `location`, and set `index` to its landing page.
+
+Persist the unit-test answer (question 5) in the same file so the runtime does not block `unit_tests` in
+DEV.GATES or QA. Omit it when the project has unit tests (default `required`). If it has none, ask for a
+reason and write it only after the user confirms; never choose `not_applicable` on their behalf:
+
+```yaml
+testing:
+  unit_tests:
+    policy: not_applicable # required | not_applicable
+    reason: "El proyecto no dispone de suite de tests unitarios"
+```
+
+The runtime freezes this policy per run; existing blocked runs need `devtools run apply-unit-tests-policy`.
+Never embed credentials in the URL. If a separate docs repository is used by a coordinator, register it in
+`repository.repos` and set `location` relative to the coordinator workspace.
+
+If a GitLab wiki is already cloned locally, prefer `source: repository` with its local relative path and
+the exact index filename. A remote wiki URL is metadata/read guidance only at present: the runtime does
+not automatically fetch/authenticate private wiki pages.
 
 ```markdown
 ---
@@ -158,6 +210,15 @@ date: {{TODAY}}
 | Stack(s) | {{stacks}} |
 | Rama base | {{base_branch}} |
 | Prefijo de rama | {{branch_prefix}} |
+
+## Documentación del proyecto
+
+| Campo | Valor |
+|---|---|
+| Fuente | {{documentation_source}} |
+| Ubicación (ruta/URL) | {{documentation_location}} |
+| Índice (fichero/página) | {{documentation_index}} |
+| Obligatoria | {{documentation_required}} |
 
 ## Testing
 
@@ -225,6 +286,8 @@ After creating the file:
 ## Expected outputs
 
 - `.github/devkit-project.config.md` — project lifecycle configuration file (YAML frontmatter + Markdown tables)
+- `.devkit/project.yaml` `documentation` block for agentic runtime projects:
+  `source` (`repository` or `wiki`), `location`, `index`, and `required`.
 - Confirmation summary shown to the user with effective settings
 
 ---
@@ -232,10 +295,13 @@ After creating the file:
 ## Validation
 
 - Config file created/updated at `.github/devkit-project.config.md`
+- Runtime projects have `documentation.source`, `documentation.location`, `documentation.index`, and
+  `documentation.required` configured in `.devkit/project.yaml`.
 - All required fields present: `project_name`, `stacks`, `base_branch`, `branch_prefix`
 - Coverage threshold is a number between 0 and 100
 - Stack values are from the allowed list
 - If `api_docs != no`, stack must include a backend variant
+- Runtime documentation paths are relative to the configured workspace; wiki locations are HTTP(S) URLs
 
 ---
 

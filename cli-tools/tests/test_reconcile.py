@@ -4,12 +4,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from devtools.runtime.errors import TransitionError
 from devtools.runtime.git import GitPort
 from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
+from devtools.runtime.workspace import Workspace
 
 from .helpers import result, walk_to
 
@@ -70,6 +70,38 @@ def test_branch_change_blocks_the_resume(svc, repo, run_id):
     assert svc.store.read_events(run_id)[-1]["type"] == "resume_rejected"
 
 
+def test_resume_reconciles_against_run_worktree_when_root_stays_on_develop(svc, repo, run_id):
+    workspace = Workspace(repo, run_id)
+    workspace.create()
+    (workspace.path / "wip.txt").write_text("run work in progress\n")
+    git(repo, "branch", "develop")
+    git(repo, "switch", "-q", "develop")
+    _paused(svc, run_id)
+
+    state = svc.resume(run_id, "continue in isolated worktree")
+
+    assert state.status == "active"
+    findings = state.recovery["last_reconciliation"]
+    assert {finding["code"] for finding in findings} == {"dirty_tree"}
+    assert state.head_sha == git(workspace.path, "rev-parse", "HEAD")
+    workspace.remove()
+
+
+def test_resume_blocks_when_feature_ref_for_worktree_run_is_missing(svc, repo, run_id):
+    workspace = Workspace(repo, run_id)
+    workspace.create()
+    git(repo, "branch", "develop")
+    git(repo, "switch", "-q", "develop")
+    git(repo, "branch", "-D", "feature/work")
+    _paused(svc, run_id)
+
+    with pytest.raises(TransitionError, match="feature_branch_missing"):
+        svc.resume(run_id)
+
+    assert svc.get(run_id).status == "paused"
+    workspace.remove()
+
+
 def test_detached_head_blocks_the_resume(svc, repo, run_id):
     _paused(svc, run_id)
     git(repo, "checkout", "-q", "--detach")
@@ -91,7 +123,15 @@ def test_unrecorded_commits_make_development_gates_stale(svc, repo, run_id):
 
     with pytest.raises(TransitionError, match="build"):
         svc.checkpoint(run_id, result(run_id, "INT.COMMIT"))
-    fresh = ["commit_recorded", "build", "static_analysis", "unit_tests", "secrets_scan"]
+    fresh = [
+        "commit_recorded",
+        "build",
+        "static_analysis",
+        "unit_tests",
+        "secrets_scan",
+        "clean_code",
+        "architecture",
+    ]
     after = svc.checkpoint(run_id, result(run_id, "INT.COMMIT", gates=fresh))
     assert after.stale_gates == []
 

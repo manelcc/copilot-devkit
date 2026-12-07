@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -11,25 +12,48 @@ import click
 import yaml
 
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime.baseline import baseline_hash, load_baseline_commands, run_baseline
+from devtools.runtime import catalog
+from devtools.runtime.backlog import load_stack_resolutions
+from devtools.runtime.baseline import (
+    baseline_hash,
+    load_baseline_commands,
+    run_baseline,
+)
 from devtools.runtime.context import build_context, context_hash
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.evidence import build_evidence
 from devtools.runtime.git import GitPort
 from devtools.runtime.inventory import build_inventory
 from devtools.runtime.migrate import init_config, migrate, set_mode
+from devtools.runtime.plan import (
+    LEGACY_SCHEMA_VERSION,
+    freeze_test_cards,
+    plan_hash,
+    render_review_documents,
+    validate_plan,
+)
 from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
-from devtools.runtime.plan import plan_hash, render_markdown, validate_plan
 from devtools.runtime.redact import find_secrets, redact
 from devtools.runtime.service import RunService
 from devtools.runtime.skillsource import (
-    DEFAULT_ALLOWED_ORIGINS, GitHubSkillSource, LocalFallbackSource, SkillSourceUnavailable, resolve_for_run,
+    DEFAULT_ALLOWED_ORIGINS,
+    GitHubSkillSource,
+    LocalFallbackSource,
+    SkillSourceUnavailable,
+    resolve_for_run,
 )
 from devtools.runtime.stackdetect import detect_stacks
+from devtools.runtime.stacks import PROFILES
 from devtools.runtime.store import FileStateStore
+from devtools.runtime.testcards import qa_policy
 from devtools.runtime.workitem import (
-    GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
-    load_provider_environment, resolve_work_item_id,
+    GitLabIssuesAdapter,
+    ManualWorkItemAdapter,
+    WorkItemUnavailable,
+    check_stale,
+    load_gitlab_config,
+    load_provider_environment,
+    resolve_work_item_id,
 )
 
 _project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),
@@ -76,7 +100,7 @@ def _resolutions(values: tuple[str, ...]) -> dict[str, str]:
 
 @click.group(name="workitem")
 def workitem() -> None:
-    """Resolución de la US desde GitLab Issues (solo lectura)."""
+    """Resolución de la US desde GitLab Issues (solo lectura) o desde un fichero manual."""
 
 
 @workitem.command("resolve")
@@ -85,19 +109,29 @@ def workitem() -> None:
 @click.option("--env", default="default", show_default=True, help="Entorno de `.devkit/environments/<env>.yaml`.")
 @click.option("--previous", type=click.Path(dir_okay=False, path_type=Path), default=None,
               help="work-item.json anterior para detectar cambios (plan stale).")
+@click.option("--manual-file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="US aportada a mano (Markdown con front matter: id, title, source, validated_by). "
+                   "Sustituye a GitLab; sirve para Taiga, Jira u otro tracker.")
 @_evidence_option
 @_output_option
-def workitem_resolve(project_dir: Path, explicit: str | None, env: str, previous: Path | None, evidence: bool,
-                     output: Path | None) -> None:
+def workitem_resolve(project_dir: Path, explicit: str | None, env: str, previous: Path | None,
+                     manual_file: Path | None, evidence: bool, output: Path | None) -> None:
     """Gate `work_item_resolved`: US inequívoca y accesible, con criterios de aceptación parseados."""
     started = datetime.now(timezone.utc)
     root = project_dir.resolve()
     git = GitPort(root)
     try:
-        iid, source = resolve_work_item_id(explicit, git.branch() if git.available() else None)
-        config = load_gitlab_config(root, env)
-        adapter = GitLabIssuesAdapter(config, load_provider_environment(root, config, dict(os.environ)))
-        item = adapter.fetch(iid)
+        provenance: dict[str, str] | None = None
+        if manual_file is not None:
+            manual = ManualWorkItemAdapter(manual_file if manual_file.is_absolute() else root / manual_file)
+            item = manual.fetch(resolve_work_item_id(explicit, None)[0] if explicit else None)
+            provenance = manual.provenance()
+            source = f"manual:{provenance['source']}"
+        else:
+            iid, source = resolve_work_item_id(explicit, git.branch() if git.available() else None)
+            config = load_gitlab_config(root, env)
+            adapter = GitLabIssuesAdapter(config, load_provider_environment(root, config, dict(os.environ)))
+            item = adapter.fetch(iid)
     except WorkItemUnavailable as exc:
         raise click.ClickException(f"BLOCKED: {exc}") from exc
     except DevkitRuntimeError as exc:
@@ -107,16 +141,22 @@ def workitem_resolve(project_dir: Path, explicit: str | None, env: str, previous
     data["description"] = redact(data["description"])[0]
     data["title"] = redact(data["title"])[0]
     data["resolved_from"] = source
+    if provenance:
+        data["manual"] = provenance
     data["stale"] = stale
     ambiguities = [] if item.acceptance_criteria else ["la US no tiene criterios de aceptación parseables"]
     data["ambiguities"] = ambiguities
     artifact = _write(root, output, data)
     passed = not ambiguities and not stale["stale"]
     summary = (f"US {item.id}: {len(item.acceptance_criteria)} criterios"
+               + (f"; work item manual ({provenance['source']}), validado por {provenance['validated_by']}"
+                  if provenance else "")
                + (f"; {'; '.join(ambiguities)}" if ambiguities else "")
                + (f"; cambió desde la versión aprobada: {'; '.join(stale['reasons'])}" if stale["stale"] else ""))
     if evidence:
-        _evidence("work_item_resolved", passed, "devtools workitem resolve", item.content_hash, started, summary,
+        _evidence("work_item_resolved", passed,
+                  "devtools workitem resolve --manual-file" if provenance else "devtools workitem resolve",
+                  item.content_hash, started, summary,
                   artifact)
     else:
         click.echo(json.dumps(data, indent=2, ensure_ascii=False))
@@ -163,24 +203,32 @@ def context() -> None:
 @context.command("build")
 @_project_option
 @click.option("--resolve", "resolve", multiple=True, metavar="MÓDULO=PERFIL")
+@click.option("--target-profile", type=click.Choice(sorted(PROFILES)), default=None,
+              help="Declara el perfil objetivo de un repositorio sin módulos detectados (bootstrap greenfield).")
 @click.option("--include", "include", multiple=True, help="Fichero adicional a leer (repetible).")
 @click.option("--budget", default=120_000, show_default=True, type=click.IntRange(1_000, 2_000_000))
 @_evidence_option
 @_output_option
-def context_build(project_dir: Path, resolve: tuple[str, ...], include: tuple[str, ...], budget: int, evidence: bool,
-                  output: Path | None) -> None:
+def context_build(project_dir: Path, resolve: tuple[str, ...], target_profile: str | None,
+                  include: tuple[str, ...], budget: int, evidence: bool, output: Path | None) -> None:
     """Gate `project_context`: registra qué ficheros se leyeron y cuáles se excluyeron (lo oculto no se lee)."""
     started = datetime.now(timezone.utc)
     root = project_dir.resolve()
+    if target_profile and resolve:
+        raise click.ClickException("--target-profile y --resolve no se pueden combinar")
     try:
-        detection = detect_stacks(root, _resolutions(resolve))
-        inventory = build_inventory(root, _resolutions(resolve))
+        resolutions = {} if target_profile else load_stack_resolutions(root)
+        resolutions.update(_resolutions(resolve))
+        detection = detect_stacks(root, resolutions, target_profile)
+        inventory = build_inventory(root, resolutions, target_profile)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     built = build_context(root, inventory, detection, list(include), budget)
     artifact = _write(root, output, built)
     passed = bool(built["sources"] or built["modules"])
-    summary = (f"{len(built['sources'])} fuentes, {built['budget']['used_bytes']}/{built['budget']['limit_bytes']} bytes; "
+    profiles = sorted({module["profile"] for module in built["modules"] if module["profile"]})
+    summary = (f"{len(built['sources'])} fuentes, perfiles: {', '.join(profiles) or 'ninguno'}, "
+               f"{built['budget']['used_bytes']}/{built['budget']['limit_bytes']} bytes; "
                f"{len(built['excluded'])} excluidas")
     if evidence:
         _evidence("project_context", passed, "devtools context build", context_hash(built), started, summary, artifact)
@@ -192,14 +240,31 @@ def context_build(project_dir: Path, resolve: tuple[str, ...], include: tuple[st
 
 @click.group(name="plan")
 def plan() -> None:
-    """Plan de implementación v2 con trazabilidad AC → cambio → test → riesgo."""
+    """Plan de implementación v3 con trazabilidad y guía educativa."""
 
 
-def _load_plan_inputs(plan_file: Path, work_item_file: Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+def _flows(project_dir: Path) -> dict[str, Any]:
+    try:
+        return catalog.load_flows(project_dir)
+    except catalog.CatalogError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+def _load_plan_inputs(plan_file: Path, work_item_file: Path,
+                      project_dir: Path = Path("."), *, allow_legacy: bool = False
+                      ) -> tuple[dict[str, Any], dict[str, Any], list[str], dict[str, Any]]:
     plan_data = _read_json(plan_file, "el plan")
     item = _read_json(work_item_file, "el work item")
     criteria = [c["id"] for c in item.get("acceptance_criteria", []) if isinstance(c, dict) and "id" in c]
-    return plan_data, item, validate_plan(plan_data, criteria)
+    flows = _flows(project_dir)
+    return plan_data, item, validate_plan(plan_data, criteria, flows, allow_legacy=allow_legacy), flows
+
+
+def _plan_revision(plan_data: dict[str, Any], flows: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return freeze_test_cards(plan_data, flows)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
 
 
 _plan_option = click.option("--plan", "plan_file", required=True, type=click.Path(dir_okay=False, path_type=Path))
@@ -213,11 +278,13 @@ _item_option = click.option("--work-item", "work_item_file", required=True,
 @_item_option
 @_evidence_option
 def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evidence: bool) -> None:
-    """Gate `plan_traceability`: todo AC tiene cambio y test; todo cambio, riesgo; hay smoke."""
+    """Valida la trazabilidad y, si existe, la guía educativa."""
     started = datetime.now(timezone.utc)
-    plan_data, _item, problems = _load_plan_inputs(plan_file, work_item_file)
-    digest = plan_hash(plan_data) if isinstance(plan_data, dict) else plan_hash({})
-    summary = "matriz completa" if not problems else f"{len(problems)} problemas: " + "; ".join(problems[:5])
+    plan_data, _item, problems, flows = _load_plan_inputs(plan_file, work_item_file, project_dir)
+    revision = _plan_revision(plan_data, flows) if isinstance(plan_data, dict) and not problems else plan_data
+    digest = plan_hash(revision) if isinstance(revision, dict) else plan_hash({})
+    summary = ("matriz trazable; guía validada cuando está presente" if not problems
+               else f"{len(problems)} problemas: " + "; ".join(problems[:5]))
     if evidence:
         _evidence("plan_traceability", not problems, "devtools plan validate", digest, started, summary, None)
     else:
@@ -226,25 +293,104 @@ def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evid
         raise SystemExit(1)
 
 
+def _check_plan_output_paths(documents: dict[str, Path], plan_file: Path, work_item_file: Path) -> None:
+    outputs = list(documents.values())
+    reserved = (() if "manual_guide" in documents else
+                (documents["implementation_plan"].parent / "PLAN DE IMPLEMENTACIÓN MANUAL.md",))
+    for index, path in enumerate(outputs):
+        for other in (*outputs[index + 1:], plan_file, work_item_file, *reserved):
+            if (path.resolve() == other.resolve()
+                    or (path.exists() and other.exists() and path.samefile(other))):
+                raise click.ClickException(
+                    f"las rutas de los documentos deben ser distintas entre sí y de las entradas: {path} / {other}"
+                )
+
+
 @plan.command("render")
+@_project_option
 @_plan_option
 @_item_option
 @click.option("--output", type=click.Path(dir_okay=False, path_type=Path), required=True)
-def plan_render(plan_file: Path, work_item_file: Path, output: Path) -> None:
-    """Genera `implementation-plan.md` desde el JSON; se niega si la matriz está incompleta."""
-    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file)
+@click.option("--json", "as_json", is_flag=True, help="Imprime hash, rutas, Markdown para el chat y avisos en JSON.")
+@click.option("--check", is_flag=True, help="Verifica los documentos existentes sin modificarlos.")
+def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output: Path, as_json: bool,
+                check: bool) -> None:
+    """Genera o verifica el plan, las pruebas y, si existe, la guía manual."""
+    plan_data, item, problems, flows = _load_plan_inputs(plan_file, work_item_file, project_dir, allow_legacy=True)
     if problems:
         raise click.ClickException("\n".join(f"- {p}" for p in problems))
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(render_markdown(plan_data, item), encoding="utf-8")
-    click.echo(f"Plan escrito en {output}")
+    if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION and "implementation_steps" not in plan_data:
+        raise click.ClickException("el plan v2 no incluye pasos manuales; prepara un plan v3 para generar la guía")
+
+    documents = {}
+    if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION or "tutorial_overview" in plan_data:
+        documents["manual_guide"] = output.parent / "PLAN DE IMPLEMENTACIÓN MANUAL.md"
+    documents["implementation_plan"] = output
+    documents["test_plan"] = output.parent / "test-plan.md"
+    _check_plan_output_paths(documents, plan_file, work_item_file)
+
+    contents = render_review_documents(plan_data, item, flows)
+    if check:
+        for key, path in documents.items():
+            try:
+                actual = path.read_bytes()
+            except FileNotFoundError as exc:
+                raise click.ClickException(f"el documento no existe: {path}") from exc
+            except OSError as exc:
+                raise click.ClickException(f"no se pudo leer el documento {path}: {exc}") from exc
+            if actual != contents[key].encode("utf-8"):
+                raise click.ClickException(f"el documento no corresponde al plan y work item suministrados: {path}")
+    else:
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise click.ClickException(f"no se pudo crear el directorio {output.parent}: {exc}") from exc
+        for key, path in documents.items():
+            try:
+                path.write_text(contents[key], encoding="utf-8", newline="\n")
+            except OSError as exc:
+                raise click.ClickException(f"no se pudo escribir el documento {path}: {exc}") from exc
+
+    warnings = []
+    if "manual_guide" not in documents:
+        warnings.append("Plan sin guía manual: solo puede continuar en modo auto.")
+    if not plan_data.get("test_cards"):
+        warnings.append("No hay fichas QA detalladas; el plan de pruebas solo recoge tests y smoke declarados.")
+    if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION:
+        warnings.append("Guía de formato anterior; para una guía educativa prepara y aprueba un plan v3.")
+    paths = {key: path.resolve().as_posix() for key, path in documents.items()}
+    labels = []
+    if "manual_guide" in documents:
+        labels.append(("manual_guide", "Guía de implementación manual"))
+    labels.extend([
+        ("implementation_plan", "Plan de implementación"),
+        ("test_plan", "Plan de pruebas"),
+    ])
+    chat_markdown = "\n".join(
+        ["### 📋 Documentos de INIT", ""]
+        + [f"- [{label}](<{urllib.parse.quote(paths[key], safe='/: ')}>)" for key, label in labels]
+    )
+    if as_json:
+        click.echo(json.dumps({
+            "plan_hash": plan_hash(_plan_revision(plan_data, flows)), "documents": paths,
+            "chat_markdown": chat_markdown, "warnings": warnings,
+        }, ensure_ascii=False, indent=2))
+        return
+    click.echo(f"Plan {'verificado' if check else 'escrito'} en {paths['implementation_plan']}")
+    click.echo(chat_markdown)
+    for warning in warnings:
+        click.echo(f"Aviso: {warning}")
 
 
 @plan.command("approval-params")
 @_plan_option
-def plan_params(plan_file: Path) -> None:
+@_project_option
+def plan_params(plan_file: Path, project_dir: Path) -> None:
     """Imprime `{"plan_approval": "<hash>"}` para el campo approval_params del checkpoint."""
-    click.echo(json.dumps({"plan_approval": plan_hash(_read_json(plan_file, "el plan"))}))
+    plan_data = _read_json(plan_file, "el plan")
+    if not isinstance(plan_data, dict):
+        raise click.ClickException("el plan debe ser un objeto JSON")
+    click.echo(json.dumps({"plan_approval": plan_hash(_plan_revision(plan_data, _flows(project_dir.resolve())))}))
 
 
 @plan.command("request-approval")
@@ -255,19 +401,28 @@ def plan_params(plan_file: Path) -> None:
 @click.option("--ttl-hours", default=24, show_default=True, type=int)
 def plan_request_approval(project_dir: Path, run_id: str, plan_file: Path, work_item_file: Path, ttl_hours: int) -> None:
     """Solicita la aprobación humana del plan, ligada a su hash (sustituye al A.1.4 de chat)."""
-    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file)
+    plan_data, item, problems, flows = _load_plan_inputs(plan_file, work_item_file, project_dir)
     if problems:
         raise click.ClickException("el plan no es trazable; corrígelo antes de pedir aprobación:\n"
                                    + "\n".join(f"- {p}" for p in problems))
     root = project_dir.resolve()
     service = RunService(FileStateStore(runs_root(root)), git=GitPort(root))
+    revision = _plan_revision(plan_data, flows)
+    digest = plan_hash(revision)
     try:
-        approval = service.request_approval(run_id, "plan_approval", plan_hash(plan_data),
+        state = service.get(run_id)
+        if state.repositories is not None:
+            from devtools.runtime.multirepo import save_plan
+
+            save_plan(service.store, run_id, revision)
+        approval = service.request_approval(run_id, "plan_approval", digest,
                                             f"Plan de la US {item.get('id')}: {item.get('title', '')}", ttl_hours)
+        service.set_qa_policy(run_id, {**qa_policy(plan_data), "plan_hash": digest})
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     click.echo(f"Aprobación {approval['id']} {approval['status']}; caduca {approval['expires_at']}\n"
-               f"Una persona debe ejecutar: devtools run approve {run_id} {approval['id']}")
+               f"Pregunta a la persona en el chat; si responde que sí: devtools run grant {run_id} "
+               f"{approval['id']} --user-message \"<su mensaje>\"")
 
 
 def _allowed_origins(project_dir: Path) -> tuple[str, ...]:

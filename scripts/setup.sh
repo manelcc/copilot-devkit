@@ -1,12 +1,24 @@
 #!/bin/bash
 
 # setup.sh
-# Configura copilot-devkit en una máquina nueva — instala globales en ~/.copilot/ y CLI en PATH.
-# Ejecutar UNA SOLA VEZ desde el root del repo.
+# Configura copilot-devkit — instala globales en ~/.copilot/ y CLI en PATH.
+# --globals-only actualiza/enlaza los artefactos globales sin tocar shell, Python ni git config.
 
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+GLOBALS_ONLY=false
+
+if [[ "${1:-}" == "--globals-only" ]]; then
+  GLOBALS_ONLY=true
+elif [[ $# -gt 0 ]]; then
+  echo "Uso: $0 [--globals-only]" >&2
+  exit 2
+fi
+
+if [[ "$GLOBALS_ONLY" == true ]]; then
+  echo "Modo solo global: actualizar/enlazar agentes y skills; no se instalarán CLI, hooks ni shell config."
+fi
 
 # Color codes
 RED='\033[0;31m'
@@ -38,23 +50,24 @@ log_info "Setting up copilot-devkit globally"
 echo "════════════════════════════════════════════════════════"
 echo ""
 
-# ─────────────────────────────────────────────────────────
-# 1. DETECT SHELL CONFIG
-# ─────────────────────────────────────────────────────────
+if [[ "$GLOBALS_ONLY" != true ]]; then
+  # ─────────────────────────────────────────────────────────
+  # 1. DETECT SHELL CONFIG
+  # ─────────────────────────────────────────────────────────
 
-if [[ -f "$HOME/.zshrc" ]]; then
+  if [[ -f "$HOME/.zshrc" ]]; then
     SHELL_RC="$HOME/.zshrc"
-elif [[ -f "$HOME/.bashrc" ]]; then
+  elif [[ -f "$HOME/.bashrc" ]]; then
     SHELL_RC="$HOME/.bashrc"
-elif [[ -f "$HOME/.bash_profile" ]]; then
+  elif [[ -f "$HOME/.bash_profile" ]]; then
     SHELL_RC="$HOME/.bash_profile"
-else
+  else
     log_error "No se encontró ~/.zshrc ni ~/.bashrc"
     echo "   Añade manualmente a tu shell rc:"
     echo "   export COPILOT_DEVKIT_HOME=\"$REPO_ROOT\""
     echo "   export PATH=\"\$COPILOT_DEVKIT_HOME/cli-tools:\$PATH\""
     exit 1
-fi
+  fi
 
 # ─────────────────────────────────────────────────────────
 # 2. ADD CLI TO PATH AND EXPORT COPILOT_DEVKIT_HOME
@@ -107,6 +120,7 @@ if command -v setup-project >/dev/null 2>&1; then
   log_success "Comando setup-project disponible"
 else
   log_warning "No se encontró 'setup-project' en PATH tras la instalación"
+fi
 fi
 
 # ─────────────────────────────────────────────────────────
@@ -179,6 +193,7 @@ done
 # 6. INSTALL PRE-COMMIT HOOKS
 # ─────────────────────────────────────────────────────────
 
+if [[ "$GLOBALS_ONLY" != true ]]; then
 HOOKS_PATH=".githooks"
 
 if [ ! -d "$REPO_ROOT/$HOOKS_PATH" ]; then
@@ -231,6 +246,7 @@ if [ ! -x "$VALIDATE_SCRIPT" ]; then
 fi
 
 log_success "Validation script exists and is executable"
+fi
 
 # ─────────────────────────────────────────────────────────
 # 8. FINAL SUMMARY
@@ -242,28 +258,35 @@ log_success "Setup complete!"
 echo "════════════════════════════════════════════════════════"
 echo ""
 
-log_info "Environment details:"
-echo "   Repository root: $REPO_ROOT"
-echo "   Hooks path: $REPO_ROOT/$HOOKS_PATH"
-echo "   Configured hooks path: $(git config core.hooksPath)"
+log_info "Global artifacts:"
 echo "   Skills globales enlazadas: $linked"
 echo "   Agentes globales enlazados: $agents_linked"
 echo ""
 
-log_info "Reload your shell:"
-echo "   source $SHELL_RC"
-echo ""
+if [[ "$GLOBALS_ONLY" == true ]]; then
+  log_info "No se modificaron shell, instalación CLI ni configuración de git."
+else
+  log_info "Environment details:"
+  echo "   Repository root: $REPO_ROOT"
+  echo "   Hooks path: $REPO_ROOT/$HOOKS_PATH"
+  echo "   Configured hooks path: $(git config core.hooksPath)"
+  echo ""
 
-log_info "To bootstrap a consumer project by technology (symlink mode), run:"
-echo "   cd /path/to/your/project"
-echo "   setup-project --android"
-echo "   setup-project --ios"
-echo "   setup-project --cmp"
-echo "   setup-project --kmp"
-echo "   setup-project --python"
-echo "   setup-project --kotlin"
-echo "   setup-project --devops"
-echo ""
+  log_info "Reload your shell:"
+  echo "   source $SHELL_RC"
+  echo ""
+
+  log_info "To bootstrap a consumer project by technology (symlink mode), run:"
+  echo "   cd /path/to/your/project"
+  echo "   setup-project --android"
+  echo "   setup-project --ios"
+  echo "   setup-project --cmp"
+  echo "   setup-project --kmp"
+  echo "   setup-project --python"
+  echo "   setup-project --kotlin"
+  echo "   setup-project --devops"
+  echo ""
+fi
 
 log_success "Ready to develop!"
 echo ""

@@ -8,6 +8,7 @@ Repositorio centralizado de agentes, skills, prompts e instrucciones reutilizabl
 
 | Stack | Lenguaje | Frameworks clave |
 |---|---|---|
+| Web Angular | TypeScript | Angular, RxJS, Signals, NgRx, Nx |
 | Android Compose | Kotlin | Jetpack Compose, Coroutines, Hilt, Navigation 3 |
 | Android Legacy | Java + Kotlin | XML Views, ViewBinding, Retrofit |
 | iOS SwiftUI | Swift | SwiftUI, Combine, SPM |
@@ -17,6 +18,11 @@ Repositorio centralizado de agentes, skills, prompts e instrucciones reutilizabl
 | Backend Kotlin | Kotlin | Ktor, Exposed/JPA, Flyway, Coroutines |
 | Backend Python | Python | FastAPI, SQLAlchemy, Pydantic |
 | Backend Spring | Java | Spring Boot, JPA, Maven/Gradle |
+
+El runtime detecta Angular como perfil `web-angular` mediante `angular.json` o `@angular/core` en
+`package.json`. Al resolver capacidades, habilita `devkit-angular-expert` y la skill
+`devkit-angular-development` para DEV; TypeScript u otros stacks web no activan ese conocimiento.
+Para enlazar los agentes y skills globales en un consumidor, usa `setup-project.sh --agentic`.
 
 ---
 
@@ -34,6 +40,21 @@ Qué hace:
 - Añade `COPILOT_DEVKIT_HOME` y `devtools` a tu `~/.zshrc` (o bashrc)
 - Crea un venv Python e instala el CLI `devtools`
 - Enlaza `skills/global/` → `~/.copilot/skills/` para que Copilot las detecte siempre
+- Enlaza `agents/global/` → `~/.copilot/agents/` para actualizar los agentes globales
+
+Después de actualizar el repositorio, vuelve a ejecutar el setup si has añadido artefactos globales.
+Si solo quieres revisar/actualizar los enlaces de agentes y skills globales sin tocar Python, hooks ni
+la configuración del shell, ejecuta:
+
+```bash
+./scripts/setup.sh --globals-only
+```
+
+Los symlinks existentes al checkout se actualizan automáticamente al cambiar el contenido; los ficheros
+globales que no sean symlinks se conservan y se notifican, para no pisar personalizaciones locales.
+
+La fuente documental del producto (repositorio o wiki) se configura por proyecto en `.devkit/project.yaml`;
+consulta la [referencia de configuración documental](docs/agentic-architecture/15-configuracion-documentacion-proyecto.md).
 
 ### 2 — Por proyecto (una vez por repo consumidor)
 
@@ -86,6 +107,23 @@ Resultado en el proyecto:
 >
 > Si ejecutas `--python` o `--kotlin`, `setup-project.sh` también enlaza automáticamente
 > el bloque DevOps global en `.github/` para mejorar descubribilidad dentro del proyecto.
+
+Para habilitar también el ciclo agentic y sus comandos `devtools run` en el workspace, añade
+`--agentic` al comando del stack (o úsalo solo si no quieres enlazar contenido de stack):
+
+```bash
+# Backend Python con runtime agentic
+bash $COPILOT_DEVKIT_HOME/setup-project.sh --python --agentic
+
+# Solo agentes, skills e instrucciones globales del runtime
+bash $COPILOT_DEVKIT_HOME/setup-project.sh --agentic
+```
+
+`--agentic` enlaza los agentes, skills e instrucciones globales en `.github/` y añade
+`.devkit/runs/` a `.gitignore`. No crea ni sobrescribe `.devkit/project.yaml`: inicia la
+configuración guiada con `@devkit-development-lifecycle-orchestrator` para definir el
+proyecto, sus repositorios y la fuente documental antes de empezar una US. Requiere haber
+instalado el CLI con `./scripts/setup.sh`.
 
 #### Gemini (Android Studio)
 
@@ -140,15 +178,20 @@ Invócalo en Copilot Chat así:
 @devkit-development-lifecycle-orchestrator ejecuta el ciclo IA de la US-042
 ```
 
-El agente orquesta el ciclo completo de 9 fases:
-- **A** — Plan de implementación con consulta a expertos (arquitectura, patrones, calidad)
-- **B** — Implementación según el plan
-- **C** — Generación de tests (cobertura ≥40%)
-- **D** — Quality gates (clean-code + clean-architecture)
-- **E** — Bucle de corrección si los quality gates fallan (máx. 3 iteraciones)
-- **F/G** — Tests E2E y smoke tests (opcionales, el agente pregunta)
-- **H** — Commits atómicos (el agente pregunta antes de ejecutar)
-- **I** — Descripción de MR/PR con trazabilidad completa
+El ciclo agentic es el modo recomendado. El CLI persiste el estado y las evidencias de cada
+ejecución en `.devkit/runs/`, y el agente coordina estas áreas:
+
+| Área | Especialista | Responsabilidad |
+|---|---|---|
+| INIT | `devkit-initialization-specialist` | Descubrimiento, configuración, contexto y plan |
+| DEV | `devkit-development-specialist` | Implementación, tests unitarios y gates de calidad |
+| QA | `devkit-qa-specialist` | Casos de prueba, ejecución y regresión de integración |
+| LEARN | `devkit-learning-specialist` | Conocimiento reutilizable y documentación derivada |
+| INT | `devkit-integration-specialist` | Commits, push, MR/PR y seguimiento de CI |
+
+Las transiciones entre áreas requieren autorización explícita; el runtime comprueba las
+precondiciones y registra evidencias. `legacy` solo se conserva para proyectos que lo hayan
+configurado expresamente.
 
 Si no tienes un stack específico o no sabes qué agente usar, **siempre empieza por este**.
 
@@ -156,20 +199,27 @@ Si no tienes un stack específico o no sabes qué agente usar, **siempre empieza
 
 ## Template de ciclo de desarrollo por proyecto
 
-Para crear el template de flujo de desarrollo personalizado para tu proyecto:
+Para configurar el runtime agentic del proyecto, ejecuta el asistente desde Copilot Chat:
 
 ```
 @devkit-development-lifecycle-orchestrator necesito configurar el ciclo de desarrollo para este proyecto
 ```
 
-El agente te hará un formulario con preguntas sobre:
-- Stack(s) del proyecto
-- Herramientas de calidad disponibles (linters, test runners, cobertura)
-- Estrategia de branches y commits
-- Requisitos de pruebas (unit, E2E, smoke)
-- Reglas de MR/PR del equipo
+El asistente guía la configuración de `.devkit/project.yaml`, la documentación autoritativa,
+los repositorios y el canal de aprobación. Valida la configuración antes de iniciar trabajo.
+Después, el CLI se ejecuta desde la raíz del proyecto consumidor:
 
-Y generará en `docs/plan-implementation/` el template de plan de implementación adaptado a tu proyecto.
+```bash
+devtools config mode
+devtools config validate
+devtools run start --help
+```
+
+Inicia una US a través del orquestador, no creando un run manualmente sin contexto:
+
+```
+@devkit-development-lifecycle-orchestrator ejecuta el ciclo agentic de la US-042
+```
 
 ---
 
@@ -216,7 +266,14 @@ cd /ruta/al/proyecto-x
 bash $COPILOT_DEVKIT_HOME/setup-project.sh --python   # o el stack del proyecto
 ```
 
+Para incluir también agentes, skills e instrucciones del runtime:
+
+```bash
+bash $COPILOT_DEVKIT_HOME/setup-project.sh --python --agentic
+```
+
 El script detecta qué symlinks ya existen y solo crea los que faltan — nunca sobreescribe.
+Repite la opción `--agentic` al actualizar el proyecto con nuevos artefactos globales.
 
 ---
 
@@ -293,4 +350,3 @@ devtools validate skill skills/global/mi-nueva-skill/
 | [`docs/implementation/user-stories/backlog-index.md`](docs/implementation/user-stories/backlog-index.md) | Backlog completo con estado de US |
 | [`docs/implementation/sync-strategy.md`](docs/implementation/sync-strategy.md) | Estrategia de sync entre repo y consumidores |
 | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) | Guía para contributors |
-

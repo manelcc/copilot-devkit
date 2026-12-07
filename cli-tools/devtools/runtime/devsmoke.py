@@ -9,7 +9,13 @@ from typing import Any
 
 import yaml
 
-from devtools.runtime.baseline import BaselineCommand, _resolve_executable, _run_one, parse_commands, scrubbed_environment
+from devtools.runtime.baseline import (
+    BaselineCommand,
+    _resolve_executable,
+    _run_one,
+    parse_commands,
+    scrubbed_environment,
+)
 from devtools.runtime.errors import ValidationError
 
 SCHEMA_VERSION = 1
@@ -58,15 +64,15 @@ def run_device_smoke(cwd: Path, steps: list[BaselineCommand], artifacts: dict[st
     cwd = Path(cwd).resolve()
     env = scrubbed_environment(dict(os.environ if environ is None else environ))
     started = datetime.now(timezone.utc)
-    base = {"schema_version": SCHEMA_VERSION, "ui_touched": ui_touched,
+    base = {"schema_version": SCHEMA_VERSION, "execution_mode": "automatic", "ui_touched": ui_touched,
             "started_at": started.isoformat(timespec="seconds")}
     if not ui_touched:
-        return {**base, "status": "not_applicable", "reason": "el cambio no toca UI", "results": [], "artifacts": []}
+        return {**base, "execution_mode": "not_applicable", "status": "not_applicable", "reason": "el cambio no toca UI", "results": [], "artifacts": []}
     if not steps:
         return {**base, "status": "blocked", "results": [], "artifacts": [],
                 "reason": "cambio de UI sin pasos en mobile.device_smoke.steps"}
     if _resolve_executable(steps[0].argv[0], cwd, env) is None:
-        return {**base, "status": "degraded", "results": [], "artifacts": [],
+        return {**base, "execution_mode": "degraded", "status": "degraded", "results": [], "artifacts": [],
                 "reason": f"CLI no disponible ({steps[0].argv[0]}): verificación en dispositivo no realizada"}
     results = [_run_one(step, cwd, env) for step in steps]
     captured = []

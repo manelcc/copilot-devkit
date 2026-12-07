@@ -25,10 +25,11 @@ applyTo: "**"
 - Link related user story and affected stacks.
 - Run required checks before opening PR.
 
-## 4. Stack to orchestrator routing
+## 4. Stack to expert routing
 
-| Stack | Orchestrator |
+| Stack | Expert/orchestrator |
 |---|---|
+| Web Angular | `devkit-development-lifecycle-orchestrator` → `devkit-angular-expert` |
 | Android | `devkit-android-project-orchestrator` |
 | iOS | `devkit-ios-project-orchestrator` |
 | Backend Kotlin/Ktor | `devkit-backend-kotlin-project-orchestrator` |

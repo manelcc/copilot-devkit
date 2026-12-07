@@ -7,12 +7,15 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime import retention
 from devtools.runtime.errors import ValidationError
 from devtools.runtime.git import GitPort
-from devtools.runtime.projectconfig import ProjectSettings, load_settings
+from devtools.runtime.projectconfig import (
+    DocumentationSettings,
+    ProjectSettings,
+    load_settings,
+)
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 
@@ -59,6 +62,40 @@ def test_retention_days_setting(tmp_path: Path) -> None:
     (tmp_path / ".devkit" / "project.yaml").write_text("retention:\n  days: 7\n")
     assert load_settings(tmp_path).retention_days == 7
     (tmp_path / ".devkit" / "project.yaml").write_text("retention:\n  days: 0\n")
+    with pytest.raises(ValidationError):
+        load_settings(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("configuration", "expected"),
+    [
+        ("documentation:\n  source: repository\n  location: ../product-docs\n  index: README.md\n",
+         DocumentationSettings("repository", "../product-docs", "README.md")),
+        ("documentation:\n  source: wiki\n  location: https://wiki.example/team\n  index: Home\n",
+         DocumentationSettings("wiki", "https://wiki.example/team", "Home")),
+    ],
+)
+def test_documentation_location_is_loaded(tmp_path: Path, configuration: str,
+                                          expected: DocumentationSettings) -> None:
+    (tmp_path / ".devkit").mkdir()
+    (tmp_path / ".devkit" / "project.yaml").write_text(configuration)
+    assert load_settings(tmp_path).documentation == expected
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    [
+        "documentation: []\n",
+        "documentation:\n  source: unknown\n  location: docs\n",
+        "documentation:\n  source: repository\n  location: /private/docs\n",
+        "documentation:\n  source: wiki\n  location: /wiki\n",
+        "documentation:\n  source: wiki\n  location: https://user:password@wiki.example\n",
+        "documentation:\n  source: repository\n  location: docs\n  required: maybe\n",
+    ],
+)
+def test_invalid_documentation_configuration_is_rejected(tmp_path: Path, configuration: str) -> None:
+    (tmp_path / ".devkit").mkdir()
+    (tmp_path / ".devkit" / "project.yaml").write_text(configuration)
     with pytest.raises(ValidationError):
         load_settings(tmp_path)
 

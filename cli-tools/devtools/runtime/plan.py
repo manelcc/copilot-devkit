@@ -4,16 +4,50 @@ import hashlib
 import json
 from typing import Any
 
-SCHEMA_VERSION = 2
+from devtools.runtime import manualguide, testcards
+from devtools.runtime.errors import ValidationError
+from devtools.runtime.manualguide import (
+    LEGACY_SCHEMA_VERSION,
+    check_language,
+    require_text,
+    validate_legacy_step,
+    validate_tutorial,
+    validate_tutorial_appendices,
+    validate_tutorial_overview,
+    validate_xcode_project_actions,
+)
+
+render_manual_implementation_plan = manualguide.render_manual_implementation_plan
+
+SCHEMA_VERSION = 3
 RISK_LEVELS = ("low", "medium", "high")
 TEST_TYPES = ("unit", "integration", "e2e", "smoke", "manual")
 _REQUIRED_TEXT = ("summary", "rollback")
+EFFECTIVE_CARDS = "_devkit_effective_test_cards"
 
 
 def plan_hash(plan: dict[str, Any]) -> str:
     """Hash canónico: lo que se aprueba es exactamente este contenido; cualquier cambio invalida la aprobación."""
     canonical = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def freeze_test_cards(plan: dict[str, Any], flows: dict[str, Any]) -> dict[str, Any]:
+    """Incluye en la revisión aprobada los pasos efectivos de los flujos referenciados."""
+    if EFFECTIVE_CARDS in plan:
+        raise ValidationError([f"{EFFECTIVE_CARDS}: campo reservado para la revisión aprobada"])
+    cards = plan.get("test_cards")
+    if not isinstance(cards, list) or not any(
+        isinstance(card, dict) and isinstance(card.get("steps"), list)
+        and any(isinstance(step, dict) and step.get("kind") == "use" for step in card["steps"])
+        for card in cards
+    ):
+        return plan
+    try:
+        expanded = testcards.expand_cards(cards, flows)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValidationError([f"no se pueden congelar los flujos de las fichas: {exc}"]) from exc
+    return {**plan, EFFECTIVE_CARDS: expanded}
 
 
 def _items(plan: dict[str, Any], key: str, problems: list[str]) -> list[dict[str, Any]]:
@@ -51,19 +85,38 @@ def _refs(item: dict[str, Any], field: str, where: str, valid: set[str], problem
     return [r for r in refs if r in valid]
 
 
-def validate_plan(plan: Any, acceptance_criteria: list[str]) -> list[str]:
+def _validate_optional_tutorial(plan: dict[str, Any], steps: list[dict[str, Any]], problems: list[str]) -> bool:
+    has_tutorial = (
+        "tutorial_overview" in plan or "tutorial_appendices" in plan
+        or any("tutorial" in step for step in steps)
+    )
+    if has_tutorial:
+        validate_tutorial_overview(plan, problems)
+        validate_tutorial_appendices(plan, problems)
+    return has_tutorial
+
+
+def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, Any] | None = None,
+                  *, allow_legacy: bool = False) -> list[str]:
     """Matriz AC → cambio → test → riesgo completa. Devuelve los problemas (vacío = plan trazable)."""
     problems: list[str] = []
     if not isinstance(plan, dict):
         return ["el plan debe ser un objeto JSON"]
-    if plan.get("schema_version") != SCHEMA_VERSION:
+    if EFFECTIVE_CARDS in plan:
+        problems.append(f"{EFFECTIVE_CARDS}: campo reservado para la revisión aprobada")
+    legacy = plan.get("schema_version") == LEGACY_SCHEMA_VERSION
+    if plan.get("schema_version") != SCHEMA_VERSION and not (legacy and allow_legacy):
         problems.append(f"schema_version: debe ser {SCHEMA_VERSION}")
     for key in _REQUIRED_TEXT:
         if not isinstance(plan.get(key), str) or not plan[key].strip():
             problems.append(f"{key}: obligatorio y no vacío")
     changes, tests, risks = (_items(plan, k, problems) for k in ("changes", "tests", "risks"))
-    _ids(changes, "changes", problems)  # valida unicidad; los ids de cambios no se referencian después
+    change_ids = _ids(changes, "changes", problems)
     test_ids, risk_ids = _ids(tests, "tests", problems), _ids(risks, "risks", problems)
+    implementation_steps = ([] if legacy and "implementation_steps" not in plan
+                            else _items(plan, "implementation_steps", problems))
+    has_tutorial = not legacy and _validate_optional_tutorial(plan, implementation_steps, problems)
+    implementation_ids = _ids(implementation_steps, "implementation_steps", problems)
     ac_ids = set(acceptance_criteria)
 
     covered_by_change: dict[str, set[str]] = {ac: set() for ac in ac_ids}
@@ -80,6 +133,8 @@ def validate_plan(plan: Any, acceptance_criteria: list[str]) -> list[str]:
         where = f"tests[{index}]"
         if test.get("type") not in TEST_TYPES:
             problems.append(f"{where}.type: debe ser uno de {list(TEST_TYPES)}")
+        if not legacy:
+            require_text(test, "title", where, problems)
         for ac in _refs(test, "covers", where, ac_ids, problems):
             covered_by_test[ac].add(str(test.get("id")))
     for index, risk in enumerate(risks):
@@ -89,11 +144,59 @@ def validate_plan(plan: Any, acceptance_criteria: list[str]) -> list[str]:
         for key in ("description", "mitigation"):
             if not isinstance(risk.get(key), str) or not risk[key].strip():
                 problems.append(f"{where}.{key}: obligatorio")
+    previous_steps: set[str] = set()
+    for index, step in enumerate(implementation_steps):
+        where = f"implementation_steps[{index}]"
+        change_id = step.get("change_id")
+        if not isinstance(change_id, str) or change_id not in change_ids:
+            problems.append(f"{where}.change_id: debe referenciar un cambio existente")
+        for key in ("title", "file", "target", "rationale", "pattern"):
+            require_text(step, key, where, problems)
+        if legacy:
+            validate_legacy_step(step, where, problems)
+        else:
+            for key in ("instructions", "declarations", "functions"):
+                if key in step:
+                    problems.append(f"{where}.{key}: en v3 usa tutorial.actions para evitar contenido duplicado")
+            if has_tutorial:
+                validate_tutorial(step, where, problems)
+        if step.get("operation") not in ("create", "modify"):
+            problems.append(f"{where}.operation: debe ser create o modify")
+        check_language(step.get("code_language", ""), f"{where}.code_language", problems)
+        change = next((item for item in changes if item.get("id") == change_id), None)
+        if change and isinstance(step.get("file"), str):
+            change_files = change.get("files")
+            if isinstance(change_files, list) and step["file"] not in change_files:
+                problems.append(f"{where}.file: debe aparecer en files del cambio {change_id}")
+        references = step.get("test_refs")
+        if (not isinstance(references, list) or not references
+                or not all(isinstance(reference, str) for reference in references)):
+            problems.append(f"{where}.test_refs: lista no vacía de ids de tests")
+        else:
+            unknown = sorted(set(references) - test_ids)
+            if unknown:
+                problems.append(f"{where}.test_refs: referencias inexistentes {unknown}")
+        dependencies = step.get("depends_on", [])
+        if not isinstance(dependencies, list) or not all(isinstance(dep, str) for dep in dependencies):
+            problems.append(f"{where}.depends_on: debe ser una lista de ids de pasos")
+        else:
+            unknown = sorted(set(dependencies) - previous_steps)
+            if unknown:
+                problems.append(f"{where}.depends_on: deben referenciar pasos anteriores {unknown}")
+        previous_steps.add(str(step.get("id")))
+    if implementation_steps and not implementation_ids:
+        problems.append("implementation_steps: debe contener al menos un paso")
+    if not legacy:
+        covered_changes = {step.get("change_id") for step in implementation_steps if isinstance(step.get("change_id"), str)}
+        for change_id in sorted(change_ids - covered_changes):
+            problems.append(f"{change_id}: ningún paso de implementación lo desarrolla")
+        validate_xcode_project_actions(plan, problems)
     for ac in sorted(ac_ids):
         if not covered_by_change[ac]:
             problems.append(f"{ac}: ningún cambio lo implementa")
         if not covered_by_test[ac]:
             problems.append(f"{ac}: ningún test lo cubre")
+    problems.extend(testcards.validate_cards(plan.get("test_cards"), ac_ids, flows))
     smoke = plan.get("smoke")
     if not isinstance(smoke, list) or not smoke:
         problems.append("smoke: al menos un test crítico")
@@ -120,11 +223,24 @@ def render_markdown(plan: dict[str, Any], work_item: dict[str, Any]) -> str:
                      f"{', '.join(tests)} | {', '.join(risks) or '-'} |")
     lines += ["", "## 3. Implementation Steps", ""]
     for change in plan["changes"]:
-        lines += [f"### {change['id']}: {change.get('title', '')}", "",
-                  f"- **Files affected**: {', '.join(f'`{f}`' for f in change['files'])}", ""]
+        lines += [f"### {change['id']}: {change.get('title', '')}", ""]
+        if change.get("repo_id"):
+            lines.append(f"- **Repository**: `{change['repo_id']}`")
+        lines += [f"- **Files affected**: {', '.join(f'`{f}`' for f in change['files'])}", ""]
     lines += ["## 4. Test Strategy", ""]
     lines += [f"- `{t['id']}` ({t['type']}): {t.get('title', '')}" for t in plan["tests"]]
     lines += ["", f"Smoke: {', '.join(map(str, plan['smoke']))}", "", "## 5. Risks", ""]
     lines += [f"- `{r['id']}` [{r['level']}] {r['description']} — mitigación: {r['mitigation']}" for r in plan["risks"]]
     lines += ["", "## 6. Rollback Plan", "", plan["rollback"], ""]
-    return "\n".join(lines)
+    cards_section = testcards.render_markdown(plan)
+    return "\n".join(lines) + (("\n" + cards_section) if cards_section else "")
+
+
+def render_review_documents(plan: dict[str, Any], work_item: dict[str, Any],
+                            flows: dict[str, Any]) -> dict[str, str]:
+    documents = {}
+    if plan.get("schema_version") == LEGACY_SCHEMA_VERSION or "tutorial_overview" in plan:
+        documents["manual_guide"] = render_manual_implementation_plan(plan, work_item)
+    documents["implementation_plan"] = render_markdown(plan, work_item)
+    documents["test_plan"] = testcards.render_test_plan(plan, work_item, flows)
+    return documents

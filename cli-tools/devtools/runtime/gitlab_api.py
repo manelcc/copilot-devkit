@@ -5,10 +5,11 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
-from devtools.runtime.ports import CiJob, ChangeRequest, Pipeline
+from devtools.runtime.ports import ChangeRequest, CiJob, Pipeline
 from devtools.runtime.redact import redact
 from devtools.runtime.workitem import GitLabConfig, WorkItemUnavailable
 
@@ -30,7 +31,7 @@ def urllib_http(method: str, url: str, headers: dict[str, str], body: dict[str, 
     request = urllib.request.Request(url, data=data, headers={**headers, "Content-Type": "application/json"},
                                      method=method)
     try:
-        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310 - esquema validado
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             raw = response.read(MAX_RESPONSE_BYTES)
             try:
                 return response.status, json.loads(raw)
@@ -68,11 +69,16 @@ def _mr(body: dict[str, Any]) -> ChangeRequest:
         id=str(body.get("iid", "")), url=str(body.get("web_url") or ""),
         source_branch=str(body.get("source_branch") or ""), target_branch=str(body.get("target_branch") or ""),
         draft=bool(body.get("draft") or body.get("work_in_progress") or title.lower().startswith("draft:")),
-        state=str(body.get("state") or ""), head_sha=str(body.get("sha") or ""))
+        state="merged" if body.get("state") == "merged" or body.get("merged_at") else
+        str(body.get("state") or ""), head_sha=str(body.get("sha") or ""))
+
+
+def _ready_title(title: str) -> str:
+    return title[6:].lstrip() if title.lower().startswith("draft:") else title
 
 
 class GitLabScm(_Client):
-    """MR de GitLab. Borrador mediante el prefijo `Draft:` del título, válido en todas las versiones."""
+    """MR de GitLab. El merge se ejecuta solo tras aprobación y se verifica leyendo la MR."""
 
     def find_change_request(self, source_branch: str) -> ChangeRequest | None:
         query = urllib.parse.urlencode({"source_branch": source_branch, "state": "opened"})
@@ -98,6 +104,49 @@ class GitLabScm(_Client):
             raise WorkItemUnavailable(f"no se pudo crear la MR (HTTP {status})")
         return _mr(body)
 
+    def get_change_request(self, change_request_id: str) -> ChangeRequest:
+        status, body = self.call("GET", f"/merge_requests/{int(change_request_id)}")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkItemUnavailable(f"no se pudo leer la MR !{change_request_id} (HTTP {status})")
+        return _mr(body)
+
+    def merge_change_request(self, change_request_id: str, expected_head_sha: str) -> ChangeRequest:
+        current = self.get_change_request(change_request_id)
+        if current.state == "merged":
+            return current
+        if current.state != "opened":
+            raise WorkItemUnavailable(f"la MR !{change_request_id} no está abierta (estado: {current.state})")
+        if current.head_sha != expected_head_sha:
+            raise WorkItemUnavailable(
+                f"la rama origen de la MR !{change_request_id} cambió desde la aprobación; "
+                "vuelve a verificar CI y solicita aprobación de nuevo"
+            )
+        if current.draft:
+            title_status, body = self.call(
+                "PUT", f"/merge_requests/{int(change_request_id)}",
+                {"title": _ready_title(self._merge_request_title(change_request_id))},
+            )
+            if title_status != 200 or not isinstance(body, dict):
+                raise WorkItemUnavailable(f"no se pudo marcar como lista para fusionar la MR !{change_request_id}")
+            current = _mr(body)
+        status, _ = self.call(
+            "PUT", f"/merge_requests/{int(change_request_id)}/merge", {"sha": expected_head_sha}
+        )
+        if status not in (200, 201):
+            raise WorkItemUnavailable(f"GitLab no pudo fusionar la MR !{change_request_id} (HTTP {status})")
+        merged = self.get_change_request(change_request_id)
+        if merged.state != "merged":
+            raise WorkItemUnavailable(
+                f"GitLab no confirmó la fusión de la MR !{change_request_id} (estado: {merged.state})"
+            )
+        return merged
+
+    def _merge_request_title(self, change_request_id: str) -> str:
+        status, body = self.call("GET", f"/merge_requests/{int(change_request_id)}")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkItemUnavailable(f"no se pudo leer el título de la MR !{change_request_id}")
+        return str(body.get("title") or "")
+
     def update_description(self, change_request_id: str, description: str) -> ChangeRequest:
         status, body = self.call("PUT", f"/merge_requests/{int(change_request_id)}",
                                  {"description": redact(description)[0]})
@@ -114,7 +163,7 @@ class GitLabScm(_Client):
         return str((body.get("commit") or {}).get("id") or "") or None
 
     def protection(self, branch: str) -> dict[str, Any]:
-        status, body = self.call("GET", f"/protected_branches/{urllib.parse.quote(branch, safe='')}")
+        status, _body = self.call("GET", f"/protected_branches/{urllib.parse.quote(branch, safe='')}")
         return {"protected": status == 200, "known": status in (200, 404)}
 
 

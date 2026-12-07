@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Auditoria de calidad de arquitectura limpia y codigo en Java, Kotlin, Swift y Python con validacion estricta de reglas.
+Auditoria de calidad de arquitectura limpia y codigo en Java, Kotlin, Swift, Python y TypeScript con validacion estricta de reglas.
 
 ## Workflow
 
@@ -27,7 +27,7 @@ flowchart TD
 
 ## Template oficial (obligatorio)
 
-- `/Users/manelcc/Library/CloudStorage/OneDrive-SopraSteria/mac/onedrive-IA/COPILOT/docs/quality/_TEMPLATE-architecture-report.md`
+- `assets/report-template-clean-architecture.md`
 - Sin template accesible no se emite informe.
 
 ## Rule files
@@ -55,3 +55,9 @@ flowchart TD
 - `skills/global/devkit-clean-architecture-quality/references/rules/python-rules-high.md`
 - `skills/global/devkit-clean-architecture-quality/references/rules/python-rules-medium.md`
 - `skills/global/devkit-clean-architecture-quality/references/rules/python-rules-low.md`
+
+### TypeScript
+- `skills/global/devkit-clean-architecture-quality/references/rules/typescript-rules-critical.md`
+- `skills/global/devkit-clean-architecture-quality/references/rules/typescript-rules-high.md`
+- `skills/global/devkit-clean-architecture-quality/references/rules/typescript-rules-medium.md`
+- `skills/global/devkit-clean-architecture-quality/references/rules/typescript-rules-low.md`

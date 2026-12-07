@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-
 from devtools.runtime.errors import NotFound, TransitionError, ValidationError
 from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService

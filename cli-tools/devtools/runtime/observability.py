@@ -1,6 +1,7 @@
 """Observabilidad local del runtime (plan 08 §2): esquema de eventos, métricas y trazas desde `events.jsonl`."""
 from __future__ import annotations
 
+import itertools
 from collections import Counter
 from datetime import datetime
 from typing import Any
@@ -11,9 +12,15 @@ EVENT_TYPES = ("transition", "tool_call", "model_call", "gate", "policy", "appro
 CATEGORY = {
     "run_started": "transition", "run_adopted": "transition", "run_paused": "transition",
     "run_resumed": "transition", "run_aborted": "transition", "checkpoint_accepted": "transition",
-    "checkpoint_rejected": "error", "resume_rejected": "error",
+    "branch_rebound": "transition", "backlog_transition_verified": "transition",
+    "backlog_transition_user_confirmed": "transition", "merge_verified": "transition",
+    "checkpoint_rejected": "error", "resume_rejected": "error", "unit_tests_policy_applied": "policy",
     "approval_requested": "approval", "approval_granted": "approval", "approval_denied": "approval",
     "approval_expired": "approval", "action_recorded": "external_action",
+    "qa_policy_set": "policy",
+    "dev_execution_mode_selected": "policy", "dev_execution_mode_changed": "policy",
+    "dev_manual_to_agent_handoff": "handoff",
+    "manual_attestation_recorded": "gate",
 }
 # Tipos que los agentes/CLI pueden registrar a mano con `run event`.
 RECORDABLE = ("tool_call", "model_call", "gate", "policy", "handoff", "error")
@@ -60,7 +67,7 @@ def compute_metrics(events: list[dict[str, Any]], run_status: str | None = None)
     per_area: dict[str, float] = {}
     paused_at: str | None = None
     blocked = 0.0
-    for prev, cur in zip(events, events[1:]):
+    for prev, cur in itertools.pairwise(events):
         if prev["area"]:
             per_area[prev["area"]] = per_area.get(prev["area"], 0.0) + _seconds(prev["ts"], cur["ts"])
     for event in events:

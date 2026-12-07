@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-
 from devtools.runtime.errors import NotFound, TransitionError, ValidationError
 
 from .helpers import walk_to

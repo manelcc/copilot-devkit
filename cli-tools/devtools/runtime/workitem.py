@@ -6,9 +6,10 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 import yaml
 
@@ -70,11 +71,13 @@ def parse_acceptance_criteria(markdown: str) -> list[dict[str, str]]:
         match = _ITEM_RE.match(line) if inside else None
         if match:
             criteria.append({"id": f"AC-{len(criteria) + 1}", "text": match.group(1)})
+        elif inside and criteria and line[:1].isspace() and line.strip():
+            criteria[-1]["text"] += f" {line.strip()}"
     return criteria
 
 
 def resolve_work_item_id(explicit: str | None, branch: str | None, configured: str | None = None) -> tuple[str, str]:
-    """Devuelve (iid, origen). Error si no hay ningún candidato o si las fuentes se contradicen."""
+    """Devuelve (iid, origen); el ID explícito/configurado prevalece sobre la clave numérica de rama."""
     candidates: dict[str, str] = {}
     for source, raw in (("argumento", explicit), ("configuración", configured)):
         if raw:
@@ -82,7 +85,7 @@ def resolve_work_item_id(explicit: str | None, branch: str | None, configured: s
             if not match:
                 raise ValidationError([f"identificador de US no válido en {source}: {raw!r} (usa US-123, #123 o 123)"])
             candidates[source] = match.group(1)
-    if branch:
+    if branch and not candidates:
         ids = {m.group(1) for m in _BRANCH_ID_RE.finditer(branch)}
         if len(ids) > 1:
             raise ValidationError([f"la rama {branch!r} contiene varios números ({', '.join(sorted(ids))}); indica la US"])
@@ -193,7 +196,7 @@ Transport = Callable[[str, dict[str, str]], tuple[int, Any]]
 def _urllib_transport(url: str, headers: dict[str, str]) -> tuple[int, Any]:
     request = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310 - esquema validado
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             return response.status, json.loads(response.read(MAX_RESPONSE_BYTES))
     except urllib.error.HTTPError as exc:
         return exc.code, None
@@ -234,6 +237,62 @@ class GitLabIssuesAdapter:
             state=str(body.get("state") or ""),
             labels=[str(label) for label in body.get("labels") or []],
         )
+
+
+_FRONT_MATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)", re.DOTALL)
+
+
+class ManualWorkItemAdapter:
+    """US aportada a mano (Taiga, Jira, Azure Boards…): fichero Markdown con front matter YAML.
+
+    Obligatorios: `id`, `title`, `source` y `validated_by` (persona que confirma que la US es la vigente).
+    Opcionales: `url`, `state`, `updated_at`, `labels`. Los criterios se parsean del cuerpo.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def fetch(self, work_item_id: str | None = None) -> WorkItem:
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise WorkItemUnavailable(f"no se pudo leer el work item manual ({self.path}): {exc.strerror}") from exc
+        match = _FRONT_MATTER_RE.match(text)
+        if not match:
+            raise ValidationError([f"{self.path.name}: falta el front matter YAML (--- … ---)"])
+        try:
+            meta = yaml.safe_load(match.group(1)) or {}
+        except yaml.YAMLError as exc:
+            raise ValidationError([f"{self.path.name}: front matter no válido: {exc}"]) from exc
+        if not isinstance(meta, dict):
+            raise ValidationError([f"{self.path.name}: el front matter debe ser un mapa"])
+        problems = [f"{self.path.name}: falta '{key}' en el front matter"
+                    for key in ("id", "title", "source", "validated_by") if not str(meta.get(key) or "").strip()]
+        if problems:
+            raise ValidationError(problems)
+        raw_id = str(meta["id"]).strip()
+        id_match = _ID_RE.match(raw_id)
+        iid = id_match.group(1) if id_match else raw_id
+        if work_item_id and work_item_id != iid:
+            raise ValidationError([f"el work item manual es {iid!r} pero se pidió {work_item_id!r}"])
+        body = match.group(2)
+        labels = meta.get("labels") or []
+        return WorkItem(
+            id=iid,
+            title=str(meta["title"]).strip(),
+            description=body.strip(),
+            acceptance_criteria=parse_acceptance_criteria(body),
+            updated_at=str(meta.get("updated_at") or ""),
+            url=str(meta.get("url") or ""),
+            state=str(meta.get("state") or "manual"),
+            labels=[str(label) for label in labels] if isinstance(labels, list) else [],
+        )
+
+    def provenance(self) -> dict[str, str]:
+        """Origen y validador declarados, para dejarlos en la evidencia del gate."""
+        match = _FRONT_MATTER_RE.match(self.path.read_text(encoding="utf-8"))
+        meta = yaml.safe_load(match.group(1)) if match else {}
+        return {"source": str(meta.get("source", "")), "validated_by": str(meta.get("validated_by", ""))}
 
 
 def check_stale(previous: dict[str, Any] | None, current: WorkItem) -> dict[str, Any]:

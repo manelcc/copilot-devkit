@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import pytest
-
 from devtools.runtime import machine
-from devtools.runtime.errors import NotFound, PolicyViolation, TransitionError, ValidationError
+from devtools.runtime.errors import (
+    NotFound,
+    PolicyViolation,
+    TransitionError,
+    ValidationError,
+)
 from devtools.runtime.projectconfig import AgentSettings, ProjectSettings
 from devtools.runtime.service import RunService, is_protected_branch
 
@@ -168,7 +172,7 @@ def test_abort_is_terminal(service, settings):
 def test_ci_repair_loop_is_bounded(service, settings):
     run_id = _start(service, settings)
     _walk_to(service, run_id, "INT.CI_MONITOR")
-    for cycle in range(3):
+    for cycle in range(4):
         state = service.checkpoint(run_id, result(run_id, "INT.CI_MONITOR", "failed", gates=[]))
         assert state.current_state == "INT.CI_REPAIR" and state.loops["INT.CI_REPAIR"] == cycle + 1
         state = service.checkpoint(run_id, result(run_id, "INT.CI_REPAIR"))
@@ -178,6 +182,26 @@ def test_ci_repair_loop_is_bounded(service, settings):
     assert state.current_state == "INT.CI_MONITOR"
 
 
+def test_int_ready_requires_verified_merge(service, settings):
+    run_id = _start(service, settings)
+    walk_to(service, run_id, "INT.MERGE")
+
+    with pytest.raises(TransitionError, match="falta evidencia"):
+        service.checkpoint(run_id, result(run_id, "INT.MERGE"))
+
+    service.record_merge_result(
+        run_id, "gitlab", "17", "https://gitlab.example/merge_requests/17", "feature/us-123",
+        "develop", "a" * 40, True,
+    )
+    with pytest.raises(TransitionError, match="TESTING"):
+        service.checkpoint(run_id, result(run_id, "INT.MERGE"))
+
+    service.record_backlog_testing(run_id, "US-123", ["TESTING"], "IN-PROGRESS", "TESTING")
+    state = service.checkpoint(run_id, result(run_id, "INT.MERGE"))
+
+    assert state.current_state == "INT.READY"
+
+
 # -- flujo completo y consulta -----------------------------------------------------------
 
 def test_full_workflow_completes_and_status_reflects_it(service, settings, store):
@@ -185,7 +209,8 @@ def test_full_workflow_completes_and_status_reflects_it(service, settings, store
     _walk_to(service, run_id, machine.COMPLETED)
     info = service.status(run_id)
     assert info["status"] == "completed" and info["current_state"] == machine.COMPLETED
-    assert info["completed_steps"] == len(machine.ALL_STATES) - 2  # sin COMPLETED ni CI_REPAIR
+    # sin COMPLETED ni CI_REPAIR; LEARN es obligatorio y cuenta
+    assert info["completed_steps"] == len(machine.ALL_STATES) - 2
     kinds = {e["type"] for e in store.read_events(run_id)}
     assert {"run_started", "checkpoint_accepted"} <= kinds
 
@@ -206,3 +231,18 @@ def test_list_and_latest_open_run(service, settings):
     service.abort(second, "x")
     with pytest.raises(NotFound):
         service.latest_open_run()
+
+
+def test_repeated_identical_blocker_is_not_duplicated(service, settings):
+    run_id = _start(service, settings)
+    blocked = result(run_id, "INIT.DISCOVER", "blocked", gates=[],
+                     blocker={"code": "faltan_datos", "description": "sitio, idioma, limpieza"})
+    service.checkpoint(run_id, blocked)
+    service.resume(run_id)
+    state = service.checkpoint(run_id, blocked)
+    assert len(state.blockers) == 1 and state.blockers[0]["repeats"] == 1
+    status = service.status(run_id)
+    assert "reintentado 1 veces" in status["blocker_digest"]
+    service.resume(run_id, note="sitio: Casanova planta 2")
+    state = service.checkpoint(run_id, blocked)
+    assert len(state.blockers) == 2

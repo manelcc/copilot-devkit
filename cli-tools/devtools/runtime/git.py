@@ -15,7 +15,7 @@ class GitPort:
 
     def _run(self, *args: str) -> subprocess.CompletedProcess[str] | None:
         try:
-            return subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True)
+            return subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True, check=False)
         except OSError:
             return None
 
@@ -35,6 +35,9 @@ class GitPort:
 
     def branch(self) -> str | None:
         return self._out("symbolic-ref", "--short", "-q", "HEAD")
+
+    def branch_exists(self, name: str) -> bool:
+        return bool(name) and self._ok("show-ref", "--verify", "--quiet", f"refs/heads/{name}")
 
     def is_dirty(self) -> bool:
         # El estado del propio runtime (.devkit/) no cuenta como cambio de trabajo.

@@ -93,8 +93,8 @@ def migrate(project_dir: Path, write: bool, force: bool) -> tuple[str, bool]:
     if target.exists():
         existing = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
         if write and not force:
-            raise ValidationError([f"{target.name} ya existe: usa --force para fusionarlo (se conservan agent, "
-                                   "repository, qa, baseline y lifecycle)"])
+            raise ValidationError([(f"{target.name} ya existe: usa --force para fusionarlo (se conservan agent, "
+                                   "repository, qa, baseline y lifecycle)")])
         generated = merge_with_existing(generated, existing if isinstance(existing, dict) else {})
     text = yaml.safe_dump(generated, allow_unicode=True, sort_keys=False)
     if write:

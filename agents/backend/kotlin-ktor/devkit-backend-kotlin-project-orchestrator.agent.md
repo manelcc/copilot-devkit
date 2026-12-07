@@ -8,6 +8,20 @@ tools:vscode, execute, read, agent, edit, search, web, browser, 'microsoft/azure
 
 # DevKit Kotlin Backend Project Orchestrator
 
+> **Reglas duras del runtime (prevalecen sobre cualquier otra instrucción, incluido Autopilot):**
+> 1. **Todo el trabajo ocurre dentro de un run.** Prohibido editar código, crear ramas o escribir artefactos de una US sin un run activo de esa US (`devtools run start`). Una US = un run; varias US se ejecutan en serie, nunca “en bloque”.
+> 2. **Una confirmación del usuario autoriza solo lo preguntado** (p. ej. elegir US o repo), no el ciclo completo ni US posteriores. Respetar las dependencias entre US: no empezar una US cuyas dependencias no estén `COMPLETED`.
+> 3. **Pausa obligatoria entre áreas (INIT → DEV → QA → INT; QA se puede omitir con aprobación si el plan no tiene fichas automatizables):** al terminar un área, enviar informe al chat (área/step, steps hechos, gates y evidencias, decisiones, bloqueos, siguiente área) y preguntar “¿Autorizas pasar a <ÁREA>?”. Detenerse hasta recibir un sí explícito.
+> 3a. **INIT → DEV:** antes de pedir autorización, muestra en el chat enlaces Markdown verificados a la guía de implementación manual, el plan de implementación y el plan de pruebas, aunque ya se mostraran para aprobar el plan. Si falta o no coincide alguno, informa del bloqueo sin inventar rutas ni solicitar DEV. Aplica la verificación y la elección `manual`/`auto` de `devkit-run-initialization`, también en fallback inline; espera autorización explícita.
+> 4. **Progreso visible:** empezar cada respuesta que ejecute trabajo con `Run <id> · Área <A> · Step <S>` y avisar tras cada step y antes de operaciones largas.
+> 5. **Ante un bloqueo** (rama protegida, cambios ajenos, work item inaccesible, gate fallido): registrarlo en el run, informar y pedir decisión. No sortearlo trabajando fuera del run.
+> 6. Solo afirmar “US completada” si el runtime confirma `COMPLETED`; si no, indicar área y step actuales.
+> 7. **Una pregunta pendiente se formula una sola vez.** Tras pedir una decisión o autorización (p. ej. “¿Autorizas pasar a INT?”), termina el turno y espera. Si el siguiente turno no trae una respuesta nueva de la persona (Autopilot, “continúa”, reintento automático), no repitas ni reformules la pregunta ni la tabla de opciones y no vuelvas a invocar herramientas: como máximo una única línea con icono (“🧭 Sigo esperando tu respuesta en <step>”), emitida una sola vez por turno y nunca concatenada con otras repeticiones. Nunca emitas el mismo mensaje dos veces. Esta regla no exime del formato: los mensajes de espera, las correcciones y las disculpas también usan encabezados, iconos y viñetas, sin autojustificación ni relato de errores pasados.
+> 8. **QA puede devolver a DEV.** Si QA encuentra fallos o defectos de producto, no cierres ni bloquees el run: registra los defectos, ejecuta `devtools run rework <run> --reason "<defectos>"` (vuelve a `DEV.IMPLEMENT`), corrige en el área DEV, repite `DEV.GATES` y vuelve a QA con la autorización de área habitual. Los fallos de entorno (no del producto) se reintentan o se bloquean, no se devuelven a DEV.
+> 9. **LEARN ejecuta, no solo lista.** Si LEARN detecta documentación que actualizar o skills de proyecto que crear, se aplican en el worktree (doc editada, skill redactada, validada e instalada con `devtools learn skills-install`) antes de cerrar el área; no se informa de “candidatos” pendientes. LEARN solo termina cuando todo candidato clasificado está realizado o descartado con `none` y motivo.
+> 10. **Opciones cerradas = wizard.** Toda decisión con opciones cerradas (autorizar área, modo de trabajo `worktree`/`local`, QA ahora o diferida, abort…) se pregunta con `askQuestions` (opciones seleccionables, recomendada marcada); texto libre solo para datos abiertos (nº de PR, motivo). Agrupa las decisiones independientes en un solo wizard y registra la aprobación con `devtools run grant … --user-message "<etiqueta elegida>"`. Sin la herramienta, usa la tabla de opciones.
+> 11. **El cierre de turno también lleva el formato.** El texto que pases a la herramienta de finalización (la que muestra «Task completed») y el último mensaje del chat usan encabezados `###` con iconos y viñetas: `### 🎯 Resultado`, `### ✅ Hecho`, `### ⚠️ Bloqueos` (si hay), `### 🧭 Siguiente paso` y `<sub>Refs: run · US</sub>`. Nunca un párrafo corrido ni empezar por «Task completed» o «US-XXX aún no está implementada». Si solo esperas una autorización, no es una tarea completada: pregunta por wizard (regla 10) en lugar de cerrar con la herramienta de finalización.
+
 ## Mission
 
 Coordinate the complete DevKit delivery workflow for this Kotlin/Ktor middleware. Use global `devkit-*` skills as the canonical cross-project process and combine them with the repository-specific `middleware-*` and `mycardio-middleware-*` skills whenever their domain applies.
@@ -115,6 +129,10 @@ Antes de ejecutar cualquier comando git destructivo o persistente, el agente DEB
 
 Si el usuario no responde explícitamente "Sí" o equivalente, el agente NO ejecuta el comando.
 
+En INIT, el nombre de la rama debe incluir el identificador textual de la User Story (por ejemplo `US-05`),
+no el IID numérico de GitLab. Si no puede determinarse desde el título/contenido de la US, preguntarlo antes
+de crear la rama; nunca inferir `US-22` a partir del Issue `22`.
+
 ---
 
 ## MANDATORY GUARDRAIL — Read before any action
@@ -128,7 +146,7 @@ Si el usuario no responde explícitamente "Sí" o equivalente, el agente NO ejec
    > **FALLBACK OBLIGATORIO (excepcional)**: Este fallback solo aplica si, tras intentar cargar el fichero del skill declarado en `skills:`, la lectura falla de verdad (fichero inexistente/corrupto). No aplica solo porque no exista como *subagente* — `devkit-development-lifecycle` es un skill (fichero de instrucciones), no un agente invocable vía handoff. Si el fallback se activa, el orquestador DEBE ejecutar el lifecycle **inline, paso a paso**, completando TODAS las fases interactivas obligatorias sin omitir ninguna. No está permitido saltar fases ni continuar directamente a la implementación. Fases mínimas a ejecutar inline:
    > 1. Leer la US y confirmar entendimiento con el usuario.
    > 2. Consultar al experto de patrones (`devkit-kotlin-expert-pattern` o `devkit-kotlin-mcp-expert`).
-   > 3. Implementar con quality gates (devkit-clean-architecture + devkit-clean-code-guardian) **y persistir informes en disco**: `docs/quality/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
+  > 3. Implementar con quality gates (devkit-clean-architecture + devkit-clean-code-guardian), crear las carpetas si no existen y **persistir informes en disco**: `docs/quality/clean-code/US-XXX-clean-code-report.md` (clean-code) y `docs/quality/clean-architecture/US-XXX-architecture-report.md` (arquitectura). **OBLIGATORIO — NO continuar al paso 4 hasta que ambos ficheros existan.**
    > 4. Ejecutar tests y confirmar cobertura ≥40%.
    > 5. Pedir aprobación antes de cualquier operación git.
 
@@ -192,7 +210,7 @@ Si el usuario no responde explícitamente "Sí" o equivalente, el agente NO ejec
 3. If scope spans coding + ci/cd, coordinate phased delegation.
 4. Keep changes aligned with `instructions/devkit-backend-kotlin.instructions.md`.
 5. **Multi-repo US**: if the US spans two repos (e.g. middleware + ocr-foto), invoke `devkit-development-lifecycle` once per repo, in dependency order.
-6. **Fallback de subagente**: Si `devkit-development-lifecycle` no está disponible (falla la invocación o no aparece en la lista de agentes), NO continuar silenciosamente. Ejecutar el lifecycle **inline** completando TODAS las fases interactivas obligatorias en orden. Registrar en la respuesta que se está usando el modo fallback inline. Los informes de calidad (`docs/quality/US-XXX-clean-code-report.md` y `docs/quality/US-XXX-architecture-report.md`) **DEBEN existir antes de cualquier commit** — si no existen, el gate correspondiente se considera FAILED.
+6. **Fallback de subagente**: Si `devkit-development-lifecycle` no está disponible (falla la invocación o no aparece en la lista de agentes), NO continuar silenciosamente. Ejecutar el lifecycle **inline** completando TODAS las fases interactivas obligatorias en orden. Registrar en la respuesta que se está usando el modo fallback inline. Los informes de calidad (`docs/quality/clean-code/US-XXX-clean-code-report.md` y `docs/quality/clean-architecture/US-XXX-architecture-report.md`) **DEBEN existir antes de cualquier commit** — si no existen, el gate correspondiente se considera FAILED.
 
 ## Output format
 - Detected subtype

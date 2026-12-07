@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 AREAS = ("INIT", "DEV", "INT", "QA")
+# Área opcional: sus capacidades ausentes degradan en lugar de bloquear INIT.CAPABILITIES.
+OPTIONAL_AREAS = ("LEARN",)
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,8 @@ def _areas(orchestrator: str, experts: tuple[str, ...], skills: tuple[str, ...],
         "INT": AreaCapabilities(skills=("devkit-git-workflow", "devkit-mr-description-generator"),
                                 required_tools=("git",)),
         "QA": AreaCapabilities(skills=_COMMON_QA, required_tools=required, optional_tools=qa_optional),
+        "LEARN": AreaCapabilities(agents=("devkit-learning-specialist",),
+                                  skills=("devkit-run-learning", "skill-generator"), required_tools=("git",)),
     }
 
 
@@ -50,13 +54,14 @@ def _profiles() -> dict[str, StackProfile]:
         StackProfile(
             "android-compose", "Android Compose", ("kotlin",), android,
             _areas(android, ("devkit-android-compose-expert", "devkit-android-expert-pattern"),
-                   ("devkit-jetpack-compose-patterns", "devkit-android-patterns"),
+                   ("devkit-jetpack-compose-patterns", "devkit-android-patterns", "devkit-android-gradle-modularization"),
                    ("devkit-android-clean-architecture-quality",), ("gradle",),
                    ("android-cli", "r8-analyzer"), ("android-cli", "adb", "emulator")),
             _ANDROID_PROTECTED),
         StackProfile(
             "android-legacy", "Android Legacy", ("java", "kotlin"), android,
-            _areas(android, ("devkit-android-legacy-expert",), ("devkit-android-xml-java-patterns",),
+            _areas(android, ("devkit-android-legacy-expert",),
+                   ("devkit-android-xml-java-patterns", "devkit-android-gradle-modularization"),
                    ("devkit-android-clean-architecture-quality",), ("gradle",),
                    ("android-cli",), ("android-cli", "adb", "emulator")),
             _ANDROID_PROTECTED),
@@ -76,12 +81,12 @@ def _profiles() -> dict[str, StackProfile]:
         StackProfile(
             "kmp", "Kotlin Multiplatform", ("kotlin",), "devkit-kmp-project-orchestrator",
             _areas("devkit-kmp-project-orchestrator", ("devkit-kmp-expert",), ("devkit-kmp-shared-module-patterns",),
-                   (), ("gradle",)),
+                   ("devkit-clean-architecture-quality",), ("gradle",)),
             (*_ANDROID_PROTECTED, *_IOS_PROTECTED)),
         StackProfile(
             "cmp", "Compose Multiplatform", ("kotlin",), "devkit-cmp-project-orchestrator",
             _areas("devkit-cmp-project-orchestrator", ("devkit-cmp-expert",), ("devkit-cmp-ui-patterns",),
-                   (), ("gradle",)),
+                   ("devkit-clean-architecture-quality",), ("gradle",)),
             (*_ANDROID_PROTECTED, *_IOS_PROTECTED)),
         StackProfile(
             "python", "Python", ("python",), "devkit-backend-python-project-orchestrator",
@@ -89,15 +94,19 @@ def _profiles() -> dict[str, StackProfile]:
                    ("devkit-python-patterns",), ("devkit-python-clean-architecture-quality",), ("python",),
                    ("ruff", "pytest")),
             ("Dockerfile", "docker-compose*", "*.lock")),
+             StackProfile(
+                 "web-angular", "Web Angular", ("typescript",), "devkit-development-lifecycle-orchestrator",
+                 _areas("devkit-development-lifecycle-orchestrator", ("devkit-angular-expert",),
+                     ("devkit-angular-development",), (), ("node", "npm"))),
         StackProfile(
             "backend-kotlin", "Backend Kotlin/Ktor", ("kotlin",), "devkit-backend-kotlin-project-orchestrator",
             _areas("devkit-backend-kotlin-project-orchestrator", ("devkit-kotlin-expert-pattern",),
-                   ("devkit-unit-testing-kotlin",), (), ("gradle",)),
+                   ("devkit-unit-testing-kotlin",), ("devkit-clean-architecture-quality",), ("gradle",)),
             ()),
         StackProfile(
             "backend-spring", "Backend Spring/Java", ("java",), "devkit-backend-java-project-orchestrator",
             _areas("devkit-backend-java-project-orchestrator", ("devkit-spring-java-expert",),
-                   ("devkit-spring-java-patterns",), (), ("gradle",)),
+                   ("devkit-spring-java-patterns",), ("devkit-clean-architecture-quality",), ("gradle",)),
             ()),
     ]
     return {p.id: p for p in profiles}

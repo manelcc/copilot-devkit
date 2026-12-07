@@ -1,4 +1,4 @@
-# 10 — Perfiles por stack (Android, iOS, KMP, CMP, Python)
+# 10 — Perfiles por stack (Android, iOS, KMP, CMP, Python, Angular)
 
 > Transversal: todo el runtime (02) es agnóstico de stack. Lo específico vive en **perfiles** declarativos que cada área (04–07) consume. Un nuevo stack = un perfil + sus runners, sin tocar el núcleo.
 
@@ -10,15 +10,16 @@
 
 Los comandos son **valores por defecto a confirmar** en INIT (`project.lock.yaml`); el proyecto los sobrescribe.
 
-| Perfil | Detección (04) | Orquestador existente | Skills/agentes expertos existentes | Gates por defecto (05) | Capas de test (07) |
+| Perfil | Detección (04) | Orquestador existente | Skills/agentes expertos existentes | Gates por defecto (05) | Capas QA objetivo (07) |
 |---|---|---|---|---|---|
-| Android Compose | `settings.gradle*`, `@Composable`/`androidx.compose` | `devkit-android-project-orchestrator` | `devkit-android-compose-expert`, `devkit-android-patterns`, `devkit-jetpack-compose-patterns`, `devkit-android-clean-architecture-quality` | Gradle build, lint/Detekt/Spotless, tests unitarios, cobertura (JaCoCo) | JUnit/MockK, Compose Test, screenshot si existe, E2E en emulador |
-| Android Legacy | `res/layout/*.xml` sin Compose | idem | `devkit-android-legacy-expert`, `devkit-android-xml-java-patterns` | idem | JUnit, Espresso/Robolectric, E2E |
-| iOS SwiftUI | `*.xcodeproj/xcworkspace`, `Package.swift`, SwiftUI | `devkit-ios-project-orchestrator` | `devkit-ios-swiftui-expert`, `devkit-ios-patterns`, `devkit-ios-swift-concurrency`, `devkit-ios-clean-architecture-quality` | `xcodebuild build/test`, SwiftLint/SwiftFormat, cobertura Xcode | XCTest, XCUITest, E2E en simulador |
-| iOS UIKit | idem sin SwiftUI | idem | `devkit-ios-uikit-expert`, `devkit-uikit-patterns` | idem | idem |
-| KMP | `shared/` con `commonMain`, targets Android+iOS | `devkit-kmp-project-orchestrator` | `devkit-kmp-expert`, `devkit-kmp-shared-module-patterns` | Gradle `check`/`allTests` por target, lint, cobertura de `commonMain`; build del target iOS en macOS | Tests de `commonTest`, tests por plataforma, E2E por app host |
-| CMP | `composeApp`, Compose Multiplatform | `devkit-cmp-project-orchestrator` | `devkit-cmp-expert`, `devkit-cmp-ui-patterns` | Como KMP + targets desktop/iOS/Android que existan | Compose UI tests, tests por target |
-| Python | `pyproject.toml`/`requirements*`, `pytest` | `devkit-backend-python-project-orchestrator` | `devkit-python-expert-pattern`, `devkit-python-patterns`, `devkit-python-clean-architecture-quality` | build/instalación, formato y lint (herramientas del proyecto), `pytest`, cobertura (`pytest-cov`) | unit, integración (contratos/BD fake), E2E/smoke de API |
+| Android Compose | `settings.gradle*`, `@Composable`/`androidx.compose` | `devkit-android-project-orchestrator` | `devkit-android-compose-expert`, `devkit-android-patterns`, `devkit-jetpack-compose-patterns`, `devkit-android-gradle-modularization`, `devkit-android-clean-architecture-quality` | Gradle build, lint/Detekt/Spotless, tests unitarios, cobertura (JaCoCo) | Integración/E2E app↔API en emulador/entorno; automático cuando sea viable, asistido/manual para capacidades físicas |
+| Android Legacy | `res/layout/*.xml` sin Compose | idem | `devkit-android-legacy-expert`, `devkit-android-xml-java-patterns`, `devkit-android-gradle-modularization` | idem | Integración/E2E en emulador/dispositivo, modalidad automática o asistida/manual explícita |
+| iOS SwiftUI | `*.xcodeproj/xcworkspace`, `Package.swift`, SwiftUI | `devkit-ios-project-orchestrator` | `devkit-ios-swiftui-expert`, `devkit-ios-patterns`, `devkit-ios-swift-concurrency`, `devkit-ios-clean-architecture-quality` | `xcodebuild build/test`, SwiftLint/SwiftFormat, cobertura Xcode | Integración/E2E app↔API en simulador/entorno; asistido/manual para capacidades físicas |
+| iOS UIKit | idem sin SwiftUI | idem | `devkit-ios-uikit-expert`, `devkit-uikit-patterns` | idem | Integración/E2E en simulador/dispositivo, con modalidad explícita |
+| KMP | `shared/` con `commonMain`, targets Android+iOS | `devkit-kmp-project-orchestrator` | `devkit-kmp-expert`, `devkit-kmp-shared-module-patterns` | Gradle `check`/`allTests` por target, lint, cobertura de `commonMain`; build del target iOS en macOS | Integración/E2E sobre app host y servicios del entorno; manual si hay acción no automatizable |
+| CMP | `composeApp`, Compose Multiplatform | `devkit-cmp-project-orchestrator` | `devkit-cmp-expert`, `devkit-cmp-ui-patterns` | Como KMP + targets desktop/iOS/Android que existan | Integración/E2E sobre app host y servicios del entorno según targets |
+| Python | `pyproject.toml`/`requirements*`, `pytest` | `devkit-backend-python-project-orchestrator` | `devkit-python-expert-pattern`, `devkit-python-patterns`, `devkit-python-clean-architecture-quality` | build/instalación, formato y lint (herramientas del proyecto), `pytest`, cobertura (`pytest-cov`) | API/contrato y E2E contra servicio real levantado/desplegado (Docker si aplica); no unit tests en QA |
+| Web Angular | `angular.json` o `@angular/core` en `package.json`; greenfield: perfil objetivo aprobado explícitamente | `devkit-development-lifecycle-orchestrator` | `devkit-angular-expert`, `devkit-angular-development` | `npm` y gates definidos por el proyecto | Tests de componente e integración/E2E según los flujos críticos de la aplicación |
 
 ### 2.1 Activos oficiales de Android (fuera del repo)
 
@@ -66,7 +67,11 @@ No hay un repositorio de skills oficial equivalente a `android/skills` en lo con
 
 1. **Detector**: devuelve `{stack, subtype, confidence, evidence[]}`; si es ambiguo, pregunta (regla ya existente).
 2. **Gate runners**: un runner por gate requerido, salida con el esquema común de evidencia (02) y `findings.json` (05).
-3. **Runner de test/QA**: ejecuta capas por perfil y produce `execution-report.json` (07).
+3. **Runner de test/QA**: DEV produce y conserva resultados unitarios/de componente; QA ejecuta
+   exclusivamente integration/E2E y produce `execution-report.json` (07). Cada perfil declara
+   capacidades `automated|assisted|manual`, target (local/Docker/entorno compartido), health/readiness,
+   captura de logs/tráfico y evidencia nativa. Los resultados automáticos se originan en un runner;
+   los manuales/asistidos requieren atestación y adjuntos identificados como evidencia humana.
 4. **Handoffs**: el orquestador del perfil ya existente sigue siendo el punto de enrutado; el especialista de área lo invoca, no lo reemplaza.
 5. **Evaluaciones**: al menos un fixture por perfil en 08.
 6. **Capacidades**: cada perfil declara por área (INIT, DEV, INT, QA) los agentes, skills y herramientas requeridos y opcionales; INIT los resuelve en `capability-manifest.json` (04 §3.1).
@@ -82,7 +87,9 @@ No hay un repositorio de skills oficial equivalente a `android/skills` en lo con
 | WP-10.5 | Perfiles Backend Kotlin/Ktor y Spring/Java (opcional) | Mismo contrato; sin cambios en el núcleo |
 | WP-10.6 | Detección y wrappers `devkit-` de los activos oficiales de Android (ADR-009) | INIT registra cuáles están disponibles; ausencia degrada sin fallar |
 | WP-10.7 | Inventariar activos oficiales equivalentes de iOS | **Hecho** (§2.3 y `01b` §4.2) |
+| WP-10.9 | Skill `devkit-android-gradle-modularization`: Gradle Kotlin DSL, version catalogs, convention plugins y módulos por capas (Android Compose y Legacy) | **Hecho**; skill en `skills/android/compose/`, registrado en DEV de ambos perfiles |
 | WP-10.8 | Reducir `devkit-migrate-xml-to-compose` a un delta de convenciones sobre el skill oficial (ADR-010) | Sin pasos duplicados; el manifiesto carga ambos |
+| WP-10.10 | Convenciones de UI por proyecto: `conventions.android.ui` en `project.yaml`, skill `devkit-android-xml-conventions` y `devtools gate conventions` (evidencia `ui_conventions`) | **Hecho**; `runtime/conventions.py`; `context build` las incluye; revisa solo líneas añadidas de `res/layout*/**.xml`; el gate pasa a requisito de `DEV.GATES` cuando el proyecto declara las convenciones; guía en [17](17-convenciones-ui-proyecto.md) |
 
 ## 6. Dependencias
 

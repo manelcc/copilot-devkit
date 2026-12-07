@@ -103,13 +103,7 @@ def _scaffold_artifact(artifact_type: str, name: str, namespace: str | None = No
     if artifact_type == "skill":
         shutil.copytree(template_root, destination_root)
         main_file = destination_root / "SKILL.md"
-    elif artifact_type == "instruction":
-        template_file = next(template_root.glob("*.md"), None)
-        if not template_file:
-            raise click.ClickException(f"No se encontró archivo template en {template_root}")
-        shutil.copy2(template_file, destination_root)
-        main_file = destination_root
-    elif artifact_type == "prompt":
+    elif artifact_type == "instruction" or artifact_type == "prompt":
         template_file = next(template_root.glob("*.md"), None)
         if not template_file:
             raise click.ClickException(f"No se encontró archivo template en {template_root}")

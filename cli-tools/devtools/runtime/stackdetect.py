@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from devtools.runtime.access import OP_READ, AccessRules
+from devtools.runtime.errors import PolicyViolation
 from devtools.runtime.stacks import PROFILES
 
 SCHEMA_VERSION = 1
@@ -15,6 +18,7 @@ SKIP_DIRS = frozenset({
 })
 GRADLE_BUILD_FILES = frozenset({"build.gradle", "build.gradle.kts"})
 PYTHON_MARKERS = frozenset({"pyproject.toml", "setup.py", "setup.cfg"})
+WEB_MARKERS = frozenset({"package.json", "angular.json"})
 MAX_WALKED_FILES = 50_000
 MAX_SOURCES_READ = 120
 MAX_READ_BYTES = 120_000
@@ -46,6 +50,8 @@ def _read(path: Path) -> str:
 
 
 def _family_of(name: str) -> str | None:
+    if name in WEB_MARKERS:
+        return "web"
     if name in GRADLE_BUILD_FILES:
         return "gradle"
     if name == "Package.swift" or name.endswith(".xcodeproj"):
@@ -55,8 +61,10 @@ def _family_of(name: str) -> str | None:
     return None
 
 
-_SOURCE_FAMILY = {".kt": "gradle", ".kts": "gradle", ".java": "gradle", ".swift": "swift", ".py": "python"}
-_LANGUAGE = {".kt": "kotlin", ".kts": "kotlin", ".java": "java", ".swift": "swift", ".py": "python"}
+_SOURCE_FAMILY = {".kt": "gradle", ".kts": "gradle", ".java": "gradle", ".swift": "swift", ".py": "python",
+                  ".ts": "web"}
+_LANGUAGE = {".kt": "kotlin", ".kts": "kotlin", ".java": "java", ".swift": "swift", ".py": "python",
+             ".ts": "typescript"}
 
 
 def _rel(root: Path, path: Path) -> str:
@@ -218,6 +226,31 @@ def _classify_python(root: Path, module: _Module) -> dict:
     return _verdict(module, ["python"], evidence, "high", "python")
 
 
+def _classify_web(root: Path, module: _Module) -> dict | None:
+    evidence: list[str] = []
+    if any(PurePosixPath(marker).name == "angular.json" for marker in module.markers):
+        evidence.append("angular.json")
+    for marker in module.markers:
+        if PurePosixPath(marker).name != "package.json":
+            continue
+        try:
+            package = json.loads(_read(root / marker))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not isinstance(package, dict):
+            continue
+        dependencies = {}
+        for section in ("dependencies", "devDependencies", "peerDependencies"):
+            values = package.get(section, {})
+            if isinstance(values, dict):
+                dependencies.update(values)
+        if "@angular/core" in dependencies:
+            evidence.append("@angular/core en package.json")
+    if not evidence:
+        return None
+    return _verdict(module, ["web-angular"], evidence, "high", "web-angular")
+
+
 def _markers_hash(root: Path, modules: list[_Module]) -> str:
     digest = hashlib.sha256()
     for marker in sorted({m for module in modules for m in module.markers}):
@@ -227,22 +260,53 @@ def _markers_hash(root: Path, modules: list[_Module]) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def detect_stacks(project_dir: Path, resolutions: dict[str, str] | None = None) -> dict:
+def detect_stacks(project_dir: Path, resolutions: dict[str, str] | None = None,
+                  target_profile: str | None = None, *, access_rules: tuple[AccessRules, ...] = ()) -> dict:
     """Detecta lenguaje y perfil por módulo. Una ambigüedad solo se cierra con una decisión explícita."""
     root = project_dir.resolve()
     resolutions = dict(resolutions or {})
     for profile in resolutions.values():
         if profile not in PROFILES:
             raise ValueError(f"perfil desconocido '{profile}'; válidos: {', '.join(sorted(PROFILES))}")
+    if target_profile is not None and target_profile not in PROFILES:
+        raise ValueError(f"perfil desconocido '{target_profile}'; válidos: {', '.join(sorted(PROFILES))}")
     raw = _walk(root)
+    if access_rules:
+        for module in raw:
+            paths = [*module.markers, *(Path(path).relative_to(root).as_posix()
+                                        for path in module.sources.get("files", []))]
+            for path in paths:
+                for rules in access_rules:
+                    decision = rules.evaluate(path, OP_READ)
+                    if not decision.allowed:
+                        raise PolicyViolation(f"no se puede detectar el stack: {path!r} está {decision.reason}")
     verdicts: list[dict] = []
     for module in raw:
-        verdict = (_classify_gradle(root, module) if module.family == "gradle"
-                   else _classify_swift(module) if module.family == "swift"
-                   else _classify_python(root, module))
+        if module.family == "gradle":
+            verdict = _classify_gradle(root, module)
+        elif module.family == "swift":
+            verdict = _classify_swift(module)
+        elif module.family == "python":
+            verdict = _classify_python(root, module)
+        else:
+            verdict = _classify_web(root, module)
         if verdict is None:
             continue
         verdicts.append(verdict)
+    if target_profile is not None:
+        if verdicts or resolutions:
+            raise ValueError("el perfil objetivo solo se puede declarar sin módulos detectados ni resoluciones")
+        profile = target_profile
+        verdicts.append({
+            "path": ".",
+            "languages": list(PROFILES[profile].languages),
+            "profile": profile,
+            "stack": profile.split("-")[0],
+            "confidence": "declared",
+            "status": "resolved",
+            "candidates": [profile],
+            "evidence": ["stack objetivo declarado explícitamente para bootstrap"],
+        })
     known = {v["path"] for v in verdicts}
     missing = sorted(set(resolutions) - known)
     if missing:

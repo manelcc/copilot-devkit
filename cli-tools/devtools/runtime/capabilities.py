@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
-from devtools.runtime.stacks import AREAS, get_profile
+from devtools.runtime.stacks import AREAS, OPTIONAL_AREAS, get_profile
 
 SCHEMA_VERSION = 1
 
@@ -44,6 +45,14 @@ def _find_agent(name: str, roots: tuple[Path, ...]) -> str | None:
     for root in roots:
         if not root.is_dir():
             continue
+        direct = root / f"{name}.agent.md"
+        if direct.is_file():
+            return str(direct)
+        for child in root.iterdir():
+            if child.is_dir():
+                sub = child / f"{name}.agent.md"
+                if sub.is_file():
+                    return str(sub)
         for match in root.rglob(f"{name}.agent.md"):
             return str(match)
     return None
@@ -53,9 +62,25 @@ def _find_skill(name: str, roots: tuple[Path, ...]) -> str | None:
     for root in roots:
         if not root.is_dir():
             continue
-        for match in root.rglob("SKILL.md"):
-            if match.parent.name == name:
-                return str(match.parent)
+        direct = root / name / "SKILL.md"
+        if direct.is_file():
+            return str(root / name)
+        for child in root.iterdir():
+            if child.is_dir():
+                sub = child / name / "SKILL.md"
+                if sub.is_file():
+                    return str(child / name)
+        found = _walk_for_skill(root, name)
+        if found:
+            return found
+    return None
+
+
+def _walk_for_skill(root: Path, name: str) -> str | None:
+    """Busca `<...>/name/SKILL.md` siguiendo symlinks de directorio (`setup-project.sh` enlaza skills así)."""
+    for dirpath, _dirs, files in os.walk(root, followlinks=True):
+        if "SKILL.md" in files and Path(dirpath).name == name:
+            return dirpath
     return None
 
 
@@ -78,7 +103,8 @@ def resolve_capabilities(project_dir: Path, profile_ids: list[str], roots: Searc
     areas: dict[str, dict] = {}
     missing: list[dict] = []
     degraded: list[dict] = []
-    for area in AREAS:
+    for area in (*AREAS, *OPTIONAL_AREAS):
+        optional_area = area in OPTIONAL_AREAS
         caps = [p.areas[area] for p in profiles]
         agents = [{"name": n, "path": _find_agent(n, roots.agents)} for n in _ordered_union([c.agents for c in caps])]
         skills = [{"name": n, "path": _find_skill(n, roots.skills)} for n in _ordered_union([c.skills for c in caps])]
@@ -91,8 +117,14 @@ def resolve_capabilities(project_dir: Path, profile_ids: list[str], roots: Searc
         for kind, items in (("agent", agents), ("skill", skills)):
             for item in items:
                 item["status"] = "found" if item["path"] else "missing"
-                if not item["path"]:
-                    missing.append({"area": area, "kind": kind, "name": item["name"], "action": _MISSING_ACTION[kind]})
+                if item["path"]:
+                    continue
+                if optional_area:
+                    degraded.append({"area": area, "name": item["name"],
+                                     "impact": "LEARN no disponible: ejecuta `devtools sync` para habilitarla"})
+                else:
+                    missing.append({"area": area, "kind": kind, "name": item["name"],
+                                    "action": _MISSING_ACTION[kind]})
         for tool in tools["required"]:
             if not tool["available"]:
                 missing.append({"area": area, "kind": "tool", "name": tool["name"],

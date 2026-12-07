@@ -11,20 +11,61 @@ Producir un `ProjectContext` fiable, una US resuelta de forma inequívoca, un ba
 | Step | Origen actual | Salida | Gate (evidencia exigida) |
 |---|---|---|---|
 | DISCOVER | (nuevo) | `project-inventory.json` | Inventario válido por esquema |
-| STACK_DETECT | (nuevo) | `stack-detection.json` | Lenguaje(s), stack y subtipo por módulo con evidencia; ambigüedad resuelta por el usuario |
+| STACK_DETECT | (nuevo) | `stack-detection.json` | Lenguaje(s), stack y subtipo por módulo con evidencia; ambigüedad resuelta por el usuario. En bootstrap greenfield, admite un stack objetivo declarado explícitamente aunque aún no existan módulos |
 | CONFIG | Phase 0 | `effective-config.json` filtrado | Esquema + políticas válidos, sin secretos |
 | CAPABILITIES | (nuevo) | `capability-manifest.json` | Agentes, skills y herramientas por área resueltos y comprobados (§3.1) |
 | BRANCH_GUARD | Phase -1 | Rama de trabajo confirmada | Rama no protegida (PolicyEngine); creación de rama = R2 con aprobación; implementada en `run branch` (INIT, tras CONTEXT y antes del PLAN) y `run start --pre-branch` |
 | WORK_ITEM | A.1 | `work-item.json` (AC parseados) | US inequívoca y accesible; ambigüedades registradas |
 | BASELINE | (nuevo) | `baseline-report.json` | Build/tests configurados ejecutados; fallos previos clasificados |
 | CONTEXT | A.1.1 | `project-context.json`, mapa de módulos | Expertos de stack consultados; fuentes y presupuesto de contexto registrados |
-| PLAN | A.1.2, A.1.3, A.1.4 | `implementation-plan.md/json`, test cases, smoke suite | Matriz AC→cambio→test completa; aprobación según riesgo |
-| READY | — | Checkpoint `INIT.READY` | Todos los gates en PASS |
+| PLAN | A.1.2, A.1.3, A.1.4 | Plan JSON y Markdown, `test-plan.md` y guía manual si hay tutorial | Matriz AC→cambio→test completa; tutorial completo si se incluye; fichas QA trazables y aprobación según riesgo |
+| READY | — | Checkpoint `INIT.READY` | Gates en PASS, plan aprobado y documentos aplicables verificados y presentados antes de solicitar DEV; ver `07` §2 |
+
+### 2.1 Entrega de los documentos y autorización de DEV
+
+1. `devtools plan render --plan <plan.json> --work-item <work-item.json> --output <ruta-del-plan.md> --json`
+   genera siempre el plan de implementación y el plan de pruebas. Si el plan incluye un tutorial
+   completo, genera también la guía manual; sin tutorial solo se admite `auto`. Devuelve su
+   `plan_hash`, las rutas absolutas en `documents`, `chat_markdown` y `warnings`. Las rutas de
+   salida deben ser distintas entre sí y de las entradas. Usa un directorio diferente por revisión.
+2. `devtools plan render` con los mismos argumentos y `--check --json` verifica los archivos devueltos
+   sin modificarlos; falla si alguno falta o difiere del plan, work item y catálogo actuales.
+   El `plan_hash` debe coincidir con la aprobación del plan. Para reanudar, el checkpoint
+   `INIT.PLAN` registra en `StepResult.artifacts`, en orden, los dos JSON de entrada y las
+   rutas de `documents`. `devtools run status <run> --json` permite recuperarlas.
+3. Antes de aprobar el plan y **de nuevo inmediatamente antes de pedir autorización para DEV**,
+   el orquestador presenta en el chat los enlaces verificados de la guía, si existe, el plan de
+   implementación y el plan de pruebas, en ese orden. Los avisos también se comunican. Si falta o no coincide
+   un archivo, no se inventa el enlace ni se solicita la transición. Se conservan las versiones
+   existentes y una modificación del plan exige nueva revisión y aprobación.
+4. Después de los enlaces se pregunta por la autorización y el modo de DEV. Solo se ofrece
+   `manual` si la revisión aprobada incluye una guía completa y verificada; en otro caso solo `auto`.
+   Solo ante una respuesta explícita se registra el modo y la aprobación `area_transition`.
+   `--check` valida los archivos, pero no puede demostrar por sí solo que el agente los mostró en
+   el chat: esa presentación es una regla conversacional del orquestador.
+
+Las fichas QA se diseñan durante INIT. Para planes compatibles que no contienen `test_cards`, el
+plan de pruebas enumera únicamente los `tests` y `smoke` declarados y advierte que no hay fichas
+detalladas ni evidencia de ejecución; no se modifica la política de QA.
+
+### 2.2 Entorno de la guía manual
+
+Si el plan incluye una guía, el especialista de INIT registra en `tutorial_overview.environments` los módulos iOS afectados,
+sus perfiles detectados y el IDE. La elección predeterminada es Xcode; una preferencia expresa por
+otro IDE se conserva en el plan y prevalece para ese módulo. La guía describe la creación y
+comprobación de archivos desde el IDE elegido, sin pedir como acciones de Xcode la edición manual de
+las referencias que genera. Un `tutorial_appendices` opcional puede documentar alternativas
+verificadas al final. Entornos y apéndices forman parte del JSON y su hash de aprobación.
+
+El validador detecta algunos fragmentos explícitos de registros PBX en el recorrido Xcode, pero no sustituye
+la revisión de todas las instrucciones ni verifica que el código funcione. Los planes v3 anteriores
+sin entornos conservan su comportamiento; para modificar una guía aprobada se prepara una revisión
+nueva y se solicita otra aprobación.
 
 ## 3. Descubrimiento mobile (DISCOVER)
 
 - Android: Gradle, version catalogs, módulos, Compose vs Views (reglas del orquestador Android existente), DI, navegación, lint, Detekt/Ktlint/Spotless, tests unitarios e instrumentados.
-- Android CLI: si existe `android`, `android info` y `android describe --project_dir` aportan entorno y artefactos (APK) al inventario; si falta, la capacidad se registra como ausente y QA en dispositivo se degrada a T1.
+- Android CLI: si existe `android`, `android info` y `android describe --project_dir` aportan entorno y artefactos (APK) al inventario; si falta, la capacidad se registra como ausente y los casos dependientes de dispositivo quedan bloqueados/no disponibles (nunca se declaran pasados usando tests unitarios).
 - iOS: proyectos/workspaces, SwiftPM/CocoaPods, schemes, XCTest/XCUITest, SwiftLint/SwiftFormat, sin leer material de firma.
 - KMP/CMP: source sets, targets, expect/actual, `composeApp`, targets desktop/iOS/Android existentes.
 - Python: `pyproject.toml`/requirements, gestor de entorno, herramientas de lint/formato, `pytest` y su configuración.
@@ -58,7 +99,7 @@ Con el perfil resuelto, INIT genera `capability-manifest.json`: por área (INIT,
 android-compose:
   development:
     agents:  [devkit-android-project-orchestrator, devkit-android-compose-expert, devkit-android-expert-pattern]
-    skills:  [devkit-jetpack-compose-patterns, devkit-android-patterns, devkit-clean-code-guardian, devkit-android-clean-architecture-quality]
+    skills:  [devkit-jetpack-compose-patterns, devkit-android-patterns, devkit-android-gradle-modularization, devkit-clean-code-guardian, devkit-android-clean-architecture-quality]
     tools:   {required: [gradle], optional: [android-cli, r8-analyzer]}
   qa:
     skills:  [devkit-test-strategy-planning, journeys]
@@ -100,7 +141,7 @@ Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiest
 | WP-04.4 | Adaptador GitLab Issues (reutiliza `devkit-gitlab-backlog-us`): **fuente única** de US, lectura de título, descripción y criterios de aceptación | Detecta cambios posteriores por `updated_at` y hash (plan `stale`); no cambia estado sin aprobación |
 | WP-04.5 | Runner de baseline en sandbox con clasificación de fallos previos | Fallos preexistentes no se atribuyen al cambio |
 | WP-04.6 | Constructor de contexto con presupuesto y trazabilidad de fuentes | Registro de qué ficheros se leyeron |
-| WP-04.7 | Plantilla de plan v2 (md + json con matriz AC→cambio→test→riesgo) | Evoluciona `_TEMPLATE-implementation-plan.md` sin romper el actual |
+| WP-04.7 | Plantilla de plan v3 (md + json con matriz AC→cambio→test→riesgo y tutorial manual) | Evoluciona `_TEMPLATE-implementation-plan.md`; valida la estructura del tutorial y genera la guía desde el mismo plan sujeto a aprobación. Los planes v2 ya aprobados conservan compatibilidad en DEV |
 | WP-04.8 | Aprobación de plan vía `run approve` (sustituye A.1.4 de chat) | Sin aprobación no hay `INIT.READY` |
 | WP-04.9 | Agente + skill de inicialización y modo `runtime` en el skill legado | Evaluaciones 08 de INIT pasan |
 | WP-04.10 | Detector de lenguaje y stack por módulo (`stack-detection.json`) | Fixtures Kotlin, Java, Swift y Python con todos sus subtipos y un monorepo mixto; ambigüedad → pregunta |
@@ -122,7 +163,7 @@ Con `--adopt-branch` o `--adopt-mr` (DEV, INT o QA) la detección y el manifiest
 | WP-04.11 | Hecho | `devtools capabilities resolve`: requerido ausente → `BLOCKED` con acción (`devtools sync`, instalar herramienta); opcional ausente → degradación registrada |
 | WP-04.12 | Hecho (verificado contra github.com/android/skills: tag, SHA, hash y materialize sin scripts; `GITHUB_TOKEN` opcional por límite de peticiones) | `runtime/skillsource.py`, `devtools skills resolve`: allowlist, tag+SHA+hash fijados por run en `skills-lock.json`, refresh explícito, scripts nuevos → revisión (exit 2), fallback local marcado `version_known=false`. |
 
-Los tres comandos emiten evidencia (`--evidence`) para los gates `stack_detection`, `project_inventory` y `capability_manifest`, con `--output` para guardar el artefacto y enlazarlo como `artifact_uri`. Límite conocido: la detección es heurística por texto de build y código; los módulos sin señales se marcan `unknown` y no se asume perfil.
+Los tres comandos emiten evidencia (`--evidence`) para los gates `stack_detection`, `project_inventory` y `capability_manifest`, con `--output` para guardar el artefacto y enlazarlo como `artifact_uri`. Límite conocido: la detección es heurística por texto de build y código; los módulos sin señales se marcan `unknown` y no se asume perfil. Para un bootstrap greenfield explícito, `devtools stack detect --target-profile web-angular` declara el objetivo para ese gate sin modificar `.devkit/project.yaml`; úsalo también en `project inventory` y `context build`, y pasa `--profile web-angular` a `capabilities resolve` y los gates DEV. El resultado queda marcado como declarado, no como detectado. Tras crear el bootstrap, ejecuta la detección normal y exige evidencia real del stack.
 
 ### Configuración y alcance de proveedores
 
@@ -138,7 +179,8 @@ gitlab:
 
 - Origen de skills remotas: lista `skills.allowed_origins` en `.devkit/project.yaml` (se suma a la lista por defecto). `GITHUB_TOKEN` es opcional.
 - Baseline: `baseline.commands` en `.devkit/project.yaml`.
-- **Alcance**: la fuente de US soportada es GitLab Issues. `provider: github` devuelve `BLOCKED` con "pendiente de implementar"; queda para una ola posterior.
+- **Work item manual**: para Taiga, Jira u otro tracker, `devtools workitem resolve --manual-file <md> --evidence` lee un Markdown con front matter (`id`, `title`, `source`, `validated_by`, opcional `url`, `state`, `updated_at`, `labels`) y los «Criterios de aceptación» en el cuerpo. Produce el mismo gate `work_item_resolved` (hash y detección de cambios incluidos); la evidencia declara origen y validador. `backlog_in_progress` se cubre con `backlog confirm`.
+- **Alcance**: la fuente de US automática soportada es GitLab Issues. `provider: github` devuelve `BLOCKED` con "pendiente de implementar"; queda para una ola posterior.
 
 ## 7. Criterios de aceptación del área
 

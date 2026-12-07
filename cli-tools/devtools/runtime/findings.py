@@ -143,38 +143,105 @@ def load_findings(path: Path, source: str | None = None) -> dict[str, Any]:
 
 
 class DecisionStore:
-    """Decisiones D.5 de LOW/smell persistidas en el run; recuperables al reanudar."""
+    """Decisiones y excepciones aprobadas persistidas en el run; recuperables al reanudar."""
 
     def __init__(self, run_dir: Path) -> None:
         self.path = Path(run_dir) / "decisions.json"
 
-    def load(self) -> dict[str, dict[str, Any]]:
+    def _load(self) -> dict[str, Any]:
         if not self.path.is_file():
-            return {}
+            return {"schema_version": 1, "decisions": {}, "exceptions": {}}
         try:
-            return json.loads(self.path.read_text(encoding="utf-8"))["decisions"]
-        except (OSError, json.JSONDecodeError, KeyError) as exc:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("decisions", {}), dict):
+                raise TypeError("decisions debe ser un objeto")
+            exceptions = data.get("exceptions", {})
+            if not isinstance(exceptions, dict) or any(not isinstance(value, dict) for value in exceptions.values()):
+                raise ValueError("exceptions debe ser un objeto de excepciones")
+            return data
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             raise ValidationError([f"decisions.json ilegible: {exc}"]) from exc
+
+    def load(self) -> dict[str, dict[str, Any]]:
+        return self._load().get("decisions", {})
+
+    def load_exceptions(self) -> dict[str, dict[str, Any]]:
+        return self._load().get("exceptions", {})
+
+    def _save(self, data: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
     def record(self, finding_id: str, decision: str, justification: str = "") -> dict[str, Any]:
         if decision not in DECISIONS:
             raise ValidationError([f"decisión no válida: {decision!r} (una de {list(DECISIONS)})"])
         if decision != "fix" and len(justification.strip()) < 10:
             raise ValidationError([f"'{decision}' exige una justificación (mínimo 10 caracteres)"])
-        decisions = self.load()
+        data = self._load()
+        decisions = data.get("decisions", {})
         decisions[finding_id] = {"decision": decision, "justification": justification.strip(),
                                  "decided_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"schema_version": 1, "decisions": decisions}, indent=2,
-                                        ensure_ascii=False), encoding="utf-8")
+        data["decisions"] = decisions
+        self._save(data)
         return decisions[finding_id]
 
+    def record_exception(self, finding_id: str, exception: dict[str, Any]) -> dict[str, Any]:
+        required = ("justification", "approved_by", "approval_id", "approved_at", "expires_at")
+        if any(not isinstance(exception.get(field), str) or not exception[field].strip() for field in required):
+            raise ValidationError(["la excepción requiere justificación, aprobador, aprobación y caducidad"])
+        try:
+            expiry = datetime.fromisoformat(exception["expires_at"])
+            if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
+                raise ValueError("la aprobación caducó")
+        except ValueError as exc:
+            raise ValidationError([f"expires_at no válido: {exc}"]) from exc
+        data = self._load()
+        exceptions = data.get("exceptions", {})
+        exceptions[finding_id] = exception
+        data["exceptions"] = exceptions
+        self._save(data)
+        return exception
 
-def evaluate_findings(data: dict[str, Any], decisions: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """HIGH/MEDIUM abiertos bloquean; LOW/smell abiertos exigen una decisión registrada (D.5)."""
+
+def evaluate_findings(data: dict[str, Any], decisions: dict[str, dict[str, Any]],
+                      exceptions: dict[str, dict[str, Any]] | None = None,
+                      now: datetime | None = None) -> dict[str, Any]:
+    """Legacy sin regresión no bloquea; HIGH/MEDIUM nuevos exigen excepción aprobada."""
+    moment = now or datetime.now(timezone.utc)
+    exceptions = exceptions or {}
     open_items = [f for f in data["findings"] if f["status"] == "open"]
-    blocking = [f for f in open_items if f["severity"] in BLOCKING]
+    active_exceptions: dict[str, dict[str, Any]] = {}
+    expired_exceptions: list[str] = []
+    for finding_id, exception in exceptions.items():
+        try:
+            valid = (isinstance(exception, dict) and exception.get("justification") and exception.get("approved_by")
+                     and exception.get("approval_id") and exception.get("approved_at")
+                     and datetime.fromisoformat(exception["expires_at"]) > moment)
+        except (KeyError, TypeError, ValueError):
+            valid = False
+        if valid:
+            active_exceptions[finding_id] = exception
+        else:
+            expired_exceptions.append(finding_id)
+    def is_legacy_baseline(finding: dict[str, Any]) -> bool:
+        analyzer_baseline = finding.get("origin") == "analyzer" and finding.get("legacy_baseline")
+        verified_manual_baseline = (
+            finding.get("origin") == "manual"
+            and finding.get("legacy_baseline")
+            and finding.get("legacy_baseline_verified")
+        )
+        return bool(analyzer_baseline or verified_manual_baseline)
+
+    blocking = [f for f in open_items if f["severity"] in BLOCKING
+                and not is_legacy_baseline(f)
+                and f["id"] not in active_exceptions]
     undecided = [f for f in open_items if f["severity"] not in BLOCKING and f["id"] not in decisions]
     counts = {s: sum(1 for f in open_items if f["severity"] == s) for s in SEVERITIES}
     return {"counts": counts, "blocking": [f["id"] for f in blocking],
-            "pending_decisions": [f["id"] for f in undecided], "passed": not blocking and not undecided}
+            "pending_decisions": [f["id"] for f in undecided],
+            "legacy_baseline": [f["id"] for f in open_items
+                                if is_legacy_baseline(f)],
+            "approved_exceptions": [{**exception, "id": finding_id} for finding_id, exception in active_exceptions.items()
+                                    if any(f["id"] == finding_id and f["severity"] in BLOCKING for f in open_items)],
+            "expired_exceptions": expired_exceptions,
+            "passed": not blocking and not undecided}

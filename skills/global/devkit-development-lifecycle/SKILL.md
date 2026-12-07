@@ -38,23 +38,71 @@ Execute the complete development lifecycle for a User Story with planning, exper
 - **Expert agents available**: Architecture, patterns, code quality agents for the detected stack
 
 ## Steps
-Esta skill es un **router**. El detalle de las fases vive en [`references/legacy-phases.md`](references/legacy-phases.md).
+Esta skill es un **router**. El detalle de las fases antiguas vive en [`references/legacy-phases.md`](references/legacy-phases.md);
+esa ruta está **deprecated** y se conserva únicamente por compatibilidad con proyectos existentes.
 
-1. **Regla de Oro (única, aquí):** nunca se desarrolla una US en `develop`, `main`, `master` ni ramas de integración. En modo `runtime` lo impone `devtools run start`, y la rama la crea el área INIT tras CONTEXT y antes del PLAN (`run branch`, con aprobación del usuario); en `legacy`/`shadow` aplica la Phase -1 de la referencia. Los orquestadores no la duplican: remiten a este punto.
+1. **Rama de feature:** nunca se desarrolla una US en `develop`, `main`, `master` ni ramas de integración. En `runtime` monorrepo la rama la crea INIT tras CONTEXT y antes del PLAN (`run branch`); en multirrepo se aprueba y crea una rama por repositorio antes de DISCOVER, según `devkit-run-initialization`. En `legacy`/`shadow` aplica la Phase -1 de la referencia. El nombre debe usar la clave textual de la US (por ejemplo `US-05`), nunca el IID numérico; si no se ve con certeza, preguntar antes de crearla.
 2. **Leer el modo:** ejecutar `devtools config mode` (lee `lifecycle.mode` de `.devkit/project.yaml`; `runtime` si no existe). El ciclo nuevo es el predeterminado; solo se usa `legacy` si está declarado explícitamente.
 3. **Enrutar según el modo:**
 
 | Modo | Qué hacer |
 |---|---|
-| `legacy` | Seguir `references/legacy-phases.md` (Phases -1 a J). |
-| `shadow` | Igual que `legacy` y, además, registrar el estado con `devtools run checkpoint` tras cada fase (sin imposición). |
+| `legacy` | **Deprecated**: mantener solo para proyectos existentes que declaren explícitamente `lifecycle.mode: legacy`. No recomendarlo para proyectos nuevos ni cambiar a este modo como alternativa automática. |
+| `shadow` | Modo transitorio de compatibilidad: ejecutar el flujo legacy y registrar el estado con `devtools run checkpoint` tras cada fase (sin imposición). No usarlo para iniciar proyectos nuevos. |
 | `runtime` | No ejecutar las Phases A–E de la referencia. Delegar: INIT → `devkit-run-initialization`, DEV → `devkit-run-development`, INT → `devkit-run-integration`, QA → `devkit-run-qa`. Retomar en la Phase H de la referencia solo cuando el run alcance `DEV.READY`. |
+
+### Pausa obligatoria entre áreas del runtime
+
+Cada área (`INIT`, `DEV`, `INT`, `QA`) es una unidad de trabajo independiente. Al terminar un área:
+
+1. Enviar al chat un resumen breve con el estado del run, trabajo realizado, evidencias/gates,
+   decisiones relevantes, bloqueos y el siguiente paso pendiente.
+2. Preguntar explícitamente si el usuario autoriza comenzar el área siguiente.
+3. Detenerse y esperar una respuesta afirmativa del usuario antes de invocar otro especialista
+   o ejecutar pasos de esa área.
+
+**Cierre de INIT → DEV:** antes de la pregunta o wizard de autorización, publicar en el chat, en
+el mismo turno, una sección `### 📋 Documentos de INIT` con enlaces Markdown clicables a las rutas
+absolutas reales de los documentos devueltos por `plan render --check --json`: **guía de implementación manual si existe**, **plan de implementación** y **plan de pruebas**, en ese orden. Las rutas, los avisos y el hash se recuperan y verifican según
+`devkit-run-initialization` (`plan render --check --json` y aprobación del plan). Publica el
+`chat_markdown` verificado que devuelve el comando, como Markdown, no como bloque de código. No sustituyas
+los enlaces por un resumen ni por rutas visibles solo en la herramienta. Repite los enlaces de todos
+los documentos aplicables en este cierre aunque ya se mostraran para aprobar el plan; no repitas una
+pregunta pendiente. Si falta o no coincide un documento requerido, informa del bloqueo sin inventar
+enlaces ni pedir pasar a DEV.
+
+Agrupa la autorización de DEV y la elección de modo `manual`/`auto` en el mismo wizard (o tabla).
+Espera la respuesta explícita; solo si autoriza, registra el modo con
+`devtools dev mode set <run_id> manual|auto`. Entonces solicita y registra `area_transition`,
+ligada a ese modo, citando la respuesta humana si el canal es `chat`. Si es `terminal`, la persona
+concede la solicitud con `run approve`. No avances por Autopilot.
+
+El runtime lo impone: `INIT.READY`, `DEV.READY` e `INT.READY` solo se superan con una aprobación
+`area_transition` concedida por una persona. Ejecutar
+`devtools run request-area-approval <run_id> --reason "<resumen>"` y pasar el `approval_params`
+impreso en el checkpoint. En INIT, la solicitud se crea después de registrar el modo elegido; en
+los demás cierres puede crearse antes de preguntar. Solo tras el sí del usuario registra la
+aprobación con `devtools run grant <run> <ap-id> --user-message "<mensaje literal>"`. El usuario
+no necesita abrir un terminal (salvo `agent.approval_channel: terminal`). Prohibido ejecutar
+`grant` sin una respuesta afirmativa del usuario a esa pregunta concreta; la cita queda en el registro del run.
+
+Esto se aplica también cuando el usuario pidió implementar la US completa. Una respuesta anterior
+autoriza el área solicitada, no todas las áreas posteriores. El modo Autopilot o la aceptación
+automática de llamadas a herramientas no constituye aprobación para cambiar de área. El avance
+interno del run al siguiente estado tras un checkpoint tampoco es autorización conversacional.
+
+Informar del progreso después de cada step del área y antes de operaciones largas, sin narrar cada
+comando. Distinguir siempre “área completada” de “US completada”: solo afirmar que el ciclo terminó
+si el runtime confirma `COMPLETED`; en otro caso indicar el estado actual y el trabajo pendiente.
 
 4. **Configuración del proyecto:** leer `.github/devkit-project.config.md` si existe (la Phase 0 de la referencia detalla campos y defaults).
 5. **Skills de área:** `devkit-clean-code-guardian`, `devkit-clean-architecture-quality`, `devkit-git-workflow`, `devkit-mr-description-generator`.
 
 ## Expected outputs
 - **Planning artifacts**:
+  - En `runtime`, la guía manual, el plan y el plan de pruebas generados por `devtools plan render`;
+    las rutas reales dependen de `--output` y se recuperan del JSON del comando, no se presuponen.
+  - En el flujo legacy se usan, entre otros, los siguientes:
   - `docs/plan-implementation/US-XXX-implementation-plan.md`
   - `docs/test-cases/US-XXX-test-cases.md`
   - `docs/smoke-test/US-XXX-smoke-suite.md`

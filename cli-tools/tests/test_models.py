@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-
 from devtools.runtime.errors import ValidationError
 from devtools.runtime.models import Evidence, RunState, StepResult
 

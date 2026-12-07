@@ -150,6 +150,7 @@ Como contributor, quiero `devtools scaffold skill` y `devtools validate skill` c
 | US-021 ✅ | Skills Android Legacy (XML+Java) | EP-4 |
 | US-086 ✅ | Detección incompatibilidades sync + docs consumidores | EP-2 |
 | US-023 ✅ | Comando devtools list (inventario de artefactos) | EP-9 |
+| US-088 | Ejecución automática sin guía manual obligatoria | EP-8 / EP-9 |
 
 ---
 

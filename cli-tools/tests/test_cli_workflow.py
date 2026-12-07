@@ -2,18 +2,18 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
-from devtools.commands import run_cmd
+from devtools.commands import list_cmd, run_cmd
 from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 
-from .helpers import HASH, walk_to
+from .helpers import HASH, result, walk_to
 
 
 @pytest.fixture
@@ -47,6 +47,31 @@ def _start(runner: CliRunner, project: Path) -> str:
     out = invoke(runner, project, "run", "start", "--us", "US-1", "--branch", "feature/work", "--json")
     assert out.exit_code == 0, out.output
     return json.loads(out.output)["run_id"]
+
+
+def test_list_frontmatter_uses_basic_parser_without_pyyaml(monkeypatch):
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    parsed, warnings = list_cmd._parse_frontmatter("---\nname: example\n---\nbody")
+    assert parsed == {"name": "example"}
+    assert warnings == []
+
+
+def test_list_frontmatter_reports_invalid_yaml():
+    pytest.importorskip("yaml")
+    parsed, warnings = list_cmd._parse_frontmatter("---\nname: [\n---\nbody")
+    assert parsed == {}
+    assert len(warnings) == 1 and warnings[0].startswith("frontmatter inválido:")
+
+
+def test_list_frontmatter_does_not_hide_unexpected_errors(monkeypatch):
+    yaml = pytest.importorskip("yaml")
+
+    def fail(_raw):
+        raise RuntimeError("unexpected parser failure")
+
+    monkeypatch.setattr(yaml, "safe_load", fail)
+    with pytest.raises(RuntimeError, match="unexpected parser failure"):
+        list_cmd._parse_frontmatter("---\nname: example\n---\nbody")
 
 
 def test_adoption_through_the_cli(runner, tmp_path):
@@ -150,3 +175,52 @@ def test_service_and_cli_share_the_same_state(runner, tmp_path):
     run_id = _start(runner, tmp_path)
     assert _service(tmp_path).status(run_id)["run_id"] == run_id
     assert ProjectSettings().agent.enabled
+
+
+def test_status_json_exposes_persisted_checkpoint_artifact_paths(runner, tmp_path):
+    run_id = _start(runner, tmp_path)
+    paths = ["docs/PLAN DE IMPLEMENTACIÓN MANUAL.md", "docs/plan.md", "docs/test-plan.md"]
+    service = _service(tmp_path)
+    service.checkpoint(run_id, result(run_id, "INIT.DISCOVER", artifacts=paths))
+
+    status = invoke(runner, tmp_path, "run", "status", run_id, "--json")
+
+    assert status.exit_code == 0, status.output
+    artifacts = json.loads(status.output)["artifacts"]
+    assert [item["uri"] for item in artifacts] == paths
+    assert all(item["state"] == "INIT.DISCOVER" for item in artifacts)
+    assert all(item["checkpoint"] == "cp-0001" for item in artifacts)
+
+
+def test_protected_write_request_is_temporary_exact_and_refuses_secrets(runner, repo):
+    run_id = _start(runner, repo)
+    ok = invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "docker-compose.yml",
+                "--ttl-hours", "2", "--json")
+    assert ok.exit_code == 0, ok.output
+    approval = json.loads(ok.output)
+    assert approval["action"] == "protected_write" and approval["status"] == "pending"
+    assert "docker-compose.yml" in approval["reason"]
+    for path in (".env", ".devkit/policies/access.rules", "../x"):
+        refused = invoke(runner, repo, "run", "request-protected-write", run_id, "--path", path)
+        assert refused.exit_code != 0 and "nunca" in refused.output
+    assert invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "infra/a.tf",
+                  "--ttl-hours", "99").exit_code != 0
+    assert not (repo / ".devkit" / "policies").exists()
+
+
+def test_grant_records_the_chat_quote_and_respects_terminal_channel(runner, repo):
+    run_id = _start(runner, repo)
+    request = invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "infra/a.tf", "--json")
+    approval_id = json.loads(request.output)["id"]
+    assert "run grant" in invoke(runner, repo, "run", "request-protected-write", run_id, "--path", "infra/a.tf").output
+    (repo / ".devkit").mkdir(exist_ok=True)
+    (repo / ".devkit" / "project.yaml").write_text("agent:\n  approval_channel: terminal\n")
+    blocked = invoke(runner, repo, "run", "grant", run_id, approval_id, "--user-message", "autorizo")
+    assert blocked.exit_code != 0 and "terminal" in blocked.output
+    (repo / ".devkit" / "project.yaml").write_text("agent:\n  approval_channel: chat\n")
+    assert invoke(runner, repo, "run", "grant", run_id, approval_id, "--user-message", "").exit_code != 0
+    granted = invoke(runner, repo, "run", "grant", run_id, approval_id, "--user-message", "Sí, autorizo INT")
+    assert granted.exit_code == 0, granted.output
+    stored = next(a for a in _service(repo).list_approvals(run_id) if a["id"] == approval_id)
+    assert stored["status"] == "granted" and stored["decided_by"]["channel"] == "chat"
+    assert stored["decided_by"]["quote"] == "Sí, autorizo INT"

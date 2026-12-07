@@ -45,7 +45,7 @@
 1. `devtools sync` trae nuevos artefactos y esquemas.
 2. `devtools config migrate` genera `.devkit/project.yaml` desde el md existente y lo valida.
 3. Modo `shadow` en una US real; comparar estado vs git y vs informes.
-4. Modo `runtime` por área, en este orden: INIT → DEV → INT → QA.
+4. Modo `runtime` por área, en este orden: INIT → DEV → QA → INT.
 5. Retirar `legacy` tras **dos US completas** en `runtime` sin incidentes de política ni duplicados externos.
 
 ## 6. Portabilidad multi-stack y multi-proveedor

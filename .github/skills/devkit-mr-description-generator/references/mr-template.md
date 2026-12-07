@@ -25,7 +25,9 @@
 - [ ] Documentacion actualizada si aplica
 {{GITLAB_CHECKLIST_ITEM}}
 
-{{GITLAB_REFERENCES_SECTION}}
+## Referencias GitLab
+- Work item: [{{GITLAB_PROJECT_SLUG}}#{{GITLAB_ISSUE_IID}}]({{GITLAB_WORK_ITEM_URL}})
+- {{GITLAB_RELATIONSHIP_ACTION}}
 
 ## Referencias de la rama
 - Branch: `{{BRANCH}}`

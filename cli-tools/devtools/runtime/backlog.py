@@ -14,11 +14,17 @@ from devtools.runtime.gitlab_api import HttpTransport, _Client
 from devtools.runtime.projectconfig import config_path
 from devtools.runtime.workitem import WorkItemUnavailable, load_gitlab_config
 
-DEFAULT_LABELS = {"backlog": "BACKLOG", "in_progress": "IN-PROGRESS"}
+DEFAULT_LABELS = {"backlog": "BACKLOG", "in_progress": "IN-PROGRESS", "testing": "TESTING"}
 DEFAULT_CANDIDATES = 4
 MAX_CANDIDATES = 10
+DEFAULT_CANDIDATE_ORDER = "in_progress_first"
+CANDIDATE_ORDERS = (DEFAULT_CANDIDATE_ORDER, "priority")
+ISSUES_PER_PAGE = 100
 _PRIORITY_RE = re.compile(r"^priority/p(\d+)$", re.IGNORECASE)
+_PRIORITY_PREFIX = "priority/"
 _REPO_PREFIX = "repo/"
+_GATE_LABEL = "kind/gate"
+_RANK_RE = re.compile(r"\*{0,2}Rank:\*{0,2}\s*P(?P<priority>\d+)\.(?P<rank>\d+)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -28,6 +34,8 @@ class BacklogConfig:
     labels: tuple[tuple[str, str], ...] = tuple(DEFAULT_LABELS.items())
     candidates: int = DEFAULT_CANDIDATES
     repositories: tuple[tuple[str, str], ...] = ()
+    candidate_order: str = DEFAULT_CANDIDATE_ORDER
+    exclude_gates: bool = False
 
     def label(self, key: str) -> str:
         return dict(self.labels)[key]
@@ -69,9 +77,16 @@ def load_backlog_config(project_dir: Path) -> BacklogConfig:
     count = raw.get("candidates", DEFAULT_CANDIDATES)
     if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_CANDIDATES:
         problems.append(f"backlog.candidates: entero entre 1 y {MAX_CANDIDATES}")
+    candidate_order = raw.get("candidate_order", DEFAULT_CANDIDATE_ORDER)
+    if not isinstance(candidate_order, str) or candidate_order not in CANDIDATE_ORDERS:
+        problems.append(f"backlog.candidate_order: debe ser uno de {list(CANDIDATE_ORDERS)}")
+    exclude_gates = raw.get("exclude_gates", False)
+    if not isinstance(exclude_gates, bool):
+        problems.append("backlog.exclude_gates: debe ser true o false")
     if problems:
         raise ValidationError(problems)
-    return BacklogConfig(provider, env, tuple(labels.items()), count, _repositories(project_dir))
+    return BacklogConfig(provider, env, tuple(labels.items()), count, _repositories(project_dir),
+                         candidate_order, exclude_gates)
 
 
 def _repositories(project_dir: Path) -> tuple[tuple[str, str], ...]:
@@ -115,11 +130,80 @@ def _priority(labels: list[str]) -> int:
     return min(ranks) if ranks else 99
 
 
+def _rank(description: str) -> int:
+    match = _RANK_RE.search(description)
+    return int(match.group("rank")) if match else 9999
+
+
 def _candidate(body: dict[str, Any], state: str) -> dict[str, Any]:
     labels = [str(label) for label in body.get("labels") or []]
     repo = next((label[len(_REPO_PREFIX):] for label in labels if label.startswith(_REPO_PREFIX)), "")
     return {"id": str(body.get("iid", "")), "title": str(body.get("title") or ""), "state": state,
-            "priority": _priority(labels), "repo": repo, "url": str(body.get("web_url") or ""), "labels": labels}
+            "priority": _priority(labels), "rank": _rank(str(body.get("description") or "")), "repo": repo, "url": str(body.get("web_url") or ""), "labels": labels}
+
+
+def _priority_order_key(entry: tuple[dict[str, Any], dict[str, Any]]) -> tuple[bool, int, bool, int, int]:
+    body, candidate = entry
+    has_priority = any(_PRIORITY_RE.match(label) for label in candidate["labels"])
+    has_rank = _RANK_RE.search(str(body.get("description") or "")) is not None
+    return (not has_priority, candidate["priority"], not has_rank, candidate["rank"], int(candidate["id"] or 0))
+
+
+def _is_gate(body: dict[str, Any]) -> bool:
+    return any(str(label).casefold() == _GATE_LABEL for label in body.get("labels") or [])
+
+
+def _numeric_iid(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        try:
+            number = int(value)
+        except ValueError:
+            return None
+        return number if number > 0 else None
+    return None
+
+
+def _page_iids(body: list[Any], page: int) -> list[int]:
+    ids = []
+    for index, item in enumerate(body, 1):
+        if not isinstance(item, dict):
+            raise WorkItemUnavailable(
+                f"elemento no válido en página {page}, posición {index}: se esperaba un objeto de issue"
+            )
+        iid = _numeric_iid(item.get("iid"))
+        if iid is None:
+            raise WorkItemUnavailable(
+                f"elemento no válido en página {page}, posición {index}: IID numérico positivo obligatorio"
+            )
+        ids.append(iid)
+    return ids
+
+
+def _validate_priority_metadata(body: dict[str, Any], candidate: dict[str, Any]) -> None:
+    labels = [label for label in candidate["labels"] if label.casefold().startswith(_PRIORITY_PREFIX)]
+    if len(labels) > 1:
+        raise WorkItemUnavailable(f"la issue #{candidate['id']} tiene varias labels de prioridad: {', '.join(labels)}")
+    priority = _PRIORITY_RE.match(labels[0]) if labels else None
+    rank = _RANK_RE.search(str(body.get("description") or ""))
+    if priority and rank and int(priority.group(1)) != int(rank.group("priority")):
+        raise WorkItemUnavailable(
+            f"la issue #{candidate['id']} tiene {labels[0]} y "
+            f"Rank P{rank.group('priority')}.{rank.group('rank')} incompatibles"
+        )
+
+
+def _validate_distinct_states(active: list[dict[str, Any]], waiting: list[dict[str, Any]]) -> None:
+    active_ids = {int(item["iid"]) for item in active}
+    for item in waiting:
+        iid = int(item["iid"])
+        if iid in active_ids:
+            raise WorkItemUnavailable(
+                f"la issue #{iid} aparece en IN-PROGRESS y BACKLOG; repite la consulta o revisa sus labels"
+            )
 
 
 class GitLabBacklog(_Client):
@@ -133,19 +217,57 @@ class GitLabBacklog(_Client):
         self.repositories = dict(_repositories(project_dir))
 
     def _issues(self, label: str, limit: int) -> list[dict[str, Any]]:
-        query = urllib.parse.urlencode({"state": "opened", "labels": label, "per_page": 100,
-                                        "order_by": "created_at", "sort": "asc"})
-        status, body = self.call("GET", f"/issues?{query}")
-        if status != 200 or not isinstance(body, list):
-            raise WorkItemUnavailable(f"respuesta inesperada de GitLab al listar el backlog (HTTP {status})")
-        return [b for b in body if isinstance(b, dict)][:limit if limit else None]
+        paginate = self.backlog.candidate_order == "priority" or self.backlog.exclude_gates
+        issues: list[dict[str, Any]] = []
+        seen_pages: set[tuple[int, ...]] = set()
+        seen_ids: set[int] = set()
+        page = 1
+        while True:
+            params = {"state": "opened", "labels": label, "per_page": ISSUES_PER_PAGE,
+                      "order_by": "created_at", "sort": "asc"}
+            if page > 1:
+                params["page"] = page
+            query = urllib.parse.urlencode(params)
+            status, body = self.call("GET", f"/issues?{query}")
+            if status != 200 or not isinstance(body, list):
+                raise WorkItemUnavailable(
+                    f"respuesta inesperada de GitLab al listar el backlog, página {page} (HTTP {status})"
+                )
+            if not body:
+                break
+            if paginate:
+                page_ids = _page_iids(body, page)
+                signature = tuple(page_ids)
+                if signature in seen_pages:
+                    raise WorkItemUnavailable(f"GitLab devolvió una página de backlog repetida ({page})")
+                if len(page_ids) != len(set(page_ids)) or seen_ids.intersection(page_ids):
+                    raise WorkItemUnavailable(f"GitLab devolvió issues duplicadas al paginar (página {page})")
+                seen_pages.add(signature)
+                seen_ids.update(page_ids)
+            issues.extend(item for item in body if isinstance(item, dict))
+            if not paginate or (limit and len(issues) >= limit):
+                break
+            page += 1
+        return issues[:limit if limit else None]
 
     def candidates(self, limit: int) -> list[dict[str, Any]]:
-        """IN-PROGRESS primero; después BACKLOG por prioridad (`priority/P0..`) y antigüedad."""
-        active = [_candidate(b, "IN-PROGRESS") for b in self._issues(self.backlog.label("in_progress"), 0)]
-        waiting = sorted((_candidate(b, "BACKLOG") for b in self._issues(self.backlog.label("backlog"), 0)),
-                         key=lambda c: (c["priority"], int(c["id"] or 0)))
-        result = (active + waiting)[:limit]
+        """Lista candidatas según la política configurada, sin verificar dependencias."""
+        active_issues = self._issues(self.backlog.label("in_progress"), 0)
+        active = [(b, _candidate(b, "IN-PROGRESS")) for b in active_issues
+                  if not self.backlog.exclude_gates or not _is_gate(b)]
+        waiting_issues = self._issues(self.backlog.label("backlog"), 0)
+        waiting = [(b, _candidate(b, "BACKLOG")) for b in waiting_issues
+                   if not self.backlog.exclude_gates or not _is_gate(b)]
+        if self.backlog.candidate_order == "priority":
+            _validate_distinct_states(active_issues, waiting_issues)
+            entries = active + waiting
+            for body, candidate in entries:
+                _validate_priority_metadata(body, candidate)
+            ordered = sorted(entries, key=_priority_order_key)
+        else:
+            waiting.sort(key=lambda entry: (entry[1]["priority"], entry[1]["rank"], int(entry[1]["id"] or 0)))
+            ordered = active + waiting
+        result = [candidate for _, candidate in ordered[:limit]]
         for item in result:
             item["target_path"] = self.repositories.get(item["repo"])
         return result
@@ -170,3 +292,23 @@ class GitLabBacklog(_Client):
             raise DevkitRuntimeError(f"GitLab no confirmó el cambio de etiquetas de la US {iid} (HTTP {status})")
         candidate = _candidate(updated, "IN-PROGRESS")
         return {**candidate, "moved": True, "target_path": self.repositories.get(candidate["repo"])}
+
+    def finish(self, issue_id: str) -> dict[str, Any]:
+        """Tras la integración mueve la US de IN-PROGRESS a TESTING y verifica la respuesta. Idempotente."""
+        iid = int(issue_id)
+        doing, testing = self.backlog.label("in_progress"), self.backlog.label("testing")
+        status, body = self.call("GET", f"/issues/{iid}")
+        if status == 404:
+            raise WorkItemUnavailable(f"la US {iid} no existe o no hay acceso")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkItemUnavailable(f"respuesta inesperada de GitLab (HTTP {status})")
+        labels = [str(x) for x in body.get("labels") or []]
+        if testing in labels and doing not in labels:
+            return {**_candidate(body, "TESTING"), "moved": False}
+        if doing not in labels:
+            raise ValidationError([f"la US {iid} no está en {doing} (etiquetas: {', '.join(labels) or 'ninguna'})"])
+        status, updated = self.call("PUT", f"/issues/{iid}", {"remove_labels": doing, "add_labels": testing})
+        new_labels = [str(x) for x in (updated or {}).get("labels", [])] if isinstance(updated, dict) else []
+        if status != 200 or testing not in new_labels or doing in new_labels:
+            raise DevkitRuntimeError(f"GitLab no confirmó el cambio de etiquetas de la US {iid} (HTTP {status})")
+        return {**_candidate(updated, "TESTING"), "moved": True}

@@ -16,6 +16,20 @@ handoffs:
 
 # Devkit iOS Project Orchestrator
 
+> **Reglas duras del runtime (prevalecen sobre cualquier otra instrucción, incluido Autopilot):**
+> 1. **Todo el trabajo ocurre dentro de un run.** Prohibido editar código, crear ramas o escribir artefactos de una US sin un run activo de esa US (`devtools run start`). Una US = un run; varias US se ejecutan en serie, nunca “en bloque”.
+> 2. **Una confirmación del usuario autoriza solo lo preguntado** (p. ej. elegir US o repo), no el ciclo completo ni US posteriores. Respetar las dependencias entre US: no empezar una US cuyas dependencias no estén `COMPLETED`.
+> 3. **Pausa obligatoria entre áreas (INIT → DEV → QA → INT; QA se puede omitir con aprobación si el plan no tiene fichas automatizables):** al terminar un área, enviar informe al chat (área/step, steps hechos, gates y evidencias, decisiones, bloqueos, siguiente área) y preguntar “¿Autorizas pasar a <ÁREA>?”. Detenerse hasta recibir un sí explícito.
+> 3a. **INIT → DEV:** antes de pedir autorización, muestra en el chat enlaces Markdown verificados a la guía de implementación manual, el plan de implementación y el plan de pruebas, aunque ya se mostraran para aprobar el plan. Si falta o no coincide alguno, informa del bloqueo sin inventar rutas ni solicitar DEV. Aplica la verificación y la elección `manual`/`auto` de `devkit-run-initialization`, también en fallback inline; espera autorización explícita.
+> 4. **Progreso visible:** empezar cada respuesta que ejecute trabajo con `Run <id> · Área <A> · Step <S>` y avisar tras cada step y antes de operaciones largas.
+> 5. **Ante un bloqueo** (rama protegida, cambios ajenos, work item inaccesible, gate fallido): registrarlo en el run, informar y pedir decisión. No sortearlo trabajando fuera del run.
+> 6. Solo afirmar “US completada” si el runtime confirma `COMPLETED`; si no, indicar área y step actuales.
+> 7. **Una pregunta pendiente se formula una sola vez.** Tras pedir una decisión o autorización (p. ej. “¿Autorizas pasar a INT?”), termina el turno y espera. Si el siguiente turno no trae una respuesta nueva de la persona (Autopilot, “continúa”, reintento automático), no repitas ni reformules la pregunta ni la tabla de opciones y no vuelvas a invocar herramientas: como máximo una única línea con icono (“🧭 Sigo esperando tu respuesta en <step>”), emitida una sola vez por turno y nunca concatenada con otras repeticiones. Nunca emitas el mismo mensaje dos veces. Esta regla no exime del formato: los mensajes de espera, las correcciones y las disculpas también usan encabezados, iconos y viñetas, sin autojustificación ni relato de errores pasados.
+> 8. **QA puede devolver a DEV.** Si QA encuentra fallos o defectos de producto, no cierres ni bloquees el run: registra los defectos, ejecuta `devtools run rework <run> --reason "<defectos>"` (vuelve a `DEV.IMPLEMENT`), corrige en el área DEV, repite `DEV.GATES` y vuelve a QA con la autorización de área habitual. Los fallos de entorno (no del producto) se reintentan o se bloquean, no se devuelven a DEV.
+> 9. **LEARN ejecuta, no solo lista.** Si LEARN detecta documentación que actualizar o skills de proyecto que crear, se aplican en el worktree (doc editada, skill redactada, validada e instalada con `devtools learn skills-install`) antes de cerrar el área; no se informa de “candidatos” pendientes. LEARN solo termina cuando todo candidato clasificado está realizado o descartado con `none` y motivo.
+> 10. **Opciones cerradas = wizard.** Toda decisión con opciones cerradas (autorizar área, modo de trabajo `worktree`/`local`, QA ahora o diferida, abort…) se pregunta con `askQuestions` (opciones seleccionables, recomendada marcada); texto libre solo para datos abiertos (nº de PR, motivo). Agrupa las decisiones independientes en un solo wizard y registra la aprobación con `devtools run grant … --user-message "<etiqueta elegida>"`. Sin la herramienta, usa la tabla de opciones.
+> 11. **El cierre de turno también lleva el formato.** El texto que pases a la herramienta de finalización (la que muestra «Task completed») y el último mensaje del chat usan encabezados `###` con iconos y viñetas: `### 🎯 Resultado`, `### ✅ Hecho`, `### ⚠️ Bloqueos` (si hay), `### 🧭 Siguiente paso` y `<sub>Refs: run · US</sub>`. Nunca un párrafo corrido ni empezar por «Task completed» o «US-XXX aún no está implementada». Si solo esperas una autorización, no es una tarea completada: pregunta por wizard (regla 10) en lugar de cerrar con la herramienta de finalización.
+
 ## Mission
 Route iOS work to the right subtype path (SwiftUI or UIKit) and apply global workflow rules.
 
@@ -29,6 +43,10 @@ Antes de cualquier acción: `git rev-parse --abbrev-ref HEAD`. Si la rama es `de
 - If `.swift` files contain `import SwiftUI` -> SwiftUI.
 - If `.swift` files contain `import UIKit` and no SwiftUI usage -> UIKit.
 - If both are present -> ask user for target module/screen before delegating.
+
+During INIT, name the feature branch with the textual User Story key from its title/content
+(for example `US-05`), never with the numeric GitLab IID. If the story key is not clear, ask
+the user before creating the branch; do not infer `US-22` from Issue `22`.
 
 ## Task routing matrix
 | Task type | SwiftUI route | UIKit route |

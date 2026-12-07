@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -24,13 +25,18 @@ _PATTERNS: list[tuple[str, re.Pattern[str], int | None]] = [
     (
         "credential_assignment",
         re.compile(
-            r"(?i)[A-Za-z0-9_.-]*" + _KEYWORDS + r"[A-Za-z0-9_.-]*[\"']?\s*[:=]\s*[\"']?([^\s\"',;]{6,})"
+            r"(?i)(?<![A-Za-z0-9_./@-])[A-Za-z0-9_.-]*"
+            + _KEYWORDS
+            + r"[A-Za-z0-9_.-]*[\"']?\s*[:=](?![=>~])\s*([\"']?)([^\s\"',;]{6,})"
         ),
-        1,
+        2,
     ),
 ]
 
 _PLACEHOLDER_RE = re.compile(r"^(?:[A-Z][A-Z0-9]*_[A-Z0-9_]+|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^>]*>|\{\{.*\}\}|\[REDACTED.*)$")
+_PACKAGE_LOCK_VERSION_LINE_RE = re.compile(
+    r'^\s*"[^"]+"\s*:\s*"[~^]?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"\s*,?\s*$'
+)
 
 
 @dataclass(frozen=True)
@@ -39,33 +45,81 @@ class SecretFinding:
     line: int
 
 
+_CODE_EXTENSIONS = frozenset({
+    ".py", ".kt", ".kts", ".java", ".swift", ".ts", ".tsx", ".js", ".jsx", ".go", ".rb", ".cs", ".php",
+    ".scala", ".dart", ".rs", ".c", ".cc", ".cpp", ".h", ".m", ".mm",
+})
+_TEST_PATH_RE = re.compile(
+    r"(?i)(?:^|/)(?:tests?|__tests__|fixtures?|mocks?|testdata|androidTest|iosTests)/"
+    r"|(?:\.(?:spec|test)\.[a-z]+$)|(?:Tests?\.(?:kt|java|swift|py)$)|(?:^|/)test_[^/]*\.py$"
+)
+_KEY_SUFFIX_RE = re.compile(
+    r"(?i:[_.-](?:ref|env|file|path|url|uri|name|id|type|label|hint|regex|pattern|length|min|max|alias|field|"
+    r"header|param|endpoint|expiry|ttl|timeout|expires?|count|policy|prefix|suffix|key_?name))$"
+    r"|[a-z0-9](?:Ref|Env|File|Path|Url|Uri|Name|Id|Type|Label|Hint|Regex|Pattern|Length|Min|Max|Alias|Field|"
+    r"Header|Param|Endpoint|Expiry|Ttl|Timeout|Count|Policy|Prefix|Suffix)$"
+)
+_FAKE_VALUE_RE = re.compile(
+    r"(?i)changeme|change[_-]?me|example|dummy|sample|placeholder|redacted|your[_-]?|xxxx|\*{4,}|"
+    r"^(?:null|none|nil|true|false|undefined|test|fake|mock|secret|password)\d*$"
+)
+_EXPRESSION_CHARS_RE = re.compile(r"[(){}\[\]<>$\\]|::|->")
+_REFERENCE_RE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$")
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_-]+$")
+_RESOURCE_KEY_RE = re.compile(r"^[a-z]+(?:[_-][a-z]+)+$")
+_MIN_SECRET_LENGTH = 8
+_MIN_ENTROPY = 2.5
+
+
 def _is_placeholder(value: str) -> bool:
     return bool(_PLACEHOLDER_RE.match(value))
 
 
-def _looks_like_secret(kind: str, value: str) -> bool:
+def _entropy(value: str) -> float:
+    counts = {c: value.count(c) for c in set(value)}
+    return -sum(n / len(value) * math.log2(n / len(value)) for n in counts.values())
+
+
+def _char_classes(value: str) -> int:
+    return sum(bool(re.search(p, value)) for p in (r"[A-Za-z]", r"\d", r"[^A-Za-z0-9]"))
+
+
+def _is_credential_literal(key: str, value: str, quoted: bool, code_file: bool) -> bool:
+    """Un literal asignado a una clave sensible solo es secreto si parece un valor, no código ni metadato."""
+    if code_file and not quoted:
+        return False  # en código, sin comillas es una expresión o referencia
+    if _KEY_SUFFIX_RE.search(key) or _is_placeholder(value) or _FAKE_VALUE_RE.search(value):
+        return False
+    if len(value) < _MIN_SECRET_LENGTH or _EXPRESSION_CHARS_RE.search(value):
+        return False
+    if _IDENTIFIER_RE.match(value) or _REFERENCE_RE.match(value) or _RESOURCE_KEY_RE.match(value):
+        return False
+    if value.startswith(("/", "./", "../", "@", "http://", "https://")):
+        return False
+    return _char_classes(value) >= 2 and _entropy(value) >= _MIN_ENTROPY
+
+
+def _looks_like_secret(kind: str, match: re.Match[str], group: int | None, code_file: bool = False) -> bool:
     if kind != "credential_assignment":
         return True
-    if _is_placeholder(value):
-        return False
-    # Un identificador alfabético corto ("String", "password") suele ser un tipo o un nombre, no un secreto.
-    return len(value) >= 16 or bool(re.search(r"[^A-Za-z]", value))
+    key = re.match(r"[A-Za-z0-9_.-]*", match.group(0)).group(0)
+    return _is_credential_literal(key, match.group(2), bool(match.group(1)), code_file)
 
 
 def _line_of(text: str, index: int) -> int:
     return text.count("\n", 0, index) + 1
 
 
-def find_secrets(text: str) -> list[SecretFinding]:
+def find_secrets(text: str, filename: str | None = None) -> list[SecretFinding]:
+    """`filename` afina la heurística genérica: en código solo cuentan literales con comillas y en tests se omite."""
     found: dict[tuple[str, int], SecretFinding] = {}
+    code_file = bool(filename) and Path(filename).suffix.lower() in _CODE_EXTENSIONS
+    is_test = bool(filename) and bool(_TEST_PATH_RE.search(filename.replace(os.sep, "/")))
     for kind, pattern, group in _PATTERNS:
+        if kind == "credential_assignment" and is_test:
+            continue
         for match in pattern.finditer(text):
-            if kind == "credential_assignment" and re.match(
-                r"(?i)[A-Za-z0-9_.-]*token_env_file\s*[:=]", match.group(0)
-            ):
-                continue
-            value = match.group(group) if group else match.group(0)
-            if not _looks_like_secret(kind, value):
+            if not _looks_like_secret(kind, match, group, code_file):
                 continue
             line = _line_of(text, match.start(group) if group else match.start())
             found[(kind, line)] = SecretFinding(kind, line)
@@ -78,12 +132,7 @@ def redact(text: str) -> tuple[str, int]:
     for kind, pattern, group in _PATTERNS:
         def replace(match: re.Match[str], kind: str = kind, group: int | None = group) -> str:
             nonlocal count
-            if kind == "credential_assignment" and re.match(
-                r"(?i)[A-Za-z0-9_.-]*token_env_file\s*[:=]", match.group(0)
-            ):
-                return match.group(0)
-            value = match.group(group) if group else match.group(0)
-            if not _looks_like_secret(kind, value):
+            if not _looks_like_secret(kind, match, group):
                 return match.group(0)
             count += 1
             label = f"[REDACTED:{kind}]"
@@ -128,8 +177,8 @@ class ScanReport:
     findings: list[tuple[str, SecretFinding]]
 
 
-def scan_file(path: Path) -> list[SecretFinding] | None:
-    """None si no se pudo analizar (binario, demasiado grande o ilegible)."""
+def scan_file(path: Path, rel: str | None = None) -> list[SecretFinding] | None:
+    """None si no se pudo analizar (binario, demasiado grande o ilegible). `rel` es la ruta relativa al repo."""
     try:
         if path.stat().st_size > MAX_SCAN_BYTES:
             return None
@@ -138,7 +187,16 @@ def scan_file(path: Path) -> list[SecretFinding] | None:
         return None
     if b"\x00" in data:
         return None
-    return find_secrets(data.decode("utf-8", errors="replace"))
+    text = data.decode("utf-8", errors="replace")
+    findings = find_secrets(text, rel or path.name)
+    if path.name == "package-lock.json":
+        dependency_lines = {
+            number
+            for number, line in enumerate(text.splitlines(), start=1)
+            if _PACKAGE_LOCK_VERSION_LINE_RE.fullmatch(line)
+        }
+        findings = [finding for finding in findings if finding.line not in dependency_lines]
+    return findings
 
 
 def scan_paths(root: Path, rel_paths: list[str]) -> ScanReport:
@@ -149,7 +207,7 @@ def scan_paths(root: Path, rel_paths: list[str]) -> ScanReport:
         path = Path(root) / rel
         if not path.is_file() or os.path.islink(path):
             continue
-        result = scan_file(path)
+        result = scan_file(path, rel)
         if result is None:
             skipped.append(rel)
             continue

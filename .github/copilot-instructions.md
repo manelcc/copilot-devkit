@@ -7,8 +7,8 @@ agentes, skills, prompts e instrucciones reutilizables en proyectos multi-stack 
 
 ## Propósito del repositorio
 
-Este repositorio centraliza artefactos de automatización IA reutilizables en 9 stacks:
-Android Compose, Android Legacy, iOS SwiftUI, iOS UIKit, KMP, CMP, Backend Kotlin, Backend Python y Backend Spring.
+Este repositorio centraliza artefactos de automatización IA reutilizables en 10 stacks:
+Web Angular, Android Compose, Android Legacy, iOS SwiftUI, iOS UIKit, KMP, CMP, Backend Kotlin, Backend Python y Backend Spring.
 Los proyectos consumidores los importan via CLI (`devtools sync`) sin copiar ni mantener duplicados.
 
 ---

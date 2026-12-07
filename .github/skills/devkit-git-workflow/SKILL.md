@@ -41,7 +41,7 @@ Provide a safe, repeatable git flow from branch creation to MR/PR preparation, w
    - Si el resultado es `develop`, `main`, `master` o rama de integración → **PARAR**. Mostrar:
      ```
      🚨 REGLA DE ORO: estás en `<branch>`. Nunca se desarrolla directamente en develop/main.
-     Rama sugerida: feature/us-XXX-<descripción-corta>
+     Rama sugerida: feature/<US-textual>-<descripción-corta> (usar el identificador de la historia, nunca el IID del issue; si no se conoce, preguntar)
      ¿Creo la rama ahora? [Sí / No]
      ```
    - Esperar aprobación antes de cualquier acción git.
