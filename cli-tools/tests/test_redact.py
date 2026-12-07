@@ -6,9 +6,14 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
-from devtools.runtime.redact import find_secrets, redact, redact_json, scan_file, scan_paths
+from devtools.runtime.redact import (
+    find_secrets,
+    redact,
+    redact_json,
+    scan_file,
+    scan_paths,
+)
 
 # Valores sintéticos con el formato de cada proveedor; no son credenciales reales.
 AWS = "AKIA" + "ABCDEFGHIJKLMNOP"
@@ -165,7 +170,7 @@ def test_secrets_never_reach_state_or_events(service, settings, store):
     raw = (store.root / run_id / "state.json").read_text() + (store.root / run_id / "events.jsonl").read_text()
     assert GITLAB not in raw and GITHUB not in raw
     assert state.recovery["resume_hint"] == "token: [REDACTED:github_token]"
-    accepted = [e for e in store.read_events(run_id) if e["type"] == "checkpoint_accepted"][0]
+    accepted = next(e for e in store.read_events(run_id) if e["type"] == "checkpoint_accepted")
     assert accepted["payload"]["redactions"] == 2
 
 

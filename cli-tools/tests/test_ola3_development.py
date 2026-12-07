@@ -10,18 +10,30 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.access import AccessRules
 from devtools.runtime.devloop import CorrectionJournal
 from devtools.runtime.devsmoke import load_smoke_steps, run_device_smoke, touches_ui
 from devtools.runtime.errors import PolicyViolation, ValidationError
-from devtools.runtime.findings import DecisionStore, evaluate_findings, finding_key, parse_legacy_markdown
-from devtools.runtime.gaterun import changed_coverage, load_gate_spec, parse_coverage, parse_junit, run_gate
+from devtools.runtime.findings import (
+    DecisionStore,
+    evaluate_findings,
+    finding_key,
+    parse_legacy_markdown,
+)
+from devtools.runtime.gaterun import (
+    changed_coverage,
+    load_gate_spec,
+    parse_coverage,
+    parse_junit,
+    run_gate,
+)
 from devtools.runtime.models import Evidence
 from devtools.runtime.scope import check_no_relaxation, check_scope
 from devtools.runtime.units import UnitStore, units_from_plan, validate_units
 from devtools.runtime.workspace import Workspace, diff_hash, run_git_paths_z
+
+from tests.helpers import approve, manual_package, result, walk_to
 
 PY = sys.executable
 
@@ -68,7 +80,8 @@ def test_workspace_create_and_remove_idempotent(repo: Path) -> None:
     ws.remove()
     ws.remove()
     assert not ws.exists()
-    branches = subprocess.run(["git", "branch", "--list", "devkit/*"], cwd=repo, capture_output=True, text=True).stdout
+    branches = subprocess.run(["git", "branch", "--list", "devkit/*"], cwd=repo, capture_output=True, text=True,
+                              check=False).stdout
     assert branches.strip() == ""
 
 
@@ -616,6 +629,7 @@ def test_high_finding_exception_requires_run_approval_and_is_persisted(repo: Pat
 ])
 def test_human_approval_rejects_wrong_context(field: str, value: object) -> None:
     from types import SimpleNamespace
+
     from devtools.runtime.humanapproval import require_approval
 
     now = datetime.now(timezone.utc)
@@ -662,7 +676,9 @@ def test_manual_evidence_paths_and_hashes(repo: Path) -> None:
 ])
 def test_manual_evidence_requires_execution_and_build_data(repo: Path, section: str | None, field: str) -> None:
     from types import SimpleNamespace
+
     from devtools.runtime import manualevidence
+
     from tests.helpers import manual_package
 
     plan = {"smoke": ["SMOKE-1"]}
@@ -678,7 +694,9 @@ def test_manual_evidence_requires_execution_and_build_data(repo: Path, section: 
 def test_manual_evidence_requires_all_planned_artifact_types(repo: Path) -> None:
     import hashlib
     from types import SimpleNamespace
+
     from devtools.runtime import manualevidence
+
     from tests.helpers import manual_package
 
     plan = {"smoke": ["SMOKE-1"], "tests": [{"id": "SMOKE-1", "evidence": ["screenshot", "trace"]}]}
@@ -705,7 +723,6 @@ def test_manual_smoke_attestation_and_checkpoint(repo: Path, mutation: str | Non
     from devtools.runtime.plan import freeze_test_cards
     from devtools.runtime.service import RunService
     from devtools.runtime.store import FileStateStore
-    from tests.helpers import approve, manual_package, result, walk_to
 
     service = RunService(FileStateStore(repo / ".devkit/runs"), git=GitPort(repo))
     from devtools.runtime.projectconfig import ProjectSettings

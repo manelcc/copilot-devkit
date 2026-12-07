@@ -5,7 +5,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from devtools.runtime.access import AccessRules, OP_WRITE, is_unlockable, protected_write_hash
+from devtools.runtime.access import (
+    OP_WRITE,
+    AccessRules,
+    is_unlockable,
+    protected_write_hash,
+)
 from devtools.runtime.workspace import PolicyViolation, run_git, run_git_paths_z
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")

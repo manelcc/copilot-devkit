@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
-from devtools.commands import run_cmd
+from devtools.commands import list_cmd, run_cmd
 from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
@@ -47,6 +47,31 @@ def _start(runner: CliRunner, project: Path) -> str:
     out = invoke(runner, project, "run", "start", "--us", "US-1", "--branch", "feature/work", "--json")
     assert out.exit_code == 0, out.output
     return json.loads(out.output)["run_id"]
+
+
+def test_list_frontmatter_uses_basic_parser_without_pyyaml(monkeypatch):
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    parsed, warnings = list_cmd._parse_frontmatter("---\nname: example\n---\nbody")
+    assert parsed == {"name": "example"}
+    assert warnings == []
+
+
+def test_list_frontmatter_reports_invalid_yaml():
+    pytest.importorskip("yaml")
+    parsed, warnings = list_cmd._parse_frontmatter("---\nname: [\n---\nbody")
+    assert parsed == {}
+    assert len(warnings) == 1 and warnings[0].startswith("frontmatter inválido:")
+
+
+def test_list_frontmatter_does_not_hide_unexpected_errors(monkeypatch):
+    yaml = pytest.importorskip("yaml")
+
+    def fail(_raw):
+        raise RuntimeError("unexpected parser failure")
+
+    monkeypatch.setattr(yaml, "safe_load", fail)
+    with pytest.raises(RuntimeError, match="unexpected parser failure"):
+        list_cmd._parse_frontmatter("---\nname: example\n---\nbody")
 
 
 def test_adoption_through_the_cli(runner, tmp_path):

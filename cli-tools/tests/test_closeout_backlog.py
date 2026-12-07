@@ -9,7 +9,6 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import yaml
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.backlog import BacklogConfig, GitLabBacklog, load_backlog_config
 from devtools.runtime.errors import ValidationError

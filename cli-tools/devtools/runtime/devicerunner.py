@@ -5,8 +5,9 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 from devtools.runtime.baseline import scrubbed_environment
 from devtools.runtime.errors import PolicyViolation
@@ -26,6 +27,7 @@ _EMULATOR_STATE = "device.json"
 def subprocess_exec(argv: list[str], timeout: int = DEFAULT_TIMEOUT) -> tuple[int, str]:
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                              check=False,
                               env=scrubbed_environment(dict(os.environ)), errors="replace")
     except FileNotFoundError:
         return 127, f"ejecutable no encontrado: {argv[0]}"

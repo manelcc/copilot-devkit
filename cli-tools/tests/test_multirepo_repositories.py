@@ -9,7 +9,6 @@ from threading import Event
 
 import pytest
 import yaml
-
 from devtools.runtime.errors import PolicyViolation, ValidationError
 from devtools.runtime.git import GitPort
 from devtools.runtime.models import RunState

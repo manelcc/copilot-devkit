@@ -7,7 +7,6 @@ from typing import Any
 import pytest
 import yaml
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.commands import int_cmd
 from devtools.runtime import scm_git
@@ -16,8 +15,8 @@ from devtools.runtime.errors import PolicyViolation
 from devtools.runtime.git import GitPort
 from devtools.runtime.gitlab_api import GitLabCi, GitLabScm, RateLimited
 from devtools.runtime.mrtemplate import render_mr
-from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.ports import contract_problems
+from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.units import UnitStore
@@ -745,7 +744,7 @@ def test_classifier_protected_scope_and_blocking_actions() -> None:
 
 def test_repair_journal_limit_and_same_cause(tmp_path: Path) -> None:
     journal = RepairJournal(tmp_path, 3)
-    fields = dict(gate="unit", root_cause="NPE en A", hypothesis="h", change="c", evidence="e", result="failed")
+    fields = {"gate": "unit", "root_cause": "NPE en A", "hypothesis": "h", "change": "c", "evidence": "e", "result": "failed"}
     journal.record(**fields)
     journal.record(**fields)
     assert journal.status()["escalate"]

@@ -13,9 +13,10 @@ import os
 import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -142,7 +143,7 @@ class CardExecutor:
         present = expect in source
         if check.endswith("_contains") and not present:
             raise _StepFailure(f"{check}: no se encontró {expect!r}")
-        if check.endswith(("_absent")) and present:
+        if check.endswith("_absent") and present:
             raise _StepFailure(f"{check}: aparece {expect!r}")
 
     def _user_action(self, step: dict[str, Any], case: dict[str, Any], record: dict[str, Any]) -> None:
@@ -254,9 +255,9 @@ class HttpCardExecutor:
                         if response is None:
                             raise _StepFailure("no hay respuesta HTTP que verificar", "invalid_test")
                         self._assert_http(step, response)
-                except _StepFailure as failure:
+                except _StepFailure:
                     record["status"] = "failed"
-                    raise failure
+                    raise
         except _StepFailure as failure:
             case.update(status="failed", error=self._sanitize(str(failure), secrets),
                         classification=failure.classification)
@@ -355,9 +356,7 @@ class HttpCardExecutor:
         parts: list[str | int] = path.split(".") if isinstance(path, str) else path
         current = value
         for part in parts:
-            if isinstance(current, dict) and isinstance(part, str) and part in current:
-                current = current[part]
-            elif isinstance(current, list) and isinstance(part, int) and not isinstance(part, bool) \
+            if isinstance(current, dict) and isinstance(part, str) and part in current or isinstance(current, list) and isinstance(part, int) and not isinstance(part, bool) \
                     and 0 <= part < len(current):
                 current = current[part]
             else:
@@ -451,10 +450,10 @@ def render_markdown(report: dict[str, Any], run_id: str) -> str:
     counts = {s: sum(1 for c in report["cases"] if c.get("status") == s)
               for s in ("passed", "failed", "pending_human", "skipped")}
     lines = [f"# Informe de QA — run `{run_id}`", "",
-             f"- Build/árbol: `{report['build_sha']}` · entorno `{report.get('environment_id', 'sin identificar')}` "
-             f"· target `{report.get('target_version', 'sin versión')}` · {report['os']} · {report['device']} · seed `{report['seed']}`",
-             f"- Resultado: {counts['passed']} ok, {counts['failed']} fallos, "
-             f"{counts['pending_human']} pendientes de persona, {counts['skipped']} omitidas", "",
+             (f"- Build/árbol: `{report['build_sha']}` · entorno `{report.get('environment_id', 'sin identificar')}` "
+             f"· target `{report.get('target_version', 'sin versión')}` · {report['os']} · {report['device']} · seed `{report['seed']}`"),
+             (f"- Resultado: {counts['passed']} ok, {counts['failed']} fallos, "
+             f"{counts['pending_human']} pendientes de persona, {counts['skipped']} omitidas"), "",
              "| Ficha | AC | Estado | Modalidad | Clasificación | Acciones de usuario |", "|---|---|---|---|---|---|"]
     for case in report["cases"]:
         actions = ", ".join(f"{a['outcome']} ({a['waited_s']} s)" for a in case.get("user_actions", [])) or "-"

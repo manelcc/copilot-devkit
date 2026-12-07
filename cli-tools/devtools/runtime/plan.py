@@ -85,6 +85,17 @@ def _refs(item: dict[str, Any], field: str, where: str, valid: set[str], problem
     return [r for r in refs if r in valid]
 
 
+def _validate_optional_tutorial(plan: dict[str, Any], steps: list[dict[str, Any]], problems: list[str]) -> bool:
+    has_tutorial = (
+        "tutorial_overview" in plan or "tutorial_appendices" in plan
+        or any("tutorial" in step for step in steps)
+    )
+    if has_tutorial:
+        validate_tutorial_overview(plan, problems)
+        validate_tutorial_appendices(plan, problems)
+    return has_tutorial
+
+
 def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, Any] | None = None,
                   *, allow_legacy: bool = False) -> list[str]:
     """Matriz AC → cambio → test → riesgo completa. Devuelve los problemas (vacío = plan trazable)."""
@@ -96,9 +107,6 @@ def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, An
     legacy = plan.get("schema_version") == LEGACY_SCHEMA_VERSION
     if plan.get("schema_version") != SCHEMA_VERSION and not (legacy and allow_legacy):
         problems.append(f"schema_version: debe ser {SCHEMA_VERSION}")
-    if not legacy:
-        validate_tutorial_overview(plan, problems)
-        validate_tutorial_appendices(plan, problems)
     for key in _REQUIRED_TEXT:
         if not isinstance(plan.get(key), str) or not plan[key].strip():
             problems.append(f"{key}: obligatorio y no vacío")
@@ -107,6 +115,7 @@ def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, An
     test_ids, risk_ids = _ids(tests, "tests", problems), _ids(risks, "risks", problems)
     implementation_steps = ([] if legacy and "implementation_steps" not in plan
                             else _items(plan, "implementation_steps", problems))
+    has_tutorial = not legacy and _validate_optional_tutorial(plan, implementation_steps, problems)
     implementation_ids = _ids(implementation_steps, "implementation_steps", problems)
     ac_ids = set(acceptance_criteria)
 
@@ -149,7 +158,8 @@ def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, An
             for key in ("instructions", "declarations", "functions"):
                 if key in step:
                     problems.append(f"{where}.{key}: en v3 usa tutorial.actions para evitar contenido duplicado")
-            validate_tutorial(step, where, problems)
+            if has_tutorial:
+                validate_tutorial(step, where, problems)
         if step.get("operation") not in ("create", "modify"):
             problems.append(f"{where}.operation: debe ser create o modify")
         check_language(step.get("code_language", ""), f"{where}.code_language", problems)
@@ -224,3 +234,13 @@ def render_markdown(plan: dict[str, Any], work_item: dict[str, Any]) -> str:
     lines += ["", "## 6. Rollback Plan", "", plan["rollback"], ""]
     cards_section = testcards.render_markdown(plan)
     return "\n".join(lines) + (("\n" + cards_section) if cards_section else "")
+
+
+def render_review_documents(plan: dict[str, Any], work_item: dict[str, Any],
+                            flows: dict[str, Any]) -> dict[str, str]:
+    documents = {}
+    if plan.get("schema_version") == LEGACY_SCHEMA_VERSION or "tutorial_overview" in plan:
+        documents["manual_guide"] = render_manual_implementation_plan(plan, work_item)
+    documents["implementation_plan"] = render_markdown(plan, work_item)
+    documents["test_plan"] = testcards.render_test_plan(plan, work_item, flows)
+    return documents

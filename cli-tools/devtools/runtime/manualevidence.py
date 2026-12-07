@@ -27,9 +27,9 @@ def read_object(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(value, dict):
-            raise ValueError("se esperaba un objeto")
+            raise TypeError("se esperaba un objeto")
         return value
-    except (OSError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:
         raise ValidationError([f"no se pudo leer {path.name}: {exc}"]) from exc
 
 

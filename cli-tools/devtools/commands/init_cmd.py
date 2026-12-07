@@ -12,32 +12,48 @@ import click
 import yaml
 
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime.baseline import baseline_hash, load_baseline_commands, run_baseline
+from devtools.runtime import catalog
 from devtools.runtime.backlog import load_stack_resolutions
+from devtools.runtime.baseline import (
+    baseline_hash,
+    load_baseline_commands,
+    run_baseline,
+)
 from devtools.runtime.context import build_context, context_hash
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.evidence import build_evidence
 from devtools.runtime.git import GitPort
 from devtools.runtime.inventory import build_inventory
 from devtools.runtime.migrate import init_config, migrate, set_mode
-from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
-from devtools.runtime import catalog
 from devtools.runtime.plan import (
-    LEGACY_SCHEMA_VERSION, freeze_test_cards, plan_hash, render_manual_implementation_plan, render_markdown,
+    LEGACY_SCHEMA_VERSION,
+    freeze_test_cards,
+    plan_hash,
+    render_review_documents,
     validate_plan,
 )
-from devtools.runtime.testcards import qa_policy, render_test_plan
+from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
 from devtools.runtime.redact import find_secrets, redact
 from devtools.runtime.service import RunService
 from devtools.runtime.skillsource import (
-    DEFAULT_ALLOWED_ORIGINS, GitHubSkillSource, LocalFallbackSource, SkillSourceUnavailable, resolve_for_run,
+    DEFAULT_ALLOWED_ORIGINS,
+    GitHubSkillSource,
+    LocalFallbackSource,
+    SkillSourceUnavailable,
+    resolve_for_run,
 )
 from devtools.runtime.stackdetect import detect_stacks
 from devtools.runtime.stacks import PROFILES
 from devtools.runtime.store import FileStateStore
+from devtools.runtime.testcards import qa_policy
 from devtools.runtime.workitem import (
-    GitLabIssuesAdapter, ManualWorkItemAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
-    load_provider_environment, resolve_work_item_id,
+    GitLabIssuesAdapter,
+    ManualWorkItemAdapter,
+    WorkItemUnavailable,
+    check_stale,
+    load_gitlab_config,
+    load_provider_environment,
+    resolve_work_item_id,
 )
 
 _project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),
@@ -262,12 +278,12 @@ _item_option = click.option("--work-item", "work_item_file", required=True,
 @_item_option
 @_evidence_option
 def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evidence: bool) -> None:
-    """Valida la trazabilidad y los datos de la guía educativa."""
+    """Valida la trazabilidad y, si existe, la guía educativa."""
     started = datetime.now(timezone.utc)
     plan_data, _item, problems, flows = _load_plan_inputs(plan_file, work_item_file, project_dir)
     revision = _plan_revision(plan_data, flows) if isinstance(plan_data, dict) and not problems else plan_data
     digest = plan_hash(revision) if isinstance(revision, dict) else plan_hash({})
-    summary = ("matriz y estructura de la guía completas" if not problems
+    summary = ("matriz trazable; guía validada cuando está presente" if not problems
                else f"{len(problems)} problemas: " + "; ".join(problems[:5]))
     if evidence:
         _evidence("plan_traceability", not problems, "devtools plan validate", digest, started, summary, None)
@@ -275,6 +291,19 @@ def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evid
         click.echo(f"{summary}\nplan_hash: {digest}" if not problems else "\n".join(f"- {p}" for p in problems))
     if problems:
         raise SystemExit(1)
+
+
+def _check_plan_output_paths(documents: dict[str, Path], plan_file: Path, work_item_file: Path) -> None:
+    outputs = list(documents.values())
+    reserved = (() if "manual_guide" in documents else
+                (documents["implementation_plan"].parent / "PLAN DE IMPLEMENTACIÓN MANUAL.md",))
+    for index, path in enumerate(outputs):
+        for other in (*outputs[index + 1:], plan_file, work_item_file, *reserved):
+            if (path.resolve() == other.resolve()
+                    or (path.exists() and other.exists() and path.samefile(other))):
+                raise click.ClickException(
+                    f"las rutas de los documentos deben ser distintas entre sí y de las entradas: {path} / {other}"
+                )
 
 
 @plan.command("render")
@@ -286,32 +315,21 @@ def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evid
 @click.option("--check", is_flag=True, help="Verifica los documentos existentes sin modificarlos.")
 def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output: Path, as_json: bool,
                 check: bool) -> None:
-    """Genera o verifica el plan, la guía manual y el plan de pruebas desde el JSON."""
+    """Genera o verifica el plan, las pruebas y, si existe, la guía manual."""
     plan_data, item, problems, flows = _load_plan_inputs(plan_file, work_item_file, project_dir, allow_legacy=True)
     if problems:
         raise click.ClickException("\n".join(f"- {p}" for p in problems))
     if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION and "implementation_steps" not in plan_data:
         raise click.ClickException("el plan v2 no incluye pasos manuales; prepara un plan v3 para generar la guía")
 
-    documents = {
-        "manual_guide": output.parent / "PLAN DE IMPLEMENTACIÓN MANUAL.md",
-        "implementation_plan": output,
-        "test_plan": output.parent / "test-plan.md",
-    }
-    outputs = list(documents.values())
-    for index, path in enumerate(outputs):
-        for other in (*outputs[index + 1:], plan_file, work_item_file):
-            if (path.resolve() == other.resolve()
-                    or (path.exists() and other.exists() and path.samefile(other))):
-                raise click.ClickException(
-                    f"las rutas de los documentos deben ser distintas entre sí y de las entradas: {path} / {other}"
-                )
+    documents = {}
+    if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION or "tutorial_overview" in plan_data:
+        documents["manual_guide"] = output.parent / "PLAN DE IMPLEMENTACIÓN MANUAL.md"
+    documents["implementation_plan"] = output
+    documents["test_plan"] = output.parent / "test-plan.md"
+    _check_plan_output_paths(documents, plan_file, work_item_file)
 
-    contents = {
-        "manual_guide": render_manual_implementation_plan(plan_data, item),
-        "implementation_plan": render_markdown(plan_data, item),
-        "test_plan": render_test_plan(plan_data, item, flows),
-    }
+    contents = render_review_documents(plan_data, item, flows)
     if check:
         for key, path in documents.items():
             try:
@@ -334,16 +352,20 @@ def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output
                 raise click.ClickException(f"no se pudo escribir el documento {path}: {exc}") from exc
 
     warnings = []
+    if "manual_guide" not in documents:
+        warnings.append("Plan sin guía manual: solo puede continuar en modo auto.")
     if not plan_data.get("test_cards"):
         warnings.append("No hay fichas QA detalladas; el plan de pruebas solo recoge tests y smoke declarados.")
     if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION:
         warnings.append("Guía de formato anterior; para una guía educativa prepara y aprueba un plan v3.")
     paths = {key: path.resolve().as_posix() for key, path in documents.items()}
-    labels = (
-        ("manual_guide", "Guía de implementación manual"),
+    labels = []
+    if "manual_guide" in documents:
+        labels.append(("manual_guide", "Guía de implementación manual"))
+    labels.extend([
         ("implementation_plan", "Plan de implementación"),
         ("test_plan", "Plan de pruebas"),
-    )
+    ])
     chat_markdown = "\n".join(
         ["### 📋 Documentos de INIT", ""]
         + [f"- [{label}](<{urllib.parse.quote(paths[key], safe='/: ')}>)" for key, label in labels]

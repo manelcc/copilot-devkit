@@ -8,10 +8,12 @@ from urllib.parse import quote, unquote
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.baseline import (
-    compare_with_baseline, load_baseline_commands, run_baseline, scrubbed_environment,
+    compare_with_baseline,
+    load_baseline_commands,
+    run_baseline,
+    scrubbed_environment,
 )
 from devtools.runtime.context import build_context
 from devtools.runtime.errors import PolicyViolation, ValidationError
@@ -20,17 +22,30 @@ from devtools.runtime.plan import plan_hash, render_markdown, validate_plan
 from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.skillsource import (
-    GitHubSkillSource, LocalFallbackSource, SkillSourceUnavailable, check_origin, diff_snapshots, is_script,
-    load_lock, resolve_for_run,
+    GitHubSkillSource,
+    LocalFallbackSource,
+    SkillSourceUnavailable,
+    check_origin,
+    diff_snapshots,
+    is_script,
+    load_lock,
+    resolve_for_run,
 )
 from devtools.runtime.stackdetect import detect_stacks
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workitem import (
-    GitLabConfig, GitLabIssuesAdapter, WorkItemUnavailable, check_stale, load_gitlab_config,
-    load_provider_environment, parse_acceptance_criteria, resolve_work_item_id,
+    GitLabConfig,
+    GitLabIssuesAdapter,
+    WorkItemUnavailable,
+    check_stale,
+    load_gitlab_config,
+    load_provider_environment,
+    parse_acceptance_criteria,
+    resolve_work_item_id,
 )
 
-from .helpers import result as step_result, walk_to
+from .helpers import result as step_result
+from .helpers import walk_to
 
 TOKEN_VALUE = "tok-" + "x" * 24
 
@@ -429,6 +444,61 @@ def legacy_plan() -> dict:
         step["declarations"] = f"class {step['target']}"
         step["functions"] = [{"name": "execute", "signature": "fun execute()", "code": "fun execute() = Unit"}]
     return plan
+
+
+def auto_plan() -> dict:
+    plan = good_plan()
+    del plan["tutorial_overview"]
+    for step in plan["implementation_steps"]:
+        del step["tutorial"]
+    return plan
+
+
+def test_auto_plan_allows_no_tutorial_but_rejects_partial_tutorial() -> None:
+    assert validate_plan(auto_plan(), ACS) == []
+    for partial in ("overview", "step", "appendix"):
+        plan = auto_plan()
+        if partial == "overview":
+            plan["tutorial_overview"] = good_plan()["tutorial_overview"]
+        elif partial == "step":
+            plan["implementation_steps"][0]["tutorial"] = good_plan()["implementation_steps"][0]["tutorial"]
+        else:
+            plan["tutorial_appendices"] = []
+        assert any("tutorial" in problem for problem in validate_plan(plan, ACS))
+
+
+@pytest.mark.parametrize("document", ["implementation_plan", "test_plan"])
+def test_auto_plan_renders_and_checks_required_documents_only(tmp_path: Path, document: str) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(auto_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    args = ["plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+            "--work-item", str(item_file), "--output", str(tmp_path / "implementation-plan.md"), "--json"]
+    runner = CliRunner()
+    rendered = runner.invoke(main, args)
+    assert rendered.exit_code == 0, rendered.output
+    data = json.loads(rendered.output)
+    assert set(data["documents"]) == {"implementation_plan", "test_plan"}
+    assert all(Path(path).is_file() for path in data["documents"].values())
+    assert "Guía de implementación manual" not in data["chat_markdown"]
+    assert not (tmp_path / "PLAN DE IMPLEMENTACIÓN MANUAL.md").exists()
+    assert any("auto" in warning for warning in data["warnings"])
+    assert runner.invoke(main, [*args, "--check"]).exit_code == 0
+
+    Path(data["documents"][document]).unlink()
+    checked = runner.invoke(main, [*args, "--check"])
+    assert checked.exit_code != 0 and "no existe" in checked.output
+
+
+def test_auto_plan_rejects_reserved_manual_guide_as_output(tmp_path: Path) -> None:
+    plan_file, item_file = tmp_path / "plan.json", tmp_path / "work-item.json"
+    plan_file.write_text(json.dumps(auto_plan()), encoding="utf-8")
+    item_file.write_text(json.dumps(work_item()), encoding="utf-8")
+    result = CliRunner().invoke(main, [
+        "plan", "render", "--project-dir", str(tmp_path), "--plan", str(plan_file),
+        "--work-item", str(item_file), "--output", str(tmp_path / "PLAN DE IMPLEMENTACIÓN MANUAL.md"),
+    ])
+    assert result.exit_code != 0 and "distintas" in result.output
 
 
 def test_valid_plan_has_no_problems_and_renders() -> None:

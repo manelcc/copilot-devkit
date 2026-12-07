@@ -4,8 +4,8 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from typing import Any
 
-from devtools.runtime.errors import ValidationError
 from devtools.runtime.devicerunner import ADB_INPUT_ALLOWED
+from devtools.runtime.errors import ValidationError
 
 ACTION_RESULTS = ("PASSED", "FAILED", "SKIPPED")
 DEFAULT_STABLE_RUNS = 3

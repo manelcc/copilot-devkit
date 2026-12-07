@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-
 from devtools.runtime import catalog, testcards
 
 AC = {"AC-1", "AC-4"}

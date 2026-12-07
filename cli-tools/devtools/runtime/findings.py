@@ -154,12 +154,12 @@ class DecisionStore:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or not isinstance(data.get("decisions", {}), dict):
-                raise ValueError("decisions debe ser un objeto")
+                raise TypeError("decisions debe ser un objeto")
             exceptions = data.get("exceptions", {})
             if not isinstance(exceptions, dict) or any(not isinstance(value, dict) for value in exceptions.values()):
                 raise ValueError("exceptions debe ser un objeto de excepciones")
             return data
-        except (OSError, json.JSONDecodeError, KeyError, ValueError) as exc:
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             raise ValidationError([f"decisions.json ilegible: {exc}"]) from exc
 
     def load(self) -> dict[str, dict[str, Any]]:

@@ -15,7 +15,7 @@ class GitPort:
 
     def _run(self, *args: str) -> subprocess.CompletedProcess[str] | None:
         try:
-            return subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True)
+            return subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True, check=False)
         except OSError:
             return None
 

@@ -6,8 +6,12 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import pytest
-
-from devtools.runtime.errors import LockError, NotFound, ValidationError, VersionConflict
+from devtools.runtime.errors import (
+    LockError,
+    NotFound,
+    ValidationError,
+    VersionConflict,
+)
 from devtools.runtime.models import RunState
 from devtools.runtime.store import FileStateStore
 
@@ -88,9 +92,8 @@ def test_lock_blocks_a_second_holder(store: FileStateStore):
     thread = threading.Thread(target=holder)
     thread.start()
     assert entered.wait(5)
-    with pytest.raises(LockError):
-        with store.lock("us-1-20261009-abc123", wait_seconds=0.2):
-            pass
+    with pytest.raises(LockError), store.lock("us-1-20261009-abc123", wait_seconds=0.2):
+        pass
     release.set()
     thread.join()
     with store.lock("us-1-20261009-abc123", wait_seconds=1):

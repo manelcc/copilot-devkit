@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fnmatch
 import getpass
+import json
 import re
 import secrets
 from collections.abc import Callable
@@ -9,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import gates, machine, manualevidence, observability, unitpolicy
+from . import catalog, gates, machine, manualevidence, observability, unitpolicy
+from . import plan as planning
 from .errors import NotFound, PolicyViolation, TransitionError, ValidationError
 from .git import GitPort
 from .models import (
@@ -32,6 +34,7 @@ from .store import FileStateStore
 from .workspace import Workspace
 
 Clock = Callable[[], datetime]
+_MAX_PLAN_PROBLEMS = 5
 
 ACTION_TYPES = frozenset({"commit", "push", "mr", "merge", "comment", "transition"})
 _KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
@@ -207,25 +210,9 @@ class RunService:
             expected = state.version
             if state.status != RUN_ACTIVE:
                 raise TransitionError(["el modo solo se cambia en un run activo"])
-            if state.current_state == "INIT.READY":
-                if state.execution_mode == mode:
-                    return state
-                if any(
-                    approval.get("state") == "INIT.READY"
-                    and approval.get("action") == "area_transition"
-                    and approval.get("status") in {gates.APPROVAL_PENDING, gates.APPROVAL_GRANTED}
-                    for approval in state.approvals
-                ):
-                    raise TransitionError(["cancela o resuelve la aprobación de transición antes de cambiar el modo"])
-                kind = "dev_execution_mode_selected" if state.execution_mode is None else "dev_execution_mode_changed"
-            elif state.current_state in {"DEV.PREPARE", "DEV.IMPLEMENT", "DEV.GATES"}:
-                if state.execution_mode == mode:
-                    return state
-                kind = ("dev_manual_to_agent_handoff" if state.execution_mode == "manual" and mode == "auto"
-                        else "dev_execution_mode_changed")
-            else:
-                raise TransitionError(["el modo inicial se elige en INIT.READY y solo cambia durante DEV"])
-
+            kind = self._execution_mode_change(state, mode)
+            if kind is None:
+                return state
             previous = state.execution_mode
             state.execution_mode = mode
             state.updated_at = self._now()
@@ -234,6 +221,149 @@ class RunService:
                 run_id, self._event(state, kind, previous_mode=previous, execution_mode=mode)
             )
             return state
+
+    def _execution_mode_change(self, state: RunState, mode: str) -> str | None:
+        if state.current_state == "INIT.READY":
+            pending = any(
+                approval.get("state") == "INIT.READY" and approval.get("action") == "area_transition"
+                and approval.get("status") in {gates.APPROVAL_PENDING, gates.APPROVAL_GRANTED}
+                for approval in state.approvals
+            )
+            if state.execution_mode != mode and pending:
+                raise TransitionError(["cancela o resuelve la aprobación de transición antes de cambiar el modo"])
+            kind = "dev_execution_mode_selected" if state.execution_mode is None else "dev_execution_mode_changed"
+        elif state.current_state in {"DEV.PREPARE", "DEV.IMPLEMENT", "DEV.GATES"}:
+            kind = ("dev_manual_to_agent_handoff" if state.execution_mode == "manual" and mode == "auto"
+                    else "dev_execution_mode_changed")
+        else:
+            raise TransitionError(["el modo inicial se elige en INIT.READY y solo cambia durante DEV"])
+        if mode == "manual" and self._has_review_contract(state):
+            self._verify_init_review(state, require_manual=True)
+        return None if state.execution_mode == mode else kind
+
+    @staticmethod
+    def _has_review_contract(state: RunState) -> bool:
+        checkpoint = state.gates.get("plan_traceability", {}).get("checkpoint")
+        return bool((state.qa_policy or {}).get("plan_hash")) or any(
+            artifact.get("state") == "INIT.PLAN" and artifact.get("checkpoint") == checkpoint
+            for artifact in state.artifacts
+        )
+
+    def _init_review_problems(self, state: RunState, result: StepResult) -> list[str]:
+        if state.current_state != "INIT.READY" or result.status != "passed":
+            return []
+        # Older approved runs may predate both the review artifacts and the plan QA policy.
+        if not self._has_review_contract(state):
+            return []
+        try:
+            self._verify_init_review(state, require_manual=state.execution_mode == "manual")
+        except TransitionError as exc:
+            return exc.problems
+        return []
+
+    def _verify_init_review(self, state: RunState, *, require_manual: bool) -> None:
+        gate = state.gates.get("plan_traceability", {})
+        checkpoint = gate.get("checkpoint")
+        root = self.store.root.parent.parent
+        paths = [
+            root / artifact["uri"] for artifact in state.artifacts
+            if artifact.get("state") == "INIT.PLAN" and artifact.get("checkpoint") == checkpoint
+            and isinstance(artifact.get("uri"), str)
+        ]
+        guide_paths = [path for path in paths if path.name == "PLAN DE IMPLEMENTACIÓN MANUAL.md"]
+        if require_manual and len(guide_paths) != 1:
+            raise TransitionError(["el modo manual requiere la guía aprobada; regenera el plan o selecciona auto"])
+        plan_data, item = self._review_inputs(paths)
+        flows = self._verify_review_revision(state, plan_data, item)
+        contents = planning.render_review_documents(plan_data, item, flows)
+        self._verify_review_documents(paths, contents, require_manual)
+
+    @staticmethod
+    def _review_inputs(paths: list[Path]) -> tuple[dict[str, Any], dict[str, Any]]:
+        plans, items = [], []
+        for path in paths:
+            if path.suffix.lower() != ".json":
+                continue
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise TransitionError([f"no se pudo leer el artefacto de INIT.PLAN {path}: {exc}"]) from exc
+            if isinstance(data, dict) and "schema_version" in data and "changes" in data:
+                plans.append(data)
+            elif isinstance(data, dict) and "id" in data and "acceptance_criteria" in data:
+                items.append(data)
+        if len(plans) != 1 or len(items) != 1:
+            raise TransitionError(["INIT.PLAN debe registrar el plan aprobado y su work item"])
+        return plans[0], items[0]
+
+    @staticmethod
+    def _review_criteria(item: dict[str, Any]) -> list[str]:
+        criteria = item.get("acceptance_criteria")
+        if not isinstance(criteria, list) or not criteria or any(
+            not isinstance(criterion, dict) or not isinstance(criterion.get("id"), str) or not criterion["id"]
+            for criterion in criteria
+        ):
+            raise TransitionError(["el work item registrado no contiene criterios de aceptación válidos"])
+        return [criterion["id"] for criterion in criteria]
+
+    def _verify_review_revision(self, state: RunState, plan_data: dict[str, Any],
+                                item: dict[str, Any]) -> dict[str, Any]:
+        try:
+            flows = catalog.load_flows(self.store.root.parent.parent)
+            digest = planning.plan_hash(planning.freeze_test_cards(plan_data, flows))
+        except (catalog.CatalogError, ValidationError) as exc:
+            raise TransitionError([f"no se pudo verificar el plan aprobado: {exc}"]) from exc
+        approved = any(
+            approval.get("action") == "plan_approval" and approval.get("status") == gates.APPROVAL_CONSUMED
+            and approval.get("params_hash") == digest for approval in state.approvals
+        )
+        if state.gates.get("plan_traceability", {}).get("inputs_hash") != digest or not approved:
+            raise TransitionError(["el plan registrado ha cambiado o no coincide con la aprobación de INIT.PLAN"])
+        problems = planning.validate_plan(plan_data, self._review_criteria(item), flows, allow_legacy=True)
+        if problems:
+            raise TransitionError(["el plan aprobado ya no es válido: " + "; ".join(problems[:_MAX_PLAN_PROBLEMS])])
+        if plan_data.get("schema_version") == planning.LEGACY_SCHEMA_VERSION and "implementation_steps" not in plan_data:
+            raise TransitionError(["el plan anterior no contiene pasos para generar la guía"])
+        return flows
+
+    @staticmethod
+    def _review_document_paths(paths: list[Path]) -> dict[str, list[Path]]:
+        test_paths = [path for path in paths if path.name == "test-plan.md"]
+        if len(test_paths) != 1:
+            raise TransitionError(["INIT.PLAN debe registrar el plan de pruebas"])
+        directory = test_paths[0].parent
+        return {
+            "test_plan": test_paths,
+            "manual_guide": [path for path in paths
+                             if path.name == "PLAN DE IMPLEMENTACIÓN MANUAL.md" and path.parent == directory],
+            "implementation_plan": [
+                path for path in paths if path.parent == directory and path.suffix.lower() == ".md"
+                and path.name not in {"test-plan.md", "PLAN DE IMPLEMENTACIÓN MANUAL.md"}
+            ],
+        }
+
+    @staticmethod
+    def _verify_document(paths: list[Path], expected: str, label: str) -> None:
+        if not paths:
+            raise TransitionError([f"falta el {label} registrado en INIT.PLAN"])
+        try:
+            matches = any(path.read_bytes() == expected.encode("utf-8") for path in paths)
+        except OSError as exc:
+            raise TransitionError([f"no se pudo leer el {label}: {exc}"]) from exc
+        if not matches:
+            raise TransitionError([f"el {label} no corresponde al plan aprobado"])
+
+    def _verify_review_documents(self, paths: list[Path], contents: dict[str, str], require_manual: bool) -> None:
+        if require_manual and "manual_guide" not in contents:
+            raise TransitionError(["el plan aprobado no incluye una guía manual; selecciona auto"])
+        candidates = self._review_document_paths(paths)
+        labels = {
+            "test_plan": "plan de pruebas",
+            "manual_guide": "guía manual",
+            "implementation_plan": "plan de implementación",
+        }
+        for key, expected in contents.items():
+            self._verify_document(candidates[key], expected, labels[key])
 
     def rebind_branch(
         self,
@@ -316,9 +446,9 @@ class RunService:
             expected = state.version
             if (state.current_state == "INIT.PLAN" and result.status == "passed"
                     and is_protected_branch(state.branch, patterns)):
-                raise TransitionError([f"INIT no puede cerrar el plan en la rama protegida '{state.branch}': "
-                                       "crea la rama de feature con `devtools run branch`"])
-            problems = gates.evaluate(state, result, self._clock())
+                raise TransitionError([(f"INIT no puede cerrar el plan en la rama protegida '{state.branch}': "
+                                       "crea la rama de feature con `devtools run branch`")])
+            problems = gates.evaluate(state, result, self._clock()) + self._init_review_problems(state, result)
             problems.extend(manualevidence.checkpoint_problems(self, state, result))
             if state.repositories is None and result.status == "passed":
                 from . import qa
@@ -797,13 +927,13 @@ class RunService:
             raise TransitionError([f"el run ya está terminado (estado: {state.status})"])
         if state.unit_tests_policy is not None:
             raise TransitionError([
-                "el run ya tiene una política de unit_tests congelada; no se reescribe "
-                "(los runs nuevos toman la configuración vigente)"
+                ("el run ya tiene una política de unit_tests congelada; no se reescribe "
+                "(los runs nuevos toman la configuración vigente)")
             ])
         if proposed["policy"] != unitpolicy.NOT_APPLICABLE:
             raise ValidationError([
-                "la configuración del proyecto no declara testing.unit_tests.policy: not_applicable; "
-                "no hay nada que aplicar (el run conserva el comportamiento 'required')"
+                ("la configuración del proyecto no declara testing.unit_tests.policy: not_applicable; "
+                "no hay nada que aplicar (el run conserva el comportamiento 'required')")
             ])
         if (state.gates.get(unitpolicy.GATE_ID) or {}).get("status") == "passed":
             raise TransitionError([

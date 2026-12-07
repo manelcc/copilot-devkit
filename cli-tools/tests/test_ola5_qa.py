@@ -1,29 +1,36 @@
 from __future__ import annotations
 
-import json
-import hashlib
 import base64
+import hashlib
 import hmac
+import json
 import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from click.testing import CliRunner
-
-from devtools.commands import qa_cmd
 from devtools.cli import main
-from devtools.runtime import journey as jr, qa
-from devtools.runtime.devicerunner import AndroidRunner, IosRunner, cleanup_pending, runner_for
+from devtools.commands import qa_cmd
+from devtools.runtime import journey as jr
+from devtools.runtime import qa
+from devtools.runtime.devicerunner import (
+    AndroidRunner,
+    IosRunner,
+    cleanup_pending,
+    runner_for,
+)
 from devtools.runtime.errors import PolicyViolation, ValidationError
 from devtools.runtime.git import GitPort
 from devtools.runtime.projectconfig import ProjectSettings
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
+from devtools.runtime.workspace import diff_hash
+
 from tests.helpers import approve
 
 FW = ("--framework", "integration=rest-assured", "--framework", "e2e=espresso")
@@ -267,7 +274,6 @@ def test_manual_only_campaign_rejects_non_manual_plan(env: dict[str, Any]) -> No
 @pytest.mark.parametrize("channel", ["chat", "terminal"])
 def test_chat_manual_qa_records_exact_case_and_validates_build(env: dict[str, Any], mutation: str | None,
                                                              channel: str) -> None:
-    from devtools.runtime.workspace import diff_hash
     from tests.helpers import manual_package, result, walk_to
 
     root = env["root"]

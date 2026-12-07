@@ -88,6 +88,6 @@ def not_applicable_problems(state: RunState, evidence: tuple[Evidence, ...]) -> 
 def status_problems(state: RunState, evidence: Evidence) -> list[str]:
     """Reglas de estado del gate unit_tests exigido (los fallos los rechaza el motor de gates)."""
     if evidence.status == "passed" and is_not_applicable(state):
-        return ["unit_tests: la política del run es not_applicable; registra `devtools gate run <run> unit_tests` "
-                "(estado not_applicable), no passed"]
+        return [("unit_tests: la política del run es not_applicable; registra `devtools gate run <run> unit_tests` "
+                "(estado not_applicable), no passed")]
     return []

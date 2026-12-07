@@ -7,9 +7,10 @@ import os
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation, ValidationError
 
@@ -79,7 +80,7 @@ def _http_json(url: str) -> Any:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310 - host fijo
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             return json.loads(response.read(8_000_000))
     except urllib.error.HTTPError as exc:
         hint = " (límite de peticiones: exporta GITHUB_TOKEN)" if exc.code in (403, 429) else ""
@@ -167,7 +168,7 @@ class LocalFallbackSource:
                     continue
                 for path in sorted(p for p in folder.rglob("*") if p.is_file()):
                     rel = f"{folder.name}/{path.relative_to(folder).as_posix()}"
-                    files.append((rel, hashlib.sha1(path.read_bytes()).hexdigest()))  # noqa: S324 - identificador, no seguridad
+                    files.append((rel, hashlib.sha1(path.read_bytes()).hexdigest()))
         if not files:
             raise SkillSourceUnavailable("sin conexión y sin copia local de los skills")
         return SkillSnapshot(origin, None, None, _content_hash(files), "local-fallback", False, tuple(sorted(files)),

@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.access import AccessRules
 from devtools.runtime.devloop import CorrectionJournal

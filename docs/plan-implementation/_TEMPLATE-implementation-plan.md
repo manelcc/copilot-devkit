@@ -90,5 +90,6 @@ distinto: `plan render` sobrescribe la guía y el plan de pruebas existentes en 
 Usa `plan render --json` para obtener las rutas absolutas, el hash y `chat_markdown`, y
 `plan render --check --json` con los mismos argumentos para verificar los tres archivos sin modificarlos. Antes de aprobar el
 plan y antes de solicitar el paso de INIT a DEV, presenta en el chat enlaces reales y verificables
-a la guía manual, el plan de implementación y el plan de pruebas. Si falta o difiere alguno, no
-solicites la transición hasta resolverlo.
+a los documentos devueltos por `plan render --check --json` (guía manual si existe, plan de
+implementación y plan de pruebas). Si falta o difiere un documento requerido, no solicites la
+transición hasta resolverlo.

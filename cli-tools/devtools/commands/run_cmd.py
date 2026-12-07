@@ -4,6 +4,7 @@ import getpass
 import json
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,13 @@ import click
 
 from devtools.runtime import machine, observability
 from devtools.runtime.access import (
-    OP_WRITE, PROTECTED_WRITE_ACTION, RULES_RELATIVE_PATH, AccessRules, is_unlockable, normalize_rel, protected_write_hash,
+    OP_WRITE,
+    PROTECTED_WRITE_ACTION,
+    RULES_RELATIVE_PATH,
+    AccessRules,
+    is_unlockable,
+    normalize_rel,
+    protected_write_hash,
 )
 from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
 from devtools.runtime.git import GitPort
@@ -159,7 +166,6 @@ def start_cmd(
         settings = load_settings(project_dir)
         repositories = None
         if multi_repo:
-            from datetime import datetime, timezone
             from devtools.runtime import unitpolicy
             from devtools.runtime.repositories import snapshot_repositories
 
@@ -444,8 +450,8 @@ def apply_unit_tests_policy_cmd(ctx: click.Context, run_id: str | None, request_
 
 
 def _cleanup_workspace(ctx: click.Context, run_id: str) -> None:
-    from devtools.runtime.workspace import Workspace
     from devtools.runtime.devicerunner import cleanup_pending
+    from devtools.runtime.workspace import Workspace
     Workspace(ctx.obj["project_dir"], run_id).remove()
     cleanup_pending(runs_root(ctx.obj["project_dir"]) / run_id)
 

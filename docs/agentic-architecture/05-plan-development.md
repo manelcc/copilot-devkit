@@ -19,8 +19,8 @@ Implementar el plan aprobado con diff mínimo, tests en la capa adecuada y gates
 ### Modos de implementación
 
 - `execution_mode` (`manual|auto`) se persiste en el RunState. INIT lo solicita junto con la autorización de transición a DEV; el hash de `area_transition` queda ligado al modo elegido.
-- `manual`: la persona sigue `PLAN DE IMPLEMENTACIÓN MANUAL.md`, un tutorial con acciones, explicaciones de código y comprobaciones. El agente no escribe código ni marca pasos completos sin inspeccionar el cambio. Las unidades se inicializan con `owner: human`. Los planes v2 aprobados siguen siendo válidos, aunque sus guías anteriores no incorporan el formato educativo v3.
-- `auto`: el agente implementa unidades pendientes. Las unidades se inicializan con `owner: agent`.
+- `manual`: requiere la guía correspondiente al plan aprobado, completa y verificada; la persona sigue sus acciones, explicaciones y comprobaciones. El agente no escribe código ni marca pasos completos sin inspeccionar el cambio. Las unidades se inicializan con `owner: human`. Los planes v2 aprobados conservan sus guías anteriores.
+- `auto`: el agente implementa unidades pendientes y no requiere tutorial ni guía manual. El plan de implementación y el de pruebas siguen siendo obligatorios. Las unidades se inicializan con `owner: agent`.
 - `dev mode set <run> auto` durante DEV registra el traspaso manual → IA, reasigna solo unidades abiertas y devuelve `resume_point`; los estados completos y sus hashes permanecen intactos. Antes de continuar, el agente inspecciona el diff completo y valida qué está realmente hecho, incluso cambios sin commit y ficheros nuevos.
 - El modo de ubicación `worktree|local` es independiente de `execution_mode`.
 

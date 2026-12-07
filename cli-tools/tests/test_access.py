@@ -4,8 +4,13 @@ import os
 from pathlib import Path
 
 import pytest
-
-from devtools.runtime.access import OP_READ, OP_WRITE, AccessRules, compile_pattern, parse_rules
+from devtools.runtime.access import (
+    OP_READ,
+    OP_WRITE,
+    AccessRules,
+    compile_pattern,
+    parse_rules,
+)
 from devtools.runtime.errors import ValidationError
 
 

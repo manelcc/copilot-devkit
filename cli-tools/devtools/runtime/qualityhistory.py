@@ -149,9 +149,9 @@ class QualityHistory:
 
     def _markdown(self, history: dict[str, Any]) -> str:
         lines = [f"# Historial de calidad: {self.source}", "",
-                 "Cada ejecución de `devtools findings check` añade una iteración. "
+                 ("Cada ejecución de `devtools findings check` añade una iteración. "
                  "Los hallazgos manuales solo se cierran con estado `resolved` explícito; "
-                 "los del analizador se cierran cuando dejan de reproducirse.", "",
+                 "los del analizador se cierran cuando dejan de reproducirse."), "",
                  "| Iteración | Declarados | Detectados | Nuevos | Resueltos | Abiertos | Gate |",
                  "|---:|---:|---:|---:|---:|---:|:---:|"]
         for item in history["iterations"]:

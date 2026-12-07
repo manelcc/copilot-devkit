@@ -4,13 +4,17 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.findings import finding_key
-from devtools.runtime.staticcheck import analyze_base_report, analyze_diff, mark_baseline_findings
+from devtools.runtime.staticcheck import (
+    analyze_base_report,
+    analyze_diff,
+    mark_baseline_findings,
+)
 
 LONG_PY = "def validate_template(a, b, c, d, e):\n" + "".join(
     f"    x{i} = a + {i + 40}\n" for i in range(25)) + "    return x0\n"
@@ -224,6 +228,34 @@ class Interactor {
     assert "legacy_baseline" not in parameter_finding
 
 
+def _python_length_findings(repo: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    baseline = analyze_base_report(repo, "HEAD", ["service.py"], "clean_code")
+    detected = analyze_diff(repo, "HEAD", "clean_code")
+    mark_baseline_findings(detected, baseline)
+    return (
+        next(f for f in detected if f["rule"] == "CC-PY-002"),
+        next(f for f in baseline if f["rule"] == "CC-PY-002"),
+    )
+
+
+def test_python_function_length_uses_stable_baseline_metric(repo: Path) -> None:
+    path = repo / "service.py"
+    original = LONG_PY
+    path.write_text(original)
+    git(repo, "add", "service.py")
+    git(repo, "commit", "-q", "-m", "legacy long function")
+
+    path.write_text(original.replace("x0 = a + 40", "x0 = a + 41"))
+    finding, base_finding = _python_length_findings(repo)
+    assert finding["legacy_baseline"]
+    assert finding["metric"] == base_finding["metric"]
+
+    path.write_text(original.replace("    return x0\n", "    extra = x0 + 1\n    return extra\n"))
+    finding, base_finding = _python_length_findings(repo)
+    assert finding["baseline_regression"]
+    assert finding["metric"] > base_finding["metric"]
+
+
 def test_check_fails_with_empty_declared_findings(repo: Path) -> None:
     """Regresión: findings=[] declarado no puede aprobar un diff con infracciones reales."""
     (repo / "svc.py").write_text(LONG_PY)
@@ -246,7 +278,7 @@ def test_check_passes_when_diff_is_clean(repo: Path) -> None:
 
 def test_declared_resolved_cannot_hide_detected(repo: Path) -> None:
     (repo / "svc.py").write_text(LONG_PY)
-    found = [f for f in analyze_diff(repo, "HEAD", "clean_code") if f["rule"] == "CC-PY-002"][0]
+    found = next(f for f in analyze_diff(repo, "HEAD", "clean_code") if f["rule"] == "CC-PY-002")
     declared = {**found, "status": "resolved"}
     report = write_report(repo, "f.json", "clean_code", [declared], ["svc.py"])
     result = CliRunner().invoke(main, ["findings", "check", "run-one", str(report), "--source", "clean_code",

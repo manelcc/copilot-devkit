@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.capabilities import SearchRoots, resolve_capabilities
 from devtools.runtime.inventory import build_inventory

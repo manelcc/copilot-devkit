@@ -1,6 +1,7 @@
 """Observabilidad local del runtime (plan 08 §2): esquema de eventos, métricas y trazas desde `events.jsonl`."""
 from __future__ import annotations
 
+import itertools
 from collections import Counter
 from datetime import datetime
 from typing import Any
@@ -66,7 +67,7 @@ def compute_metrics(events: list[dict[str, Any]], run_status: str | None = None)
     per_area: dict[str, float] = {}
     paused_at: str | None = None
     blocked = 0.0
-    for prev, cur in zip(events, events[1:]):
+    for prev, cur in itertools.pairwise(events):
         if prev["area"]:
             per_area[prev["area"]] = per_area.get(prev["area"], 0.0) + _seconds(prev["ts"], cur["ts"])
     for event in events:

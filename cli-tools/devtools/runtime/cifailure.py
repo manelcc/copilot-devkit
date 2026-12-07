@@ -13,17 +13,17 @@ ACTIONABLE = {"transient": "retry", "product_code": "fix", "test_flaky": "retry_
 DEFAULT_MAX_REPAIR_CYCLES = 4
 
 _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("security", re.compile(r"secret detection|gitleaks|vulnerabilit|CVE-\d{4}-\d+|sast|trivy|dependency.?check", re.I)),
+    ("security", re.compile(r"secret detection|gitleaks|vulnerabilit|CVE-\d{4}-\d+|sast|trivy|dependency.?check", re.IGNORECASE)),
     ("infrastructure", re.compile(
         r"no space left|runner system failure|image pull|ImagePullBackOff|docker daemon|out of memory|OOMKilled|"
-        r"runner.*(offline|unavailable)|quota|403 forbidden", re.I)),
+        r"runner.*(offline|unavailable)|quota|403 forbidden", re.IGNORECASE)),
     ("transient", re.compile(
         r"connection (reset|timed out|refused)|timeout|temporar(il)?y unavailable|502 bad gateway|503|"
-        r"could not resolve host|network is unreachable|TLS handshake", re.I)),
-    ("test_flaky", re.compile(r"flaky|intermittent|retry(ing)? test|test.*passed on retry", re.I)),
+        r"could not resolve host|network is unreachable|TLS handshake", re.IGNORECASE)),
+    ("test_flaky", re.compile(r"flaky|intermittent|retry(ing)? test|test.*passed on retry", re.IGNORECASE)),
     ("product_code", re.compile(
         r"compilation failed|error: |FAILED|AssertionError|test failed|lint|detekt|ktlint|swiftlint|"
-        r"unresolved reference|cannot find symbol|expected:|undefined|build failed", re.I)),
+        r"unresolved reference|cannot find symbol|expected:|undefined|build failed", re.IGNORECASE)),
 )
 
 

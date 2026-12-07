@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.errors import TransitionError, ValidationError
 from devtools.runtime.git import GitPort

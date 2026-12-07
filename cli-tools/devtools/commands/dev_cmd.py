@@ -1,18 +1,27 @@
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import click
 
-from devtools.commands.init_cmd import _evidence_option, _flows, _plan_revision, _project_option, _read_json
+from devtools.commands.init_cmd import (
+    _evidence_option,
+    _flows,
+    _plan_revision,
+    _project_option,
+    _read_json,
+)
 from devtools.commands.run_cmd import _fail, runs_root
 from devtools.runtime import manualevidence, unitpolicy
-from devtools.runtime.access import PROTECTED_WRITE_ACTION, RULES_RELATIVE_PATH, AccessRules
-from devtools.runtime.gates import is_expired
+from devtools.runtime.access import (
+    PROTECTED_WRITE_ACTION,
+    RULES_RELATIVE_PATH,
+    AccessRules,
+)
 from devtools.runtime.conventions import check_ui_conventions, load_ui_conventions
 from devtools.runtime.devloop import DEFAULT_MAX_ITERATIONS, CorrectionJournal
 from devtools.runtime.devsmoke import load_smoke_steps, run_device_smoke, touches_ui
@@ -20,17 +29,23 @@ from devtools.runtime.errors import DevkitRuntimeError, ValidationError
 from devtools.runtime.evidence import build_evidence
 from devtools.runtime.findings import DecisionStore, load_findings
 from devtools.runtime.gaterun import GATES, load_gate_spec, run_gate
+from devtools.runtime.gates import is_expired
 from devtools.runtime.git import GitPort
 from devtools.runtime.humanapproval import decision_actor, require_approval
 from devtools.runtime.plan import plan_hash, validate_plan
+from devtools.runtime.qualityhistory import QualityHistory
 from devtools.runtime.redact import redact
 from devtools.runtime.scope import changed_files, check_no_relaxation, check_scope
 from devtools.runtime.service import RunService
-from devtools.runtime.staticcheck import (REQUIRED_REVIEW_CHECKS, analyze_base_report, analyze_diff_report,
-                                          mark_baseline_findings, validate_review)
-from devtools.runtime.qualityhistory import QualityHistory
-from devtools.runtime.stacks import PROFILES
 from devtools.runtime.stackdetect import detect_stacks
+from devtools.runtime.stacks import PROFILES
+from devtools.runtime.staticcheck import (
+    REQUIRED_REVIEW_CHECKS,
+    analyze_base_report,
+    analyze_diff_report,
+    mark_baseline_findings,
+    validate_review,
+)
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.units import UnitStore, units_from_plan, validate_units
 from devtools.runtime.workitem import check_stale

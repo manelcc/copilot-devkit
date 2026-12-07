@@ -20,8 +20,8 @@ AUTOMATION_MODES = ("automated", "assisted", "manual")
 CLASSIFICATIONS = ("product_defect", "flaky_test", "environment", "invalid_test")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$")
 _HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-_RISK_WORDS = re.compile(r"pago|auth|login|sesi[oó]n|permiso|dato|migra|seguridad|privacidad|offline|red\b", re.I)
-_UI_WORDS = re.compile(r"pantalla|bot[oó]n|vista|formulario|ui\b|screen|button|layout|rotaci[oó]n", re.I)
+_RISK_WORDS = re.compile(r"pago|auth|login|sesi[oó]n|permiso|dato|migra|seguridad|privacidad|offline|red\b", re.IGNORECASE)
+_UI_WORDS = re.compile(r"pantalla|bot[oó]n|vista|formulario|ui\b|screen|button|layout|rotaci[oó]n", re.IGNORECASE)
 
 
 def qa_dir(run_dir: Path) -> Path:
@@ -540,10 +540,10 @@ def pending_cases(matrix: dict[str, Any], previous: dict[str, Any] | None, build
     done: set[str] = set()
     if previous and previous.get("build_sha") == build_sha:
         cases = matrix["cases"]
-        if any(case.get("card") is True for case in cases) or matrix.get("init_plan_hash"):
-            if (previous.get("matrix_hash") != digest(matrix)
-                    or previous.get("init_plan_hash") != matrix.get("init_plan_hash")):
-                return [case["id"] for case in cases]
+        bound_plan = any(case.get("card") is True for case in cases) or matrix.get("init_plan_hash")
+        if bound_plan and (previous.get("matrix_hash") != digest(matrix)
+                           or previous.get("init_plan_hash") != matrix.get("init_plan_hash")):
+            return [case["id"] for case in cases]
         planned = {case["id"]: case for case in cases}
         for case in previous.get("cases", []):
             if not isinstance(case, dict) or case.get("status") != "passed":
@@ -574,9 +574,9 @@ def pending_cases(matrix: dict[str, Any], previous: dict[str, Any] | None, build
 
 _TRIAGE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("environment", re.compile(r"device (offline|not found)|emulator|adb: |no connected devices|simulator.*(unavailable|failed to boot)|"
-                               r"timed out waiting for device|INSTALL_FAILED", re.I)),
+                               r"timed out waiting for device|INSTALL_FAILED", re.IGNORECASE)),
     ("invalid_test", re.compile(r"no such element|selector|resource.?id.*not found|test compilation|cannot find symbol in test|"
-                                r"nosuchelement|element not found", re.I)),
+                                r"nosuchelement|element not found", re.IGNORECASE)),
 )
 
 

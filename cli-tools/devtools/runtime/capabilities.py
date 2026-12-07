@@ -4,9 +4,9 @@ import hashlib
 import json
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 from devtools.runtime.stacks import AREAS, OPTIONAL_AREAS, get_profile
 

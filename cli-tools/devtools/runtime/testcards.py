@@ -159,9 +159,8 @@ def _check_card(card: dict[str, Any], index: int, ac_ids: set[str], problems: li
             kinds = [step.get("kind") for step in expanded_steps]
         except (ValueError, KeyError, TypeError) as exc:
             problems.append(f"{where}.steps: {exc}")
-    if "assert" not in kinds and steps:
-        if "http_assert" not in kinds:
-            problems.append(f"{where}.steps: al menos una aserción")
+    if "assert" not in kinds and steps and "http_assert" not in kinds:
+        problems.append(f"{where}.steps: al menos una aserción")
     http_kinds = {"http_request", "http_assert"}
     has_http = bool(set(kinds) & http_kinds)
     if has_http:
@@ -289,9 +288,9 @@ def render_markdown(plan: dict[str, Any]) -> str:
         return ""
     policy = qa_policy(plan)
     lines = ["## 7. Plan de pruebas (resumen)", "",
-             f"QA {'obligatoria' if policy['required'] else 'diferible'}: "
+             (f"QA {'obligatoria' if policy['required'] else 'diferible'}: "
              f"{policy['full']} full, {policy['assisted']} assisted, {policy['manual']} manual. "
-             "Flujo paso a paso de cada ficha en `test-plan.md`. Los tests unitarios los cubre el gate de DEV.", "",
+             "Flujo paso a paso de cada ficha en `test-plan.md`. Los tests unitarios los cubre el gate de DEV."), "",
              "| Ficha | AC | Capa | Automatización | Dispositivo | Regresión |", "|---|---|---|---|---|---|"]
     for card in cards:
         lines.append(f"| `{card['id']}` {card['title']} | {', '.join(card['ac_refs'])} | {card['layer']} | "

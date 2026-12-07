@@ -149,12 +149,12 @@ class StepResult:
             if data.get(key) is not None and not isinstance(data[key], str):
                 problems.append(f"'{key}' debe ser una cadena")
         approval_params = data.get("approval_params")
-        if approval_params is not None:
-            if not isinstance(approval_params, dict) or not all(
-                isinstance(k, str) and isinstance(v, str) and HASH_RE.match(v)
-                for k, v in approval_params.items()
-            ):
-                problems.append("'approval_params' debe mapear acción -> 'sha256:<64 hex>'")
+        if approval_params is not None and not (
+            isinstance(approval_params, dict)
+            and all(isinstance(k, str) and isinstance(v, str) and HASH_RE.match(v)
+                    for k, v in approval_params.items())
+        ):
+            problems.append("'approval_params' debe mapear acción -> 'sha256:<64 hex>'")
         if problems:
             raise ValidationError(problems)
         return cls(

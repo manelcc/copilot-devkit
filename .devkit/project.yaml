@@ -1,0 +1,17 @@
+agent:
+  enabled: true
+lifecycle:
+  mode: runtime
+backlog:
+  provider: gitlab
+  env: dev
+  candidates: 4
+documentation:
+  source: repository
+  location: docs
+  index: DEVKIT-REFERENCE.md
+  required: true
+stack:
+  resolutions:
+    cli-tools: python
+  markers_hash: sha256:27f232bcb9cab863a21da6ac9179b41cb1be7b3ba734c65e11ff252b4f5e2cf3

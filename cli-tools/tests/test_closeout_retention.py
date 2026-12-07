@@ -7,12 +7,15 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime import retention
 from devtools.runtime.errors import ValidationError
 from devtools.runtime.git import GitPort
-from devtools.runtime.projectconfig import DocumentationSettings, ProjectSettings, load_settings
+from devtools.runtime.projectconfig import (
+    DocumentationSettings,
+    ProjectSettings,
+    load_settings,
+)
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 

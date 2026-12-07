@@ -9,14 +9,17 @@ from pathlib import Path
 import click
 
 from devtools.commands.run_cmd import _fail
-from devtools.runtime.evidence import build_evidence
 from devtools.runtime.backlog import MAX_CANDIDATES, GitLabBacklog, load_backlog_config
 from devtools.runtime.errors import DevkitRuntimeError, TransitionError, ValidationError
+from devtools.runtime.evidence import build_evidence
 from devtools.runtime.git import GitPort
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workitem import (
-    ManualWorkItemAdapter, WorkItemUnavailable, load_gitlab_config, load_provider_environment,
+    ManualWorkItemAdapter,
+    WorkItemUnavailable,
+    load_gitlab_config,
+    load_provider_environment,
 )
 
 _project_option = click.option("--project-dir", type=click.Path(file_okay=False, path_type=Path),

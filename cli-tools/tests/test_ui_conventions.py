@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 import yaml
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.conventions import check_ui_conventions, parse_ui_conventions
 from devtools.runtime.errors import ValidationError

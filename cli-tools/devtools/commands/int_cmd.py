@@ -13,10 +13,19 @@ from devtools.commands.dev_cmd import _emit, _hash_of, _run_dir, _workdir
 from devtools.commands.init_cmd import _evidence_option, _project_option
 from devtools.commands.run_cmd import _fail, runs_root
 from devtools.runtime import qa, scm_git
-from devtools.runtime.cifailure import DEFAULT_MAX_REPAIR_CYCLES, RepairJournal, classify
+from devtools.runtime.cifailure import (
+    DEFAULT_MAX_REPAIR_CYCLES,
+    RepairJournal,
+    classify,
+)
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.git import GitPort
-from devtools.runtime.github_api import GitHubCi, GitHubScm, env_provider, load_github_config
+from devtools.runtime.github_api import (
+    GitHubCi,
+    GitHubScm,
+    env_provider,
+    load_github_config,
+)
 from devtools.runtime.gitlab_api import GitLabCi, GitLabScm
 from devtools.runtime.mrtemplate import render_mr
 from devtools.runtime.scope import check_no_relaxation

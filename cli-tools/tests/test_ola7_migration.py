@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 import yaml
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.capabilities import resolve_capabilities
 from devtools.runtime.errors import ValidationError
@@ -183,16 +182,16 @@ class InMemoryProvider:
     def __init__(self) -> None:
         self.mrs: dict[str, object] = {}
 
-    def find_change_request(self, source_branch):  # noqa: ANN001
+    def find_change_request(self, source_branch):
         return self.mrs.get(source_branch)
 
-    def create_change_request(self, source_branch, target_branch, title, description, draft=True):  # noqa: ANN001
+    def create_change_request(self, source_branch, target_branch, title, description, draft=True):
         from devtools.runtime.ports import ChangeRequest
         mr = ChangeRequest("1", "u", source_branch, target_branch, draft, "opened", "a" * 40)
         self.mrs[source_branch] = mr
         return mr
 
-    def update_description(self, change_request_id, description):  # noqa: ANN001
+    def update_description(self, change_request_id, description):
         return next(iter(self.mrs.values()))
 
     def get_change_request(self, change_request_id):
@@ -209,16 +208,16 @@ class InMemoryProvider:
         self.mrs[mr.source_branch] = merged
         return merged
 
-    def remote_head(self, branch):  # noqa: ANN001
+    def remote_head(self, branch):
         return None
 
-    def pipeline_for_sha(self, branch, sha):  # noqa: ANN001
+    def pipeline_for_sha(self, branch, sha):
         return None
 
-    def failed_jobs(self, pipeline_id):  # noqa: ANN001
+    def failed_jobs(self, pipeline_id):
         return []
 
-    def retry_pipeline(self, pipeline_id):  # noqa: ANN001
+    def retry_pipeline(self, pipeline_id):
         raise NotImplementedError
 
 

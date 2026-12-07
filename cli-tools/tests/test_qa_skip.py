@@ -4,7 +4,6 @@ import json
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime import machine
 from devtools.runtime.errors import TransitionError

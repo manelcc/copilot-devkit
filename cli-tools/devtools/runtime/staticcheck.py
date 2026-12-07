@@ -10,8 +10,9 @@ import hashlib
 import re
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from devtools.runtime.findings import finding_key
 from devtools.runtime.scope import _diff_lines, changed_files
@@ -115,7 +116,7 @@ def layer_of_path(name: str) -> str | None:
 
 
 def _layer_of_import(module: str, lang: str) -> str | None:
-    if lang == "TS" and (module.startswith("@angular/") or module.startswith("rxjs")):
+    if lang == "TS" and (module.startswith(("@angular/", "rxjs"))):
         return None
     aliases = {**_LAYER_ALIASES, **(_TS_LAYER_ALIASES if lang == "TS" else {})}
     for part in re.split(r"[./]", module):
@@ -159,23 +160,23 @@ def _python_clean_code(tree: ast.Module, name: str, touched: set[int] | None, te
         length = end - node.lineno + 1
         if length > MAX_FUNCTION_LINES:
             out.append(_finding("clean_code", name, node.lineno, "CC-PY-002", "HIGH",
-                                f"función {node.name} excede {MAX_FUNCTION_LINES} líneas ({length})", "function_length"))
+                                f"función {node.name} excede {MAX_FUNCTION_LINES} líneas ({length})", "function_length", node.name, length))
         if test:
             continue
         params = [a.arg for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
                   if a.arg not in ("self", "cls")]
         if len(params) > MAX_PARAMS:
             out.append(_finding("clean_code", name, node.lineno, "CC-PY-007", "MEDIUM",
-                                f"función {node.name} tiene {len(params)} parámetros (máximo {MAX_PARAMS})", "params"))
+                                f"función {node.name} tiene {len(params)} parámetros (máximo {MAX_PARAMS})", "params", node.name, len(params)))
         depth = _python_depth(node)
         if depth > MAX_NESTING:
             out.append(_finding("clean_code", name, node.lineno, "CC-PY-095", "MEDIUM",
-                                f"función {node.name} anida {depth} niveles (máximo {MAX_NESTING})", "nesting"))
+                                f"función {node.name} anida {depth} niveles (máximo {MAX_NESTING})", "nesting", node.name, depth))
         magic = _python_magic(node)
         if magic:
             out.append(_finding("clean_code", name, node.lineno, "CC-PY-010", "MEDIUM",
                                 f"función {node.name} usa números mágicos: {', '.join(sorted(set(magic))[:5])}",
-                                "magic_numbers"))
+                                "magic_numbers", node.name, len(set(magic))))
     return out
 
 
@@ -436,7 +437,7 @@ def analyze_base_report(cwd: Path, base: str, files: list[str], source: str) -> 
         for index, name in enumerate(files):
             if not language_of(name):
                 continue
-            result = subprocess.run(["git", "show", f"{base}:{name}"], cwd=cwd, capture_output=True)
+            result = subprocess.run(["git", "show", f"{base}:{name}"], cwd=cwd, capture_output=True, check=False)
             if result.returncode:
                 continue
             snapshot = Path(temporary) / f"{index}{Path(name).suffix}"

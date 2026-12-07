@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import os
 import platform
 import re
@@ -9,25 +9,43 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 from types import SimpleNamespace
+from typing import Any
 
 import click
 import yaml
 
 from devtools.commands.dev_cmd import _emit, _run_dir, _run_service, _workdir
-from devtools.commands.init_cmd import _evidence_option, _flows, _plan_revision, _project_option
+from devtools.commands.init_cmd import (
+    _evidence_option,
+    _flows,
+    _plan_revision,
+    _project_option,
+)
 from devtools.commands.run_cmd import _fail, runs_root
-from devtools.runtime import cardexec, catalog, gates, journey as journeys, manualevidence, multirepo, qa, testcards
-from devtools.runtime.baseline import _resolve_executable, parse_commands, scrubbed_environment
+from devtools.runtime import (
+    cardexec,
+    catalog,
+    gates,
+    manualevidence,
+    multirepo,
+    qa,
+    testcards,
+)
+from devtools.runtime import journey as journeys
+from devtools.runtime.baseline import (
+    _resolve_executable,
+    parse_commands,
+    scrubbed_environment,
+)
 from devtools.runtime.devicerunner import runner_for
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.models import RunState
 from devtools.runtime.plan import plan_hash
 from devtools.runtime.redact import redact
 from devtools.runtime.store import FileStateStore
-from devtools.runtime.workspace import diff_hash
 from devtools.runtime.units import UnitStore
+from devtools.runtime.workspace import diff_hash
 
 SUITE_RELATIVE = Path("qa") / "regression" / "index.json"
 PROMOTE_ACTION = "promote_regression"

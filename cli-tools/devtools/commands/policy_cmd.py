@@ -18,7 +18,7 @@ def _read_rules_text(project_dir: Path, base_ref: str | None) -> str:
     """Las reglas deben leerse de la rama base para que el agente no pueda editarlas (03 §2.3b)."""
     if base_ref:
         spec = f"{base_ref}:{RULES_RELATIVE_PATH.as_posix()}"
-        done = subprocess.run(["git", "show", spec], cwd=project_dir, capture_output=True, text=True)
+        done = subprocess.run(["git", "show", spec], cwd=project_dir, capture_output=True, text=True, check=False)
         return done.stdout if done.returncode == 0 else ""
     path = project_dir / RULES_RELATIVE_PATH
     return path.read_text(encoding="utf-8") if path.exists() else ""

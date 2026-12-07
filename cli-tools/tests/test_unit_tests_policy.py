@@ -7,13 +7,16 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime import machine, unitpolicy
 from devtools.runtime.errors import PolicyViolation, TransitionError, ValidationError
 from devtools.runtime.git import GitPort
 from devtools.runtime.models import Evidence
-from devtools.runtime.projectconfig import ProjectSettings, UnitTestsSettings, load_settings
+from devtools.runtime.projectconfig import (
+    ProjectSettings,
+    UnitTestsSettings,
+    load_settings,
+)
 from devtools.runtime.service import RunService
 from devtools.runtime.store import FileStateStore
 

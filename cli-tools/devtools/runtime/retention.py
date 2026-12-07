@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import logging
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .errors import DevkitRuntimeError
 from .models import TERMINAL_RUN_STATUSES
 from .store import FileStateStore
+
+logger = logging.getLogger(__name__)
 
 
 def _parse(ts: str) -> datetime:
@@ -25,7 +29,8 @@ def prune_candidates(store: FileStateStore, older_than_days: int, now: datetime 
         try:
             state = store.load(run_id)
             updated = _parse(state.updated_at)
-        except Exception:  # noqa: BLE001 - un run ilegible no se borra automáticamente
+        except (DevkitRuntimeError, OSError, ValueError, TypeError, KeyError) as exc:
+            logger.warning("Se omite el run ilegible %s durante la retención: %s", run_id, exc)
             continue
         if updated.tzinfo is None:
             updated = updated.replace(tzinfo=timezone.utc)

@@ -80,7 +80,7 @@ def env_provider(project_dir: Path, env: str) -> str:
 class _NoAuthOnRedirect(urllib.request.HTTPRedirectHandler):
     """Los logs de Actions redirigen a almacenamiento externo: no se reenvía el token a otro host."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and urllib.parse.urlparse(newurl).hostname != urllib.parse.urlparse(req.full_url).hostname:
             new.headers.pop("Authorization", None)
@@ -92,7 +92,7 @@ def urllib_http(method: str, url: str, headers: dict[str, str], body: dict[str, 
     request = urllib.request.Request(url, data=data, headers={**headers, "Content-Type": "application/json"},
                                      method=method)
     try:
-        with urllib.request.build_opener(_NoAuthOnRedirect).open(request, timeout=20) as response:  # noqa: S310
+        with urllib.request.build_opener(_NoAuthOnRedirect).open(request, timeout=20) as response:
             raw = response.read(2_000_000)
             try:
                 return response.status, json.loads(raw)

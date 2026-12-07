@@ -18,28 +18,28 @@ Producir un `ProjectContext` fiable, una US resuelta de forma inequívoca, un ba
 | WORK_ITEM | A.1 | `work-item.json` (AC parseados) | US inequívoca y accesible; ambigüedades registradas |
 | BASELINE | (nuevo) | `baseline-report.json` | Build/tests configurados ejecutados; fallos previos clasificados |
 | CONTEXT | A.1.1 | `project-context.json`, mapa de módulos | Expertos de stack consultados; fuentes y presupuesto de contexto registrados |
-| PLAN | A.1.2, A.1.3, A.1.4 | Plan JSON y Markdown, `PLAN DE IMPLEMENTACIÓN MANUAL.md`, `test-plan.md` | Matriz AC→cambio→test completa; tutorial para junior/middle con acciones pequeñas, ubicación, código y explicación, patrón y comprobaciones; fichas QA de integración/E2E declaran modalidad, entorno, oráculos y evidencias; aprobación según riesgo |
-| READY | — | Checkpoint `INIT.READY` | Gates en PASS, plan aprobado y tres documentos verificables presentados en el chat antes de solicitar el paso a DEV; ver `07` §2 |
+| PLAN | A.1.2, A.1.3, A.1.4 | Plan JSON y Markdown, `test-plan.md` y guía manual si hay tutorial | Matriz AC→cambio→test completa; tutorial completo si se incluye; fichas QA trazables y aprobación según riesgo |
+| READY | — | Checkpoint `INIT.READY` | Gates en PASS, plan aprobado y documentos aplicables verificados y presentados antes de solicitar DEV; ver `07` §2 |
 
 ### 2.1 Entrega de los documentos y autorización de DEV
 
 1. `devtools plan render --plan <plan.json> --work-item <work-item.json> --output <ruta-del-plan.md> --json`
-   genera tres documentos en el directorio de salida. Devuelve su `plan_hash`, las rutas absolutas
-   en `documents` (`manual_guide`, `implementation_plan`, `test_plan`), una sección
-   `chat_markdown` lista para mostrar y cualquier `warnings`. Las tres rutas deben ser distintas
-   entre sí y de las entradas. Renderiza cada revisión en un
-   directorio diferente: la guía y el plan de pruebas tienen nombres fijos y se sobrescriben.
-2. `devtools plan render` con los mismos argumentos y `--check --json` verifica los tres archivos
+   genera siempre el plan de implementación y el plan de pruebas. Si el plan incluye un tutorial
+   completo, genera también la guía manual; sin tutorial solo se admite `auto`. Devuelve su
+   `plan_hash`, las rutas absolutas en `documents`, `chat_markdown` y `warnings`. Las rutas de
+   salida deben ser distintas entre sí y de las entradas. Usa un directorio diferente por revisión.
+2. `devtools plan render` con los mismos argumentos y `--check --json` verifica los archivos devueltos
    sin modificarlos; falla si alguno falta o difiere del plan, work item y catálogo actuales.
    El `plan_hash` debe coincidir con la aprobación del plan. Para reanudar, el checkpoint
-   `INIT.PLAN` registra en `StepResult.artifacts`, en orden, los dos JSON de entrada y las tres
+   `INIT.PLAN` registra en `StepResult.artifacts`, en orden, los dos JSON de entrada y las
    rutas de `documents`. `devtools run status <run> --json` permite recuperarlas.
 3. Antes de aprobar el plan y **de nuevo inmediatamente antes de pedir autorización para DEV**,
-   el orquestador presenta en el chat los enlaces clicables de la guía manual, el plan de
-   implementación y el plan de pruebas. Los avisos también se comunican. Si falta o no coincide
+   el orquestador presenta en el chat los enlaces verificados de la guía, si existe, el plan de
+   implementación y el plan de pruebas, en ese orden. Los avisos también se comunican. Si falta o no coincide
    un archivo, no se inventa el enlace ni se solicita la transición. Se conservan las versiones
    existentes y una modificación del plan exige nueva revisión y aprobación.
-4. Después de los enlaces se pregunta por la autorización y el modo de DEV (`manual`/`auto`).
+4. Después de los enlaces se pregunta por la autorización y el modo de DEV. Solo se ofrece
+   `manual` si la revisión aprobada incluye una guía completa y verificada; en otro caso solo `auto`.
    Solo ante una respuesta explícita se registra el modo y la aprobación `area_transition`.
    `--check` valida los archivos, pero no puede demostrar por sí solo que el agente los mostró en
    el chat: esa presentación es una regla conversacional del orquestador.
@@ -50,7 +50,7 @@ detalladas ni evidencia de ejecución; no se modifica la política de QA.
 
 ### 2.2 Entorno de la guía manual
 
-El especialista de INIT registra en `tutorial_overview.environments` los módulos iOS afectados,
+Si el plan incluye una guía, el especialista de INIT registra en `tutorial_overview.environments` los módulos iOS afectados,
 sus perfiles detectados y el IDE. La elección predeterminada es Xcode; una preferencia expresa por
 otro IDE se conserva en el plan y prevalece para ese módulo. La guía describe la creación y
 comprobación de archivos desde el IDE elegido, sin pedir como acciones de Xcode la edición manual de

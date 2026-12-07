@@ -13,6 +13,15 @@ _REPO_ROOT = Path(__file__).parents[3]
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
 
 
+def _parse_basic_frontmatter(raw: str) -> dict[str, str]:
+    data = {}
+    for line in raw.splitlines():
+        if ":" in line and not line.startswith(" "):
+            key, _, value = line.partition(":")
+            data[key.strip()] = value.strip()
+    return data
+
+
 def _parse_frontmatter(text: str) -> tuple[dict[str, Any], list[str]]:
     """Return (parsed dict, warnings). Gracefully handles missing or invalid frontmatter."""
     warnings: list[str] = []
@@ -23,17 +32,14 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, Any], list[str]]:
     raw = match.group(1)
     try:
         import yaml  # optional; only available if installed
-        data: dict[str, Any] = yaml.safe_load(raw) or {}
     except ImportError:
-        # Minimal key: value parser when PyYAML is not available
-        data = {}
-        for line in raw.splitlines():
-            if ":" in line and not line.startswith(" "):
-                k, _, v = line.partition(":")
-                data[k.strip()] = v.strip()
-    except Exception as exc:
-        warnings.append(f"frontmatter inválido: {exc}")
-        data = {}
+        data = _parse_basic_frontmatter(raw)
+    else:
+        try:
+            data = yaml.safe_load(raw) or {}
+        except yaml.YAMLError as exc:
+            warnings.append(f"frontmatter inválido: {exc}")
+            data = {}
     return data, warnings
 
 
@@ -75,7 +81,7 @@ def _scan_skills(
             fm, warns = _parse_frontmatter(text)
             for w in warns:
                 warnings.append(f"skills/{rel}/SKILL.md: {w}")
-        except Exception as exc:
+        except (OSError, UnicodeError) as exc:
             warnings.append(f"skills/{rel}/SKILL.md: error de lectura — {exc}")
             fm, text = {}, ""
         desc = str(fm.get("description") or "").strip().replace("\n", " ")
@@ -109,7 +115,7 @@ def _scan_agents(
             fm, warns = _parse_frontmatter(text)
             for w in warns:
                 warnings.append(f"agents/{rel}: {w}")
-        except Exception as exc:
+        except (OSError, UnicodeError) as exc:
             warnings.append(f"agents/{rel}: error de lectura — {exc}")
             fm, text = {}, ""
         desc = str(fm.get("description") or "").strip().replace("\n", " ")
@@ -143,7 +149,7 @@ def _scan_instructions(
             fm, warns = _parse_frontmatter(text)
             for w in warns:
                 warnings.append(f"instructions/{instr_md.name}: {w}")
-        except Exception as exc:
+        except (OSError, UnicodeError) as exc:
             warnings.append(f"instructions/{instr_md.name}: error de lectura — {exc}")
             fm, text = {}, ""
         desc = str(fm.get("description") or f"Instrucciones para {after_devkit}").strip()

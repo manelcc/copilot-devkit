@@ -9,7 +9,13 @@ from typing import Any
 
 import yaml
 
-from devtools.runtime.baseline import BaselineCommand, _resolve_executable, _run_one, parse_commands, scrubbed_environment
+from devtools.runtime.baseline import (
+    BaselineCommand,
+    _resolve_executable,
+    _run_one,
+    parse_commands,
+    scrubbed_environment,
+)
 from devtools.runtime.errors import ValidationError
 
 SCHEMA_VERSION = 1

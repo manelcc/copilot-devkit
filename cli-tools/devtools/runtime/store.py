@@ -116,9 +116,8 @@ class FileStateStore:
         directory = self._dir(run_id)
         if not directory.exists():
             raise NotFound(f"no existe el run {run_id!r}")
-        handle = open(directory / ".lock", "a+")
-        deadline = time.monotonic() + wait_seconds
-        try:
+        with open(directory / ".lock", "a+") as handle:
+            deadline = time.monotonic() + wait_seconds
             while True:
                 try:
                     _try_lock(handle)
@@ -135,8 +134,6 @@ class FileStateStore:
                 yield
             finally:
                 _unlock(handle)
-        finally:
-            handle.close()
 
 
 def _try_lock(handle: Any) -> None:

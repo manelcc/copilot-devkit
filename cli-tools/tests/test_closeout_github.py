@@ -5,9 +5,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from devtools.runtime.errors import ValidationError
-from devtools.runtime.github_api import (GitHubCi, GitHubConfig, GitHubScm, env_provider, load_github_config)
+from devtools.runtime.github_api import (
+    GitHubCi,
+    GitHubConfig,
+    GitHubScm,
+    env_provider,
+    load_github_config,
+)
 from devtools.runtime.gitlab_api import RateLimited
 from devtools.runtime.ports import contract_problems
 from devtools.runtime.workitem import WorkItemUnavailable

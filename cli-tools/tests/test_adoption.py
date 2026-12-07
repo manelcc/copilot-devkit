@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-
 from devtools.runtime import machine
 from devtools.runtime.errors import PolicyViolation, TransitionError, ValidationError
 from devtools.runtime.projectconfig import ProjectSettings

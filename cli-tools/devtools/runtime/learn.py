@@ -33,8 +33,8 @@ REQUIRED_SKILL_HEADINGS = tuple(f"## {s}" for s in (
 # Pistas por ruta: orientan al agente, no sustituyen su criterio al redactar los candidatos.
 _SIGNAL_HINTS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("dependency", re.compile(r"(build\.gradle(\.kts)?|libs\.versions\.toml|Package\.swift|Podfile|requirements.*\.txt|pyproject\.toml)$")),
-    ("contract", re.compile(r"(openapi|swagger|\.proto$|schema.*\.json$|/api/|Api\.(kt|swift|java)$)", re.I)),
-    ("migration", re.compile(r"(migration|/db/|\.sql$)", re.I)),
+    ("contract", re.compile(r"(openapi|swagger|\.proto$|schema.*\.json$|/api/|Api\.(kt|swift|java)$)", re.IGNORECASE)),
+    ("migration", re.compile(r"(migration|/db/|\.sql$)", re.IGNORECASE)),
     ("config", re.compile(r"(\.ya?ml$|\.properties$|\.plist$|BuildConfig|Config\.(kt|swift|py)$)")),
     ("ci", re.compile(r"(\.gitlab-ci|\.github/workflows|azure-pipelines)")),
     ("docs_touched", re.compile(r"(^docs/|\.md$)")),

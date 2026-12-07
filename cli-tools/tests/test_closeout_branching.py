@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime.branching import feature_branch_name
 from devtools.runtime.errors import ValidationError
@@ -154,7 +153,7 @@ def test_failed_run_start_rolls_branch_back(repo: Path) -> None:
 
 
 def test_config_init_dry_run_then_write_and_no_overwrite(tmp_path: Path) -> None:
-    run = lambda *a: CliRunner().invoke(main, ["config", "init", "--project-dir", str(tmp_path), *a])  # noqa: E731
+    run = lambda *a: CliRunner().invoke(main, ["config", "init", "--project-dir", str(tmp_path), *a])
     assert run().exit_code == 0 and not (tmp_path / ".devkit" / "project.yaml").exists()
     assert run("--write").exit_code == 0
     assert "mode: runtime" in (tmp_path / ".devkit" / "project.yaml").read_text()

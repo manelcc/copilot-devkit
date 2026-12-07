@@ -4,7 +4,6 @@ import json
 from datetime import datetime, timezone
 
 from click.testing import CliRunner
-
 from devtools.cli import main
 from devtools.runtime import gates, machine
 from devtools.runtime.models import Evidence, RunState, StepResult

@@ -3,12 +3,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import json
 from pathlib import Path
 from urllib.error import URLError
 
 import pytest
-
 from devtools.runtime import cardexec, qa
 from devtools.runtime.devicerunner import AndroidRunner
 from devtools.runtime.errors import PolicyViolation

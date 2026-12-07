@@ -5,10 +5,11 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
-from devtools.runtime.ports import CiJob, ChangeRequest, Pipeline
+from devtools.runtime.ports import ChangeRequest, CiJob, Pipeline
 from devtools.runtime.redact import redact
 from devtools.runtime.workitem import GitLabConfig, WorkItemUnavailable
 
@@ -30,7 +31,7 @@ def urllib_http(method: str, url: str, headers: dict[str, str], body: dict[str, 
     request = urllib.request.Request(url, data=data, headers={**headers, "Content-Type": "application/json"},
                                      method=method)
     try:
-        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310 - esquema validado
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             raw = response.read(MAX_RESPONSE_BYTES)
             try:
                 return response.status, json.loads(raw)
@@ -162,7 +163,7 @@ class GitLabScm(_Client):
         return str((body.get("commit") or {}).get("id") or "") or None
 
     def protection(self, branch: str) -> dict[str, Any]:
-        status, body = self.call("GET", f"/protected_branches/{urllib.parse.quote(branch, safe='')}")
+        status, _body = self.call("GET", f"/protected_branches/{urllib.parse.quote(branch, safe='')}")
         return {"protected": status == 200, "known": status in (200, 404)}
 
 

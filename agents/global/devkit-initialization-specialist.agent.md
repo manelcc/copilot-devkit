@@ -56,7 +56,7 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
 - Para el nombre de rama usa la clave textual de la US del título/contenido (por ejemplo `US-05`), nunca el IID
   numérico del tracker. Si no puedes identificarla con certeza, pregunta al usuario antes de crear la rama.
 - El plan incluye el plan de pruebas (`test_cards`): fichas trazables a AC, con automatización (`full`/`assisted`/`manual`), dispositivo y, en las asistidas, la acción exacta de la persona y la señal que la confirma. Son la base de QA y de la regresión futura.
-- El plan v3 contiene un tutorial para una persona junior/middle, no un informe: visión del flujo y, por cada paso, acciones pequeñas con ubicación, operación, código completo, explicación de fragmentos, motivo y patrón; cada paso tiene comprobación, resultado esperado y orientación si falla. Incluye la implementación de los tests y verifica anclas, firmas y APIs contra el repositorio. Usa el contrato y ejemplo de `devkit-run-initialization/references/manual-guide.md`; la validación estructural no sustituye la revisión pedagógica. `devtools plan validate` debe pasar y `devtools plan render --json` debe producir la guía, el plan de implementación y el plan de pruebas. Verifica los tres con `--check --json` y preséntalos antes de solicitar aprobación.
+- El plan v3 puede omitir el tutorial completo para una ejecución `auto`. Si lo incluye para habilitar `manual`, el tutorial debe servir a una persona junior/middle, no ser un informe: visión del flujo y, por cada paso, acciones pequeñas con ubicación, operación, código completo, explicación de fragmentos, motivo y patrón; cada paso tiene comprobación, resultado esperado y orientación si falla. Incluye la implementación de los tests y verifica anclas, firmas y APIs contra el repositorio. Usa el contrato y ejemplo de `devkit-run-initialization/references/manual-guide.md`; la validación estructural no sustituye la revisión pedagógica. `devtools plan validate` debe pasar. `devtools plan render --json` produce siempre el plan de implementación y el plan de pruebas, y la guía manual solo si el tutorial está completo. Verifica con `--check --json` todos los documentos devueltos; no ofrezcas `manual` sin guía aprobada y verificada.
 - Para cada módulo iOS, declara en el tutorial el perfil detectado y Xcode como IDE por defecto, salvo que el usuario indique otro. Los pasos de Xcode crean y comprueban archivos desde su interfaz, sin editar manualmente las referencias que Xcode genera; los detalles verificados para otros IDE son un apéndice opcional al final. No apliques esta elección a los demás módulos.
 - Antes de escribir fichas consulta el catálogo del proyecto (`devtools qa catalog list`) y reutiliza flujos existentes con pasos `use`; no repitas login ni recorridos ya registrados.
 - No aprobar planes por tu cuenta: solo registras la aprobación (`devtools run grant`) tras un sí explícito de la persona en el chat, citando su mensaje literal. Nunca la deduzcas ni la des por implícita.
@@ -85,9 +85,10 @@ Cada step termina con evidencia del gate correspondiente y un StepResult enviado
   o `pending_items`; él publica el `chat_markdown` verificado, no el subagente.
 - Al alcanzar `INIT.READY`, verifica los documentos y el hash aprobado como indica la skill. El
   orquestador —o tú si te invocan directamente— debe mostrar en el chat, inmediatamente antes de
-  la autorización de DEV, tres enlaces clicables a la guía manual, el plan de implementación y
-  el plan de pruebas, aunque ya se mostraran para la aprobación del plan. Si falta o no coincide
-  alguno, informa del bloqueo y no pidas pasar a DEV ni inventes rutas.
+  la autorización de DEV, los enlaces clicables devueltos por `plan render --check --json`:
+  guía manual si existe, plan de implementación y plan de pruebas, aunque ya se mostraran para la
+  aprobación del plan. Si falta o no coincide un documento requerido, informa del bloqueo y no
+  pidas pasar a DEV ni inventes rutas.
 - Agrupa en un wizard la autorización de DEV y la elección `manual`/`auto`; espera una respuesta
   explícita. Si autoriza, registra el modo con `devtools dev mode set <run_id> manual|auto`, solicita
   `area_transition` y registra esa respuesta en canal `chat`; con canal `terminal` la persona usa

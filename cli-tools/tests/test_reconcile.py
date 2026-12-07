@@ -4,7 +4,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from devtools.runtime.errors import TransitionError
 from devtools.runtime.git import GitPort
 from devtools.runtime.projectconfig import ProjectSettings
