@@ -1434,6 +1434,57 @@ def test_cli_plan_validate_render_and_approval_flow(repo: Path) -> None:
     assert len(store.load(state.run_id).approvals) == 1
 
 
+def test_approval_and_development_gate_freeze_expanded_card_flows(repo: Path) -> None:
+    plan_data = good_plan()
+    plan_data["test_cards"] = [{
+        "id": "TC-LOGIN", "title": "Login", "ac_refs": ["AC-1"], "layer": "e2e",
+        "automation": "full", "device": "emulator",
+        "steps": [{"kind": "use", "flow": "login"}],
+    }]
+    plan_file, item_file = repo / "plan.json", repo / "wi.json"
+    plan_file.write_text(json.dumps(plan_data))
+    item_file.write_text(json.dumps(work_item()))
+    flow_dir = repo / ".devkit/testcards/flows"
+    flow_dir.mkdir(parents=True)
+    flow_file = flow_dir / "login.json"
+    flow = {"id": "login", "title": "Login", "params": [], "steps": [
+        {"kind": "action", "do": "launch"},
+        {"kind": "assert", "check": "logcat_contains", "expect": "login_ok"},
+    ]}
+    flow_file.write_text(json.dumps(flow))
+    args = ["--project-dir", str(repo), "--plan", str(plan_file), "--work-item", str(item_file)]
+    rendered = run_cli("plan", "render", *args, "--output", str(repo / "docs/plan.md"), "--json")
+    assert rendered.exit_code == 0, rendered.output
+    expected = json.loads(rendered.output)["plan_hash"]
+    validated = run_cli("plan", "validate", *args, "--evidence")
+    assert validated.exit_code == 0 and json.loads(validated.output)["inputs_hash"] == expected
+    params = run_cli("plan", "approval-params", "--project-dir", str(repo), "--plan", str(plan_file))
+    assert params.exit_code == 0 and json.loads(params.output)["plan_approval"] == expected
+    assert expected != plan_hash(plan_data)
+
+    store = FileStateStore(repo / ".devkit/runs")
+    service = RunService(store)
+    state = service.start("12", "feature/us-12-login", ProjectSettings())
+    stored = store.load(state.run_id)
+    stored.current_state = "INIT.PLAN"
+    store.save(stored, stored.version)
+    requested = run_cli("plan", "request-approval", *args, state.run_id)
+    assert requested.exit_code == 0, requested.output
+    approval = service.list_approvals(state.run_id)[0]
+    assert approval["params_hash"] == expected
+    service.decide_approval(state.run_id, approval["id"], True, {"user": "tester", "interactive": True})
+    initialized = run_cli("unit", "init", state.run_id, "--project-dir", str(repo), "--plan", str(plan_file))
+    assert initialized.exit_code == 0, initialized.output
+    current_args = ["gate", "plan-current", state.run_id, "--project-dir", str(repo),
+                    "--plan", str(plan_file), "--evidence"]
+    current = run_cli(*current_args)
+    assert current.exit_code == 0, current.output
+
+    flow["steps"][1]["expect"] = "other_result"
+    flow_file.write_text(json.dumps(flow))
+    assert run_cli(*current_args).exit_code != 0
+
+
 @pytest.mark.parametrize("mode", ["manual", "auto"])
 def test_init_review_documents_survive_approval_and_remain_accessible_at_ready(repo: Path, mode: str) -> None:
     plan_file, item_file = repo / "plan.json", repo / "wi.json"

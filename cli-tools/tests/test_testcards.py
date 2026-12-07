@@ -20,6 +20,23 @@ def card(**over):
     return base
 
 
+def http_card(**over):
+    base = {
+        "id": "TC-HTTP-1", "title": "HTTP contrato", "ac_refs": ["AC-1"], "layer": "integration",
+        "automation": "full", "device": "none", "steps": [
+            {"kind": "http_request", "method": "POST", "path": "/v1/score",
+             "headers": {"Authorization": "env:QA_TOKEN"}, "json": {"sample": "synthetic"}},
+            {"kind": "http_assert", "check": "status", "expect": 200},
+            {"kind": "http_assert", "check": "json_equals", "path": "result", "expect": 0},
+            {"kind": "http_assert", "check": "json_equals", "path": "enabled", "expect": False},
+            {"kind": "http_assert", "check": "json_equals", "path": "nullable", "expect": None},
+            {"kind": "http_assert", "check": "json_absent", "path": "optional"},
+        ],
+    }
+    base.update(over)
+    return base
+
+
 NFC_STEP = {"kind": "user_action", "instruction": "Acerca la tarjeta NFC", "timeout_s": 60,
             "signal": {"source": "logcat", "pattern": "NfcTagDiscovered"}}
 
@@ -59,6 +76,28 @@ def test_user_action_needs_timeout_and_signal():
     bad = {"kind": "user_action", "instruction": "Pulsa", "timeout_s": 0}
     problems = testcards.validate_cards([card(automation="assisted", steps=card()["steps"] + [bad])], AC)
     assert any("timeout_s" in p for p in problems) and any("signal" in p for p in problems)
+
+
+def test_http_backend_card_allows_none_device_and_distinguishes_json_values():
+    assert testcards.validate_cards([http_card()], AC) == []
+
+
+def test_http_cards_reject_device_steps_bad_paths_and_missing_assertion():
+    mixed = http_card(steps=http_card()["steps"] + [{"kind": "action", "do": "launch"}])
+    bad_path = http_card(steps=[{**http_card()["steps"][0], "path": "//outside.example/x"},
+                                http_card()["steps"][1]])
+    no_oracle = http_card(steps=[http_card()["steps"][0]])
+    assert any("no pueden mezclar" in item for item in testcards.validate_cards([mixed], AC))
+    assert any("ruta HTTP" in item for item in testcards.validate_cards([bad_path], AC))
+    assert any("aserción" in item for item in testcards.validate_cards([no_oracle], AC))
+    assert any("hmac-sha256-v1" in item for item in testcards.validate_cards([
+        http_card(steps=[{**http_card()["steps"][0], "auth": {"scheme": "invented"}}])
+    ], AC))
+
+
+def test_e2e_device_none_remains_rejected_for_non_http_cards():
+    assert any("fichas E2E requieren" in item for item in testcards.validate_cards(
+        [card(device="none")], AC))
 
 
 def test_policy_requires_qa_for_automated_and_human_cards():

@@ -10,11 +10,17 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
 import yaml
 
 from devtools.runtime.errors import ValidationError
 from devtools.runtime.git import GitPort
+from devtools.runtime.gradle_wrapper import (
+    GradleWrapperError,
+    literal_jvm_options,
+    offline_cache,
+)
 from devtools.runtime.redact import redact
 
 SCHEMA_VERSION = 1
@@ -101,16 +107,83 @@ def _tail(text: str) -> str:
     return redact(text[-OUTPUT_TAIL_CHARS:])[0]
 
 
-def _run_one(command: BaselineCommand, project_dir: Path, env: dict[str, str]) -> dict[str, Any]:
-    executable = _resolve_executable(command.argv[0], project_dir, env)
-    started = time.monotonic()
-    base = {"id": command.id, "argv": list(command.argv)}
-    if executable is None:
-        return {**base, "outcome": "not_runnable", "exit_code": None, "duration_s": 0.0,
-                "output_tail": f"ejecutable no encontrado: {command.argv[0]}"}
+def _resolve_in_working_dir(argv0: str, project_dir: Path, env: dict[str, str]) -> str | None:
+    project_dir = Path(project_dir).resolve()
+    if "/" in argv0:
+        return _resolve_executable(argv0, project_dir, env)
+    paths = env.get("PATH", os.defpath).split(os.pathsep)
+    search_path = os.pathsep.join(
+        entry if os.path.isabs(entry) else str(project_dir / entry) for entry in paths
+    )
+    return shutil.which(argv0, path=search_path)
+
+
+def _gradle_java_argv(
+    command: BaselineCommand, project_dir: Path, env: dict[str, str], *, gradle_offline: bool = False,
+) -> tuple[list[str] | None, str | None, dict[str, Any] | None]:
+    script = _resolve_in_working_dir(command.argv[0], project_dir, env)
+    if script is None:
+        return None, f"ejecutable no encontrado: {command.argv[0]}", None
+    jar = Path(script).resolve().parent / "gradle" / "wrapper" / "gradle-wrapper.jar"
+    if not jar.is_file() or not os.access(jar, os.R_OK):
+        return None, f"gradle-wrapper.jar no encontrado o no legible: {jar}", None
     try:
-        done = subprocess.run([executable, *command.argv[1:]], cwd=project_dir, env=env, capture_output=True,
-                              text=True, timeout=command.timeout, stdin=subprocess.DEVNULL, errors="replace")
+        with ZipFile(jar) as archive:
+            archive.getinfo("org/gradle/wrapper/GradleWrapperMain.class")
+    except (OSError, BadZipFile, KeyError, UnicodeError):
+        return None, f"gradle-wrapper.jar inválido o sin GradleWrapperMain: {jar}", None
+    try:
+        options = literal_jvm_options(Path(script))
+    except GradleWrapperError as exc:
+        return None, str(exc), None
+    home = env.get("JAVA_HOME")
+    java = str(Path(home) / "bin" / "java") if home else "java"
+    executable = _resolve_in_working_dir(java, project_dir, env)
+    if executable is None:
+        label = "JAVA_HOME/bin/java" if home else "java"
+        return None, f"ejecutable no encontrado: {label} ({java})", None
+    try:
+        with Path(executable).open("rb") as binary:
+            if binary.read(2) == b"#!":
+                return None, f"el ejecutable java no puede ser un script: {executable}", None
+    except OSError:
+        return None, f"no se pudo leer el ejecutable java: {executable}", None
+    cache = None
+    if gradle_offline:
+        cache, problem = offline_cache(jar, executable, project_dir, env, options, command.argv[1:])
+        if problem:
+            return None, problem, cache
+    offline = ["--offline"] if gradle_offline else []
+    argv = [executable, *options, f"-Dorg.gradle.appname={Path(command.argv[0]).name}", "-classpath", str(jar),
+            "org.gradle.wrapper.GradleWrapperMain", *offline, *command.argv[1:]]
+    return argv, None, cache
+
+
+def _run_one(command: BaselineCommand, project_dir: Path, env: dict[str, str], *,
+             gradle_java_wrapper: bool = False, gradle_offline: bool = False) -> dict[str, Any]:
+    if gradle_offline and not gradle_java_wrapper:
+        raise ValidationError(["--gradle-offline requiere --gradle-java-wrapper"])
+    base = {"id": command.id, "argv": list(command.argv)}
+    use_wrapper = gradle_java_wrapper and Path(command.argv[0]).name == "gradlew"
+    cache = None
+    if use_wrapper:
+        argv, problem, cache = _gradle_java_argv(command, project_dir, env, gradle_offline=gradle_offline)
+    else:
+        executable = _resolve_executable(command.argv[0], project_dir, env)
+        argv = [executable, *command.argv[1:]] if executable is not None else None
+        problem = None if executable is not None else f"ejecutable no encontrado: {command.argv[0]}"
+    started = time.monotonic()
+    if gradle_java_wrapper:
+        base["execution"] = {"mode": "gradle_java_wrapper" if use_wrapper else "direct", "argv": argv}
+        if gradle_offline and use_wrapper:
+            base["execution"]["offline_preflight"] = cache or {"status": "not_checked"}
+    if argv is None:
+        return {**base, "outcome": "not_runnable", "exit_code": None, "duration_s": 0.0,
+                "output_tail": problem}
+    try:
+        done = subprocess.run(argv, cwd=project_dir, env=env, capture_output=True,
+                              text=True, timeout=command.timeout, stdin=subprocess.DEVNULL, errors="replace",
+                              check=False)
     except subprocess.TimeoutExpired as exc:
         partial = (exc.stdout or b"") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         text = partial.decode(errors="replace") if isinstance(partial, bytes) else partial
@@ -124,17 +197,21 @@ def _run_one(command: BaselineCommand, project_dir: Path, env: dict[str, str]) -
 
 
 def run_baseline(project_dir: Path, commands: list[BaselineCommand], environ: dict[str, str] | None = None,
-                 git: GitPort | None = None) -> dict[str, Any]:
+                 git: GitPort | None = None, *, gradle_java_wrapper: bool = False,
+                 gradle_offline: bool = False) -> dict[str, Any]:
     """Ejecuta los comandos sobre el estado actual. Los fallos aquí son preexistentes: no se atribuyen al cambio."""
+    if gradle_offline and not gradle_java_wrapper:
+        raise ValidationError(["--gradle-offline requiere --gradle-java-wrapper"])
     root = project_dir.resolve()
     git = git or GitPort(root)
     env = scrubbed_environment(dict(os.environ if environ is None else environ))
     started = datetime.now(timezone.utc)
     dirty = git.is_dirty() if git.available() else None
-    results = [_run_one(c, root, env) for c in commands]
+    results = [_run_one(c, root, env, gradle_java_wrapper=gradle_java_wrapper, gradle_offline=gradle_offline)
+               for c in commands]
     unusable = [r["id"] for r in results if r["outcome"] in ("not_runnable", "timeout")]
     preexisting = [r["id"] for r in results if r["outcome"] == "failed"]
-    return {
+    report = {
         "schema_version": SCHEMA_VERSION,
         "head_sha": git.head() if git.available() else None,
         "dirty": dirty,
@@ -146,6 +223,11 @@ def run_baseline(project_dir: Path, commands: list[BaselineCommand], environ: di
         "unusable": unusable,
         "status": "unusable" if unusable else ("red" if preexisting else "green" if commands else "not_configured"),
     }
+    if gradle_java_wrapper:
+        report["gradle_java_wrapper_requested"] = True
+    if gradle_offline:
+        report["gradle_offline_requested"] = True
+    return report
 
 
 def baseline_hash(report: dict[str, Any]) -> str:

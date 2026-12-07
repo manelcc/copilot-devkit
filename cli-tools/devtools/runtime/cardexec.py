@@ -5,7 +5,9 @@ Cada ficha produce un caso compatible con `qa.validate_report`, con la evidencia
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -14,11 +16,18 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
+from devtools.runtime.plan import plan_hash
+from devtools.runtime.redact import redact
 
 DEFAULT_POLL_S = 2.0
 DEFAULT_TRACE_S = 15
+MAX_HTTP_RESPONSE_BYTES = 1_000_000
+SENSITIVE_JSON_KEY = re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)")
 Notify = Callable[[str, int], None]
 
 
@@ -26,6 +35,11 @@ class _StepFailure(Exception):
     def __init__(self, message: str, classification: str = "product_defect") -> None:
         super().__init__(message)
         self.classification = classification
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
 
 
 class CardExecutor:
@@ -49,6 +63,7 @@ class CardExecutor:
         started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         mode = {"full": "automated", "assisted": "assisted", "manual": "manual"}[card["automation"]]
         case: dict[str, Any] = {"case_id": card["id"], "ac_refs": card["ac_refs"], "status": "passed",
+                                "card_hash": plan_hash(card),
                                 "execution_mode": mode, "runner": {"name": "devkit-qa-android-card-runner",
                                 "version": "0.1.0"}, "started_at": started_at,
                                 "steps": [], "user_actions": [], "commands": [], "artifacts": [],
@@ -67,7 +82,8 @@ class CardExecutor:
             case.update(status="failed", error=str(exc), classification="environment")
         finally:
             self._collect(card, case, case_dir, wanted, tracer)
-            trace = {"case_id": card["id"], "status": case["status"], "steps": case["steps"],
+            trace = {"case_id": card["id"], "card_hash": case["card_hash"],
+                     "status": case["status"], "steps": case["steps"],
                      "commands": case["commands"], "user_actions": case["user_actions"],
                      "error": case.get("error")}
             self._save(case_dir / "execution.json", json.dumps(trace, ensure_ascii=False, indent=2), case)
@@ -76,7 +92,7 @@ class CardExecutor:
 
     def _step(self, step: dict[str, Any], index: int, case: dict[str, Any], case_dir: Path) -> None:
         kind = step["kind"]
-        record = {"index": index, "kind": kind, "status": "passed"}
+        record = {"index": index, "kind": kind, "step_hash": plan_hash(step), "status": "passed"}
         if step.get("flow"):
             record["flow"] = step["flow"]
         case["steps"].append(record)
@@ -199,6 +215,208 @@ class CardExecutor:
         case["artifact_hashes"][relative] = hashlib.sha256(destination.read_bytes()).hexdigest()
 
 
+class HttpCardExecutor:
+    """Ejecuta fichas declarativas HTTP contra un host de QA permitido por el proyecto."""
+
+    def __init__(self, base_url: str, allowed_hosts: set[str], evidence_dir: Path,
+                 open_url: Callable[..., Any] | None = None) -> None:
+        parsed = urlsplit(base_url)
+        hostname = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("http", "https") or not hostname or parsed.username or parsed.password \
+                or parsed.query or parsed.fragment or parsed.netloc.lower() not in allowed_hosts:
+            raise PolicyViolation("base URL HTTP inválida o su host no figura en qa.http.allowed_hosts")
+        self._base_url = base_url.rstrip("/") + "/"
+        self._evidence_dir = Path(evidence_dir)
+        self._open_url = open_url or build_opener(_NoRedirectHandler()).open
+        self._allowed_hosts = allowed_hosts
+
+    def run(self, card: dict[str, Any]) -> dict[str, Any]:
+        case_dir = self._evidence_dir / card["id"]
+        case_dir.mkdir(parents=True, exist_ok=True)
+        started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        case: dict[str, Any] = {
+            "case_id": card["id"], "ac_refs": card["ac_refs"], "status": "passed",
+            "card_hash": plan_hash(card),
+            "execution_mode": "automated", "runner": {"name": "devkit-qa-http-card-runner", "version": "0.1.0"},
+            "started_at": started, "steps": [], "commands": [], "artifacts": [], "artifact_hashes": {},
+        }
+        secrets: set[str] = set()
+        transcript: list[dict[str, Any]] = []
+        response: tuple[int, Any] | None = None
+        try:
+            for index, step in enumerate(card["steps"]):
+                record = {"index": index, "kind": step["kind"], "step_hash": plan_hash(step), "status": "passed"}
+                case["steps"].append(record)
+                try:
+                    if step["kind"] == "http_request":
+                        response = self._request(step, secrets, transcript)
+                    else:
+                        if response is None:
+                            raise _StepFailure("no hay respuesta HTTP que verificar", "invalid_test")
+                        self._assert_http(step, response)
+                except _StepFailure as failure:
+                    record["status"] = "failed"
+                    raise failure
+        except _StepFailure as failure:
+            case.update(status="failed", error=self._sanitize(str(failure), secrets),
+                        classification=failure.classification)
+        finally:
+            safe_transcript = self._sanitize_json(transcript, secrets)
+            content = json.dumps(safe_transcript, ensure_ascii=False, indent=2)
+            self._save(case_dir / "http-exchange.json", content, case)
+            trace = {"case_id": card["id"], "card_hash": case["card_hash"],
+                     "status": case["status"], "steps": case["steps"]}
+            self._save(case_dir / "execution.json", json.dumps(trace, ensure_ascii=False, indent=2), case)
+            case["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        return case
+
+    def _request(self, step: dict[str, Any], secrets: set[str],
+                 transcript: list[dict[str, Any]]) -> tuple[int, Any]:
+        url = urljoin(self._base_url, step["path"].lstrip("/"))
+        parsed = urlsplit(url)
+        if parsed.netloc.lower() not in self._allowed_hosts or parsed.username or parsed.password \
+                or parsed.scheme not in ("http", "https"):
+            raise _StepFailure("destino HTTP fuera de los hosts QA autorizados", "invalid_test")
+        headers = {"Accept": "application/json"}
+        auth_headers = {"x-service-id", "x-timestamp", "x-signature", "x-signature-version", "x-key-id"}
+        if "auth" in step and auth_headers & {name.lower() for name in step.get("headers", {})}:
+            raise _StepFailure("no se pueden sobrescribir cabeceras reservadas de HMAC v1", "invalid_test")
+        for name, value in step.get("headers", {}).items():
+            resolved = self._resolve(value, secrets)
+            headers[name] = resolved
+        body = None
+        if "json" in step:
+            body = json.dumps(self._resolve_json(step["json"], secrets), ensure_ascii=False, allow_nan=False).encode()
+            headers.setdefault("Content-Type", "application/json")
+        if "auth" in step:
+            auth = step["auth"]
+            service_id = self._resolve(auth["service_id"], secrets)
+            key_id = self._resolve(auth["key_id"], secrets)
+            secret = self._resolve(auth["secret"], secrets)
+            query = urlencode(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
+            path_and_query = parsed.path or "/"
+            if query:
+                path_and_query += f"?{query}"
+                url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, ""))
+            timestamp = str(int(time.time()))
+            body_hash = hashlib.sha256(body or b"").hexdigest()
+            canonical = "\n".join((step["method"], path_and_query, body_hash, timestamp, service_id))
+            signature = base64.b64encode(hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).digest()).decode()
+            headers.update({
+                "X-Service-Id": service_id, "X-Key-Id": key_id, "X-Timestamp": timestamp,
+                "X-Signature-Version": "v1", "X-Signature": signature,
+            })
+        request = Request(url, data=body, headers=headers, method=step["method"])
+        entry: dict[str, Any] = {"method": step["method"], "path": step["path"]}
+        try:
+            try:
+                result = self._open_url(request, timeout=step.get("timeout_s", 15))
+            except HTTPError as exc:
+                result = exc
+            with result:
+                status = result.status
+                raw_body = result.read(MAX_HTTP_RESPONSE_BYTES + 1)
+                content_type = result.headers.get("Content-Type", "")
+        except (URLError, TimeoutError, OSError) as exc:
+            raise _StepFailure(f"servicio HTTP no disponible ({type(exc).__name__})", "environment") from exc
+        if len(raw_body) > MAX_HTTP_RESPONSE_BYTES:
+            raise _StepFailure("la respuesta HTTP supera el límite de evidencia de 1 MB", "environment")
+        try:
+            decoded = raw_body.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise _StepFailure("la respuesta HTTP no es UTF-8 válido", "product_defect") from exc
+        try:
+            parsed_body = json.loads(decoded) if decoded else None
+        except json.JSONDecodeError:
+            parsed_body = None
+        entry.update(status=status, content_type=content_type, response=parsed_body if parsed_body is not None else decoded)
+        transcript.append(entry)
+        return status, parsed_body if parsed_body is not None else decoded
+
+    def _assert_http(self, step: dict[str, Any], response: tuple[int, Any]) -> None:
+        status, body = response
+        check = step["check"]
+        if check == "status":
+            if status != step["expect"]:
+                raise _StepFailure(f"status HTTP esperado {step['expect']}, recibido {status}")
+            return
+        if not isinstance(body, (dict, list)):
+            raise _StepFailure("la respuesta no contiene JSON para la aserción", "product_defect")
+        found, value = self._json_path(body, step["path"])
+        if check == "json_present" and not found:
+            raise _StepFailure(f"no existe el campo JSON {step['path']!r}")
+        if check == "json_absent" and found:
+            raise _StepFailure(f"el campo JSON {step['path']!r} debía estar ausente")
+        if check == "json_equals" and (not found or value != step["expect"] or type(value) is not type(step["expect"])):
+            raise _StepFailure(f"el campo JSON {step['path']!r} no coincide con el valor esperado")
+
+    @staticmethod
+    def _json_path(value: Any, path: str | list[str | int]) -> tuple[bool, Any]:
+        parts: list[str | int] = path.split(".") if isinstance(path, str) else path
+        current = value
+        for part in parts:
+            if isinstance(current, dict) and isinstance(part, str) and part in current:
+                current = current[part]
+            elif isinstance(current, list) and isinstance(part, int) and not isinstance(part, bool) \
+                    and 0 <= part < len(current):
+                current = current[part]
+            else:
+                return False, None
+        return True, current
+
+    @staticmethod
+    def _resolve(value: str, secrets: set[str]) -> str:
+        if not value.startswith("env:"):
+            return value
+        name = value[4:]
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise _StepFailure("la referencia de variable de entorno no es válida", "invalid_test")
+        resolved = os.environ.get(name)
+        if not resolved:
+            raise _StepFailure(f"falta la variable de entorno {name}", "environment")
+        secrets.add(resolved)
+        return resolved
+
+    def _resolve_json(self, value: Any, secrets: set[str]) -> Any:
+        if isinstance(value, str):
+            return self._resolve(value, secrets)
+        if isinstance(value, list):
+            return [self._resolve_json(item, secrets) for item in value]
+        if isinstance(value, dict):
+            return {key: self._resolve_json(item, secrets) for key, item in value.items()}
+        return value
+
+    @staticmethod
+    def _sanitize(text: str, secrets: set[str]) -> str:
+        safe = text
+        for secret in sorted(secrets, key=len, reverse=True):
+            if secret:
+                safe = safe.replace(secret, "[REDACTED:qa_env]")
+        return redact(safe)[0]
+
+    def _sanitize_json(self, value: Any, secrets: set[str]) -> Any:
+        if isinstance(value, str):
+            return self._sanitize(value, secrets)
+        if isinstance(value, list):
+            return [self._sanitize_json(item, secrets) for item in value]
+        if isinstance(value, dict):
+            return {
+                self._sanitize(key, secrets): (
+                    "[REDACTED:qa_field]" if SENSITIVE_JSON_KEY.search(key)
+                    else self._sanitize_json(item, secrets)
+                )
+                for key, item in value.items()
+            }
+        return value
+
+    def _save(self, path: Path, text: str, case: dict[str, Any]) -> None:
+        path.write_text(text, encoding="utf-8")
+        root = self._evidence_dir.parent.resolve()
+        relative = path.resolve().relative_to(root).as_posix()
+        case["artifacts"].append(relative)
+        case["artifact_hashes"][relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def select_cards(cards: list[dict[str, Any]], only: tuple[str, ...], allow_assisted: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Separa fichas ejecutables de las omitidas (con motivo): solo las de dispositivo y automatizables."""
     runnable: list[dict[str, Any]] = []
@@ -215,7 +433,8 @@ def select_cards(cards: list[dict[str, Any]], only: tuple[str, ...], allow_assis
             reason = "requiere usuario presente: reejecuta con --assisted cuando esté listo"
         if reason:
             status = "pending_human" if card["automation"] in ("assisted", "manual") else "skipped"
-            skipped.append({"case_id": card["id"], "ac_refs": card["ac_refs"], "execution_mode":
+            skipped.append({"case_id": card["id"], "card_hash": plan_hash(card),
+                            "ac_refs": card["ac_refs"], "execution_mode":
                             {"full": "automated", "assisted": "assisted", "manual": "manual"}[card["automation"]],
                             "status": status, "reason": reason, "steps": [], "artifacts": [], "artifact_hashes": {}})
         else:

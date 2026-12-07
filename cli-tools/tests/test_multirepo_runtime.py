@@ -10,6 +10,7 @@ import yaml
 from click.testing import CliRunner
 from devtools.cli import main
 from devtools.runtime import (
+    cardexec,
     machine,
     multirepo,
     multirepo_gates,
@@ -315,6 +316,16 @@ def test_full_two_repository_flow_recovery_and_qa(setup, monkeypatch, tmp_path: 
             {"id": "P2", "change_id": "C2", "title": "App", "file": names["app"],
              "files": [names["app"], app_doc], "test_refs": ["T2"]},
         ],
+        "test_cards": [
+            {"id": f"TC-AC-{index}", "title": f"Contrato {repo_id}", "ac_refs": [f"AC-{index}"],
+             "layer": "integration", "automation": "full", "device": "none",
+             "steps": [
+                 {"kind": "http_request", "method": "GET", "path": f"/{repo_id}"},
+                 {"kind": "http_assert", "check": "status", "expect": 200},
+                 {"kind": "http_assert", "check": "json_equals", "path": "repo", "expect": repo_id},
+             ]}
+            for index, repo_id in enumerate(names, 1)
+        ],
     }
     plan_file = tmp_path / "plan.json"
     plan_file.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
@@ -389,7 +400,8 @@ def test_full_two_repository_flow_recovery_and_qa(setup, monkeypatch, tmp_path: 
     tree_hash = tree.output.strip()
     acs = tmp_path / "acceptance.json"
     acs.write_text(json.dumps([{"id": "AC-1", "text": "API"}, {"id": "AC-2", "text": "App"}]))
-    qa_plan = invoke(root, "qa", "plan", run_id, "--acceptance", str(acs), "--build-sha", tree_hash, "--evidence")
+    qa_plan = invoke(root, "qa", "plan", run_id, "--acceptance", str(acs), "--cards", str(plan_file),
+                     "--build-sha", tree_hash, "--evidence")
     assert qa_plan.exit_code == 0, qa_plan.output
     checkpoint(service, run_id, [json.loads(qa_plan.output)])
     cases = invoke(root, "qa", "cases", run_id, "--acceptance", str(acs), "--evidence")
@@ -404,26 +416,40 @@ def test_full_two_repository_flow_recovery_and_qa(setup, monkeypatch, tmp_path: 
                         "--environment-id", "test", "--target-version", "1")
     assert invalid_qa.exit_code != 0 and "repositorio desconocido" in invalid_qa.output
     assert not (store._dir(run_id) / "qa" / "evidence" / "TC-AC-1" / "command.log").exists()
-    configuration.write_text(original_config, encoding="utf-8")
-    executed = invoke(root, "qa", "run-configured", run_id, "--build-sha", tree_hash,
+    safe_config = yaml.safe_load(original_config)
+    safe_config["qa"]["http"] = {"allowed_hosts": ["localhost"]}
+    configuration.write_text(yaml.safe_dump(safe_config, allow_unicode=True), encoding="utf-8")
+    unbound = invoke(root, "qa", "run-configured", run_id, "--build-sha", tree_hash,
+                     "--environment-id", "test", "--target-version", "1")
+    assert unbound.exit_code != 0 and "oráculo aprobado" in unbound.output
+
+    def fake_request(_self, step, _secrets, transcript):
+        body = {"repo": step["path"].lstrip("/")}
+        transcript.append({"status": 200, "response": body})
+        return 200, body
+
+    monkeypatch.setattr(cardexec.HttpCardExecutor, "_request", fake_request)
+    executed = invoke(root, "qa", "run-http-cards", run_id, "--cards", str(plan_file),
+                      "--base-url", "http://localhost", "--build-sha", tree_hash,
                       "--environment-id", "test", "--target-version", "1")
     assert executed.exit_code == 0, executed.output
     qdir = store._dir(run_id) / "qa"
     qa_result = invoke(root, "qa", "execute", run_id, "--report", str(qdir / "raw-report.json"), "--evidence")
     assert qa_result.exit_code == 0, qa_result.output
     checkpoint(service, run_id, [json.loads(qa_result.output)])
-    assert {case["repo_id"] for case in qa.read_json(qdir / "execution-report.json", "QA")["cases"]} == set(names)
+    assert {case["case_id"] for case in qa.read_json(qdir / "execution-report.json", "QA")["cases"]} == {
+        "TC-AC-1", "TC-AC-2"}
     path = Path(service.get(run_id).repositories["app"]["checkout"]) / names["app"]
     original = path.read_text(encoding="utf-8")
     path.write_text(original + "# changed after QA\n", encoding="utf-8")
     assert any("cambiaron" in problem for problem in multirepo.qa_problems(store, service.get(run_id)))
-    original_log = (qdir / "evidence" / "TC-AC-1" / "command.log").read_bytes()
+    original_log = (qdir / "evidence" / "TC-AC-1" / "http-exchange.json").read_bytes()
     rework = run(root, "rework", run_id, "--reason", "revalidar el cambio posterior a QA")
     assert rework.exit_code == 0, rework.output
     state = service.get(run_id)
     assert state.current_state == "DEV.IMPLEMENT"
     snapshot = next(item for item in state.artifacts if item.get("kind") == "qa_snapshot")
-    archived_log = store._dir(run_id) / snapshot["uri"] / "evidence" / "TC-AC-1" / "command.log"
+    archived_log = store._dir(run_id) / snapshot["uri"] / "evidence" / "TC-AC-1" / "http-exchange.json"
     done = invoke(root, "unit", "set", run_id, "P2", "--status", "done")
     assert done.exit_code == 0, done.output
     checkpoint(service, run_id, [gate_both(store, run_id, names, gate)
@@ -441,13 +467,15 @@ def test_full_two_repository_flow_recovery_and_qa(setup, monkeypatch, tmp_path: 
     tree = invoke(root, "qa", "tree-hash", run_id)
     assert tree.exit_code == 0, tree.output
     tree_hash = tree.output.strip()
-    qa_plan = invoke(root, "qa", "plan", run_id, "--acceptance", str(acs), "--build-sha", tree_hash, "--evidence")
+    qa_plan = invoke(root, "qa", "plan", run_id, "--acceptance", str(acs), "--cards", str(plan_file),
+                     "--build-sha", tree_hash, "--evidence")
     assert qa_plan.exit_code == 0, qa_plan.output
     checkpoint(service, run_id, [json.loads(qa_plan.output)])
     cases = invoke(root, "qa", "cases", run_id, "--acceptance", str(acs), "--evidence")
     assert cases.exit_code == 0, cases.output
     checkpoint(service, run_id, [json.loads(cases.output)])
-    executed = invoke(root, "qa", "run-configured", run_id, "--build-sha", tree_hash,
+    executed = invoke(root, "qa", "run-http-cards", run_id, "--cards", str(plan_file),
+                      "--base-url", "http://localhost", "--build-sha", tree_hash,
                       "--environment-id", "test", "--target-version", "1")
     assert executed.exit_code == 0, executed.output
     qa_result = invoke(root, "qa", "execute", run_id, "--report", str(qdir / "raw-report.json"), "--evidence")

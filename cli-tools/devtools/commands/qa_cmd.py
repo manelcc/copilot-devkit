@@ -16,13 +16,14 @@ import click
 import yaml
 
 from devtools.commands.dev_cmd import _emit, _run_dir, _run_service, _workdir
-from devtools.commands.init_cmd import _evidence_option, _project_option
+from devtools.commands.init_cmd import _evidence_option, _flows, _plan_revision, _project_option
 from devtools.commands.run_cmd import _fail, runs_root
 from devtools.runtime import cardexec, catalog, gates, journey as journeys, manualevidence, multirepo, qa, testcards
 from devtools.runtime.baseline import _resolve_executable, parse_commands, scrubbed_environment
 from devtools.runtime.devicerunner import runner_for
-from devtools.runtime.errors import DevkitRuntimeError
+from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation
 from devtools.runtime.models import RunState
+from devtools.runtime.plan import plan_hash
 from devtools.runtime.redact import redact
 from devtools.runtime.store import FileStateStore
 from devtools.runtime.workspace import diff_hash
@@ -68,7 +69,8 @@ def _approved(project_dir: Path, overrides: tuple[str, ...]) -> dict[str, str]:
 
 def _approved_runners(project_dir: Path) -> set[str]:
     """Nombres de productores QA permitidos por el proyecto."""
-    defaults = {"devkit-qa-android-card-runner", "devkit-qa-command-runner", "devkit-qa-aggregator"}
+    defaults = {"devkit-qa-android-card-runner", "devkit-qa-http-card-runner",
+                "devkit-qa-command-runner", "devkit-qa-aggregator"}
     path = project_dir / ".devkit" / "project.yaml"
     if not path.is_file():
         return defaults
@@ -140,20 +142,43 @@ def _acceptance(path: Path) -> list[dict[str, str]]:
     return data
 
 
-def _cards(path: Path, project_dir: Path, acceptance_ids: set[str] | None = None) -> list[dict[str, Any]]:
-    """Fichas del plan de INIT validadas y con los flujos del catálogo expandidos; falla si no hay o son inválidas."""
-    plan = qa.read_json(path, "plan con fichas")
+def _cards_from_plan(plan: Any, flows: dict[str, Any],
+                     acceptance_ids: set[str] | None = None) -> list[dict[str, Any]]:
     cards = plan.get("test_cards") if isinstance(plan, dict) else None
     ids = acceptance_ids if acceptance_ids is not None else {
         ref for c in cards or [] if isinstance(c, dict) for ref in c.get("ac_refs", []) if isinstance(ref, str)}
-    try:
-        flows = catalog.load_flows(project_dir)
-    except catalog.CatalogError as exc:
-        raise click.ClickException(str(exc)) from exc
     problems = testcards.validate_cards(cards, ids, flows)
     if problems or not cards:
         raise click.ClickException("fichas inválidas o ausentes:\n" + "\n".join(f"- {p}" for p in problems or ["sin test_cards"]))
-    return testcards.expand_cards(cards, flows)
+    expanded = testcards.expand_cards(cards, flows)
+    problems = testcards.validate_cards(expanded, ids)
+    if problems:
+        raise click.ClickException("fichas expandidas inválidas:\n" + "\n".join(f"- {p}" for p in problems))
+    return expanded
+
+
+def _cards(path: Path, project_dir: Path, acceptance_ids: set[str] | None = None) -> list[dict[str, Any]]:
+    """Fichas validadas con los flujos del catálogo expandidos."""
+    return _cards_from_plan(qa.read_json(path, "plan con fichas"), _flows(project_dir), acceptance_ids)
+
+
+def _check_cards_against_matrix(cards: list[dict[str, Any]], matrix: dict[str, Any]) -> None:
+    planned = {case.get("id"): case for case in matrix.get("cases", []) if isinstance(case, dict)}
+    for card in cards:
+        case = planned.get(card["id"])
+        if (not case or case.get("card") is not True or case.get("card_hash") != plan_hash(card)
+                or case.get("step_hashes") != [plan_hash(step) for step in card["steps"]]):
+            raise click.ClickException(f"{card['id']}: ficha o aserciones distintas del plan QA aprobado")
+
+
+def _check_run_plan(store: FileStateStore, state: RunState | None, matrix: dict[str, Any],
+                    *, require_approval: bool = True) -> None:
+    try:
+        problems = qa.run_plan_binding_problems(store, state, matrix, require_approval=require_approval)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
+    if problems:
+        raise click.ClickException("; ".join(problems))
 
 
 def _regression_cards(project_dir: Path, taken: set[str]) -> list[dict[str, Any]]:
@@ -204,9 +229,34 @@ def plan_cmd(run_id: str, acceptance_file: Path, build_sha: str, ui: bool, cards
         acs = _acceptance(acceptance_file)
         units = UnitStore(run_dir).load() if UnitStore(run_dir).exists() else []
         approved = _approved(root, frameworks)
-        cards = _cards(cards_file, root, {str(a["id"]) for a in acs}) if cards_file else None
-        plan = qa.build_plan(acs, units, approved, ui, build_sha, cards)
+        multi_plan = multirepo.load_plan(store, state) if state is not None and state.repositories is not None else None
+        policy = (getattr(state, "qa_policy", None) or {}) if state is not None else {}
+        if not cards_file and ((multi_plan or {}).get("test_cards") or policy.get("cards")):
+            raise click.ClickException("el plan aprobado contiene fichas; usa --cards con la revisión de INIT")
+        cards, revision, revision_hash = None, None, None
+        if cards_file:
+            if state is None:
+                raise click.ClickException("no se puede acreditar el plan aprobado sin estado del run")
+            source = qa.read_json(cards_file, "plan con fichas")
+            if not isinstance(source, dict):
+                raise click.ClickException("el plan con fichas debe ser un objeto JSON")
+            flows = _flows(root)
+            cards = _cards_from_plan(source, flows, {str(a["id"]) for a in acs})
+            revision = _plan_revision(source, flows)
+            revision_hash = plan_hash(revision)
+            if multi_plan is not None and revision_hash != state.multirepo_plan_hash:
+                raise click.ClickException("las fichas o sus flujos no corresponden al plan multirrepositorio aprobado")
+            if policy.get("plan_hash") and policy["plan_hash"] != revision_hash:
+                raise click.ClickException("las fichas o sus flujos no corresponden a la revisión aprobada de INIT")
+            if not any(item.get("action") == "plan_approval" and item.get("status") == "consumed"
+                       and item.get("params_hash") == revision_hash for item in state.approvals):
+                raise click.ClickException("el plan con fichas no tiene una aprobación consumida de INIT")
+        plan = qa.build_plan(acs, units, approved, ui, build_sha, cards, init_plan_hash=revision_hash)
         problems = qa.validate_matrix(plan, [str(a["id"]) for a in acs], approved)
+        if revision is not None:
+            problems.extend(qa.plan_binding_problems(plan, revision, revision_hash))
+            if state.repositories is None:
+                qa.write_json(qa.qa_dir(run_dir) / "approved-plan.json", revision)
         qa.write_json(qa.qa_dir(run_dir) / "test-plan.json", plan)
         qa.write_json(qa.qa_dir(run_dir) / "traceability-matrix.json", plan)
     except click.ClickException:
@@ -233,6 +283,9 @@ def cases_cmd(run_id: str, acceptance_file: Path, frameworks: tuple[str, ...], p
     matrix = qa.read_json(_run_dir(root, run_id) / "qa" / "traceability-matrix.json", "matriz de trazabilidad")
     acs = [str(a["id"]) for a in _acceptance(acceptance_file)]
     problems = qa.validate_matrix(matrix, acs, _approved(root, frameworks))
+    store, state = _run_state(root, run_id)
+    if state is not None:
+        _check_run_plan(store, state, matrix)
     summary = f"{len(matrix.get('cases', []))} casos trazados" if not problems else "; ".join(problems)
     _emit("qa_cases", not problems, "devtools-qa-cases", qa.digest(matrix), started, summary, None, evidence)
     if problems:
@@ -291,16 +344,27 @@ def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build
                   assisted_by: str | None, merge_file: Path | None, trace_seconds: int,
                   regression: bool, project_dir: Path) -> None:
     """Ejecuta las fichas en el dispositivo, captura evidencias y escribe `qa/raw-report.json` y `qa/report.md`."""
-    run_dir = _run_dir(project_dir.resolve(), run_id)
-    cards = _cards(cards_file, project_dir.resolve())
+    root = project_dir.resolve()
+    run_dir = _run_dir(root, run_id)
+    store, state = _run_state(root, run_id)
+    qdir = qa.qa_dir(run_dir)
+    matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz de trazabilidad")
+    if build_sha != matrix.get("build_sha"):
+        raise click.ClickException("build-sha distinto del árbol fijado en el plan de QA")
+    if state is not None and state.repositories is not None and build_sha != _combined_tree_hash(store, state):
+        raise click.ClickException("build-sha no identifica los árboles actuales de todos los repositorios")
+    _check_run_plan(store, state, matrix)
+    cards = _cards(cards_file, root)
+    _check_cards_against_matrix(cards, matrix)
     if assisted and not assisted_by:
         raise click.ClickException("--assisted requiere --assisted-by con la persona presente")
     if assisted_by and not assisted:
         raise click.ClickException("--assisted-by solo se usa junto con --assisted")
     if regression:
-        cards += _regression_cards(project_dir.resolve(), {c["id"] for c in cards})
+        regression_cards = _regression_cards(root, {c["id"] for c in cards})
+        _check_cards_against_matrix(regression_cards, matrix)
+        cards += regression_cards
     runnable, skipped = cardexec.select_cards(cards, only, assisted)
-    qdir = qa.qa_dir(run_dir)
 
     def notify(instruction: str, timeout: int) -> None:
         click.echo(f"ACCIÓN DE USUARIO (máx. {timeout} s): {instruction}", err=True)
@@ -322,14 +386,26 @@ def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build
         for imported in merged["cases"]:
             case_id = imported.get("case_id")
             current = by_id.get(case_id)
-            if current is None or (current.get("status") != "passed" and imported.get("status") == "passed"):
+            replaceable = current is not None and current.get("status") in ("pending_human", "skipped")
+            if current is None or (replaceable and imported.get("status") in ("passed", "failed")):
                 by_id[case_id] = imported
         cases = list(by_id.values())
+    current_matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz de trazabilidad")
+    if qa.digest(current_matrix) != qa.digest(matrix):
+        raise click.ClickException("la matriz QA cambió durante la ejecución")
+    current_state = store.load(run_id) if state is not None else None
+    _check_run_plan(store, current_state, current_matrix)
+    if current_state is not None and current_state.repositories is not None and build_sha != _combined_tree_hash(
+        store, current_state,
+    ):
+        raise click.ClickException("el código cambió durante QA; repite la ejecución con el nuevo árbol")
     producer = "devkit-qa-aggregator" if merge_file else "devkit-qa-android-card-runner"
     report = qa.triage_report(cardexec.build_report(
         {"build_sha": build_sha, "os": os_name, "device": device, "seed": seed,
          "environment_id": environment_id, "target_version": target_version,
          "producer": producer, "runner_version": "0.1.0"}, cases))
+    if matrix.get("init_plan_hash"):
+        report.update(matrix_hash=qa.digest(matrix), init_plan_hash=matrix["init_plan_hash"])
     qa.write_json(qdir / "raw-report.json", report)
     qa.write_json(qdir / "environment.json", {
         "environment_id": environment_id, "target_version": target_version, "os": os_name,
@@ -337,6 +413,103 @@ def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build
         "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     (qdir / "report.md").write_text(cardexec.render_markdown(report, run_id), encoding="utf-8")
     blocking = qa.blocking_failures(report)
+    click.echo(json.dumps({"cases": len(cases), "blocking": blocking, "report": "qa/report.md",
+                           "raw_report": "qa/raw-report.json"}))
+    if blocking:
+        raise SystemExit(1)
+
+
+@qa_group.command("run-http-cards")
+@click.argument("run_id")
+@click.option("--cards", "cards_file", type=click.Path(dir_okay=False, path_type=Path), required=True,
+              help="Plan aprobado de INIT con fichas HTTP backend.")
+@click.option("--base-url", required=True, help="Base URL del entorno QA; su host debe estar autorizado en project.yaml.")
+@click.option("--build-sha", required=True)
+@click.option("--environment-id", required=True)
+@click.option("--target-version", required=True)
+@click.option("--os", "os_name", default=platform.platform, show_default="current host")
+@click.option("--seed", default="0", show_default=True)
+@click.option("--merge", "merge_file", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Informe de otro runner aprobado para completar una ejecución multirunner.")
+@_project_option
+def run_http_cards_cmd(run_id: str, cards_file: Path, base_url: str, build_sha: str, environment_id: str,
+                       target_version: str, os_name: str, seed: str, merge_file: Path | None,
+                       project_dir: Path) -> None:
+    """Ejecuta fichas HTTP declarativas contra el entorno QA autorizado."""
+    root = project_dir.resolve()
+    run_dir = _run_dir(root, run_id)
+    store, state = _run_state(root, run_id)
+    if state is not None and state.repositories is not None and build_sha != _combined_tree_hash(store, state):
+        raise click.ClickException("build-sha no identifica los árboles actuales de todos los repositorios")
+    cards = _cards(cards_file, root)
+    http_cards = [card for card in cards if all(step.get("kind") in ("http_request", "http_assert")
+                                                for step in card["steps"])]
+    if not http_cards or any(card.get("device") != "none" or card.get("automation") != "full"
+                             for card in http_cards):
+        raise click.ClickException("run-http-cards requiere fichas backend full con pasos HTTP y device: none")
+    qdir = qa.qa_dir(run_dir)
+    matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz de trazabilidad")
+    if build_sha != matrix.get("build_sha"):
+        raise click.ClickException("build-sha distinto del árbol fijado en el plan de QA")
+    _check_run_plan(store, state, matrix)
+    _check_cards_against_matrix(cards, matrix)
+    planned_ids = {case["id"] for case in matrix.get("cases", [])}
+    if not {card["id"] for card in http_cards} <= planned_ids:
+        raise click.ClickException("hay fichas HTTP que no pertenecen al plan de QA")
+    config_path = root / ".devkit" / "project.yaml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
+    if config is not None and not isinstance(config, dict):
+        raise click.ClickException(".devkit/project.yaml debe contener un objeto YAML")
+    qa_config = (config or {}).get("qa") or {}
+    http_config = qa_config.get("http") if isinstance(qa_config, dict) else None
+    allowed_hosts = http_config.get("allowed_hosts") if isinstance(http_config, dict) else None
+    if not isinstance(allowed_hosts, list) or not all(isinstance(host, str) and host.strip() for host in allowed_hosts):
+        raise click.ClickException("configura qa.http.allowed_hosts como lista explícita de host[:puerto] en project.yaml")
+    allowed_hosts = {host.strip().lower() for host in allowed_hosts}
+    try:
+        executor = cardexec.HttpCardExecutor(base_url, allowed_hosts, qdir / "evidence")
+        cases = [executor.run(card) for card in http_cards]
+    except PolicyViolation as exc:
+        raise click.ClickException(str(exc)) from exc
+    if merge_file:
+        merged = qa.read_json(merge_file, "informe a fusionar")
+        if not isinstance(merged, dict) or not isinstance(merged.get("cases"), list):
+            raise click.ClickException("el informe a fusionar debe contener cases[]")
+        if any(merged.get(key) != value for key, value in {
+                "build_sha": build_sha, "environment_id": environment_id, "target_version": target_version}.items()):
+            raise click.ClickException("el informe a fusionar pertenece a otro build o entorno")
+        by_id = {case["case_id"]: case for case in cases}
+        for imported in merged["cases"]:
+            case_id = imported.get("case_id")
+            current = by_id.get(case_id)
+            replaceable = current is not None and current.get("status") in ("pending_human", "skipped")
+            if case_id in planned_ids and (current is None or
+                                           (replaceable and imported.get("status") in ("passed", "failed"))):
+                by_id[case_id] = imported
+        cases = list(by_id.values())
+    current_matrix = qa.read_json(qdir / "traceability-matrix.json", "matriz de trazabilidad")
+    if qa.digest(current_matrix) != qa.digest(matrix):
+        raise click.ClickException("la matriz QA cambió durante la ejecución")
+    current_state = store.load(run_id) if state is not None else None
+    _check_run_plan(store, current_state, current_matrix)
+    if current_state is not None and current_state.repositories is not None and build_sha != _combined_tree_hash(
+        store, current_state,
+    ):
+        raise click.ClickException("el código cambió durante QA; repite la ejecución con el nuevo árbol")
+    report = qa.triage_report(cardexec.build_report(
+        {"build_sha": build_sha, "os": os_name, "device": "none", "seed": seed,
+         "environment_id": environment_id, "target_version": target_version,
+         "producer": "devkit-qa-http-card-runner", "runner_version": "0.1.0"}, cases))
+    if matrix.get("init_plan_hash"):
+        report.update(matrix_hash=qa.digest(matrix), init_plan_hash=matrix["init_plan_hash"])
+    qa.write_json(qdir / "raw-report.json", report)
+    qa.write_json(qdir / "environment.json", {
+        "environment_id": environment_id, "target_version": target_version,
+        "target": base_url, "os": os_name, "device": "none", "build_sha": build_sha, "seed": seed,
+        "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    (qdir / "report.md").write_text(cardexec.render_markdown(report, run_id), encoding="utf-8")
+    missing = planned_ids - {case["case_id"] for case in cases}
+    blocking = sorted(set(qa.blocking_failures(report)) | missing)
     click.echo(json.dumps({"cases": len(cases), "blocking": blocking, "report": "qa/report.md",
                            "raw_report": "qa/raw-report.json"}))
     if blocking:
@@ -357,7 +530,7 @@ def run_cards_cmd(run_id: str, cards_file: Path, device: str, app_id: str, build
 @_project_option
 def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_version: str, os_name: str,
                        device_name: str, manual_only: bool, seed: str, project_dir: Path) -> None:
-    """Ejecuta comandos QA configurados o prepara una campaña totalmente manual."""
+    """Prepara una campaña manual; rechaza comandos sin oráculo acreditado."""
     root = project_dir.resolve()
     run_dir = _run_dir(root, run_id)
     store, state = _run_state(root, run_id)
@@ -418,6 +591,10 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
                 repo_workdirs[case_id] = Path(multirepo.repository(state, repo_id)["checkout"])
             except DevkitRuntimeError as exc:
                 raise _fail(exc) from exc
+    if command_specs:
+        raise click.ClickException(
+            "qa.commands no acredita un vínculo entre el comando y un oráculo aprobado; "
+            "usa fichas ejecutables o una atestación manual válida")
 
     env = scrubbed_environment(dict(os.environ))
     services = [] if manual_only else qa_config.get("services", [])
@@ -432,11 +609,14 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
         command = command_by_case.get(case_id)
         if command is None:
             status = "pending_human" if mode in ("assisted", "manual") else "skipped"
-            results.append({"case_id": case_id, "ac_refs": planned["ac_refs"], "status": status,
-                            "execution_mode": {"full": "automated", "assisted": "assisted",
-                                               "manual": "manual"}.get(mode, "automated"),
-                            "reason": "no hay comando configurado para este caso",
-                            "steps": [], "artifacts": [], "artifact_hashes": {}})
+            pending = {"case_id": case_id, "ac_refs": planned["ac_refs"], "status": status,
+                       "execution_mode": {"full": "automated", "assisted": "assisted",
+                                          "manual": "manual"}.get(mode, "automated"),
+                       "reason": "no hay comando configurado para este caso",
+                       "steps": [], "artifacts": [], "artifact_hashes": {}}
+            if planned.get("card") is True:
+                pending["card_hash"] = planned.get("card_hash")
+            results.append(pending)
             continue
         if mode != "full":
             raise click.ClickException(
@@ -506,6 +686,8 @@ def run_configured_cmd(run_id: str, build_sha: str, environment_id: str, target_
         "build_sha": build_sha, "os": os_name, "device": device_name, "seed": seed,
         "environment_id": environment_id, "target_version": target_version,
         "producer": "devkit-qa-command-runner", "runner_version": "0.1.0", "cases": results}
+    if matrix.get("init_plan_hash"):
+        report.update(matrix_hash=qa.digest(matrix), init_plan_hash=matrix["init_plan_hash"])
     qa.write_json(qdir / "raw-report.json", qa.triage_report(report))
     qa.write_json(qdir / "environment.json", {
         "environment_id": environment_id, "target_version": target_version,
@@ -552,6 +734,17 @@ def execute_cmd(run_id: str, report_file: Path, project_dir: Path, evidence: boo
         problems.append("build_sha: no coincide con el árbol fijado en el plan QA")
     service = _run_service(root)
     state = service.get(run_id)
+    try:
+        problems.extend(qa.run_plan_binding_problems(service.store, state, matrix))
+    except DevkitRuntimeError as exc:
+        problems.append(f"no se puede verificar el plan QA aprobado: {exc}")
+    if state.current_state == "QA.EXECUTE" and (
+        state.repositories is not None or matrix.get("init_plan_hash")
+        or any(case.get("card") is True for case in matrix.get("cases", []) if isinstance(case, dict))
+    ):
+        for gate in ("qa_plan", "qa_cases"):
+            if (state.gates.get(gate) or {}).get("inputs_hash") != qa.digest(matrix):
+                problems.append(f"{gate}: la matriz QA no coincide con la evidencia registrada")
     if state.repositories is not None and report.get("build_sha") != _combined_tree_hash(service.store, state):
         problems.append("build_sha: los repositorios cambiaron después de ejecutar QA")
     registered = {item.get("inputs_hash") for item in state.artifacts if item.get("kind") == "manual_attestation"}
@@ -581,12 +774,15 @@ def execute_cmd(run_id: str, report_file: Path, project_dir: Path, evidence: boo
             "build_sha": report["build_sha"],
             "environment_id": report["environment_id"],
             "target_version": report["target_version"],
+            **({"init_plan_hash": report["init_plan_hash"], "matrix_hash": report["matrix_hash"]}
+               if report.get("init_plan_hash") else {}),
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "cases": [
                 {
                     "case_id": case["case_id"],
                     "status": case["status"],
                     "execution_mode": case["execution_mode"],
+                    **({"card_hash": case["card_hash"]} if case.get("card_hash") else {}),
                     "artifacts": [
                         {
                             "path": artifact,

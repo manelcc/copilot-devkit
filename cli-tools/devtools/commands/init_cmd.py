@@ -23,7 +23,8 @@ from devtools.runtime.migrate import init_config, migrate, set_mode
 from devtools.runtime.projectconfig import LIFECYCLE_MODES, config_path, load_settings
 from devtools.runtime import catalog
 from devtools.runtime.plan import (
-    LEGACY_SCHEMA_VERSION, plan_hash, render_manual_implementation_plan, render_markdown, validate_plan,
+    LEGACY_SCHEMA_VERSION, freeze_test_cards, plan_hash, render_manual_implementation_plan, render_markdown,
+    validate_plan,
 )
 from devtools.runtime.testcards import qa_policy, render_test_plan
 from devtools.runtime.redact import find_secrets, redact
@@ -235,11 +236,19 @@ def _flows(project_dir: Path) -> dict[str, Any]:
 
 def _load_plan_inputs(plan_file: Path, work_item_file: Path,
                       project_dir: Path = Path("."), *, allow_legacy: bool = False
-                      ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+                      ) -> tuple[dict[str, Any], dict[str, Any], list[str], dict[str, Any]]:
     plan_data = _read_json(plan_file, "el plan")
     item = _read_json(work_item_file, "el work item")
     criteria = [c["id"] for c in item.get("acceptance_criteria", []) if isinstance(c, dict) and "id" in c]
-    return plan_data, item, validate_plan(plan_data, criteria, _flows(project_dir), allow_legacy=allow_legacy)
+    flows = _flows(project_dir)
+    return plan_data, item, validate_plan(plan_data, criteria, flows, allow_legacy=allow_legacy), flows
+
+
+def _plan_revision(plan_data: dict[str, Any], flows: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return freeze_test_cards(plan_data, flows)
+    except DevkitRuntimeError as exc:
+        raise _fail(exc) from exc
 
 
 _plan_option = click.option("--plan", "plan_file", required=True, type=click.Path(dir_okay=False, path_type=Path))
@@ -255,8 +264,9 @@ _item_option = click.option("--work-item", "work_item_file", required=True,
 def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evidence: bool) -> None:
     """Valida la trazabilidad y los datos de la guía educativa."""
     started = datetime.now(timezone.utc)
-    plan_data, _item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir)
-    digest = plan_hash(plan_data) if isinstance(plan_data, dict) else plan_hash({})
+    plan_data, _item, problems, flows = _load_plan_inputs(plan_file, work_item_file, project_dir)
+    revision = _plan_revision(plan_data, flows) if isinstance(plan_data, dict) and not problems else plan_data
+    digest = plan_hash(revision) if isinstance(revision, dict) else plan_hash({})
     summary = ("matriz y estructura de la guía completas" if not problems
                else f"{len(problems)} problemas: " + "; ".join(problems[:5]))
     if evidence:
@@ -277,7 +287,7 @@ def plan_validate(project_dir: Path, plan_file: Path, work_item_file: Path, evid
 def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output: Path, as_json: bool,
                 check: bool) -> None:
     """Genera o verifica el plan, la guía manual y el plan de pruebas desde el JSON."""
-    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir, allow_legacy=True)
+    plan_data, item, problems, flows = _load_plan_inputs(plan_file, work_item_file, project_dir, allow_legacy=True)
     if problems:
         raise click.ClickException("\n".join(f"- {p}" for p in problems))
     if plan_data.get("schema_version") == LEGACY_SCHEMA_VERSION and "implementation_steps" not in plan_data:
@@ -300,7 +310,7 @@ def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output
     contents = {
         "manual_guide": render_manual_implementation_plan(plan_data, item),
         "implementation_plan": render_markdown(plan_data, item),
-        "test_plan": render_test_plan(plan_data, item, _flows(project_dir)),
+        "test_plan": render_test_plan(plan_data, item, flows),
     }
     if check:
         for key, path in documents.items():
@@ -340,7 +350,8 @@ def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output
     )
     if as_json:
         click.echo(json.dumps({
-            "plan_hash": plan_hash(plan_data), "documents": paths, "chat_markdown": chat_markdown, "warnings": warnings,
+            "plan_hash": plan_hash(_plan_revision(plan_data, flows)), "documents": paths,
+            "chat_markdown": chat_markdown, "warnings": warnings,
         }, ensure_ascii=False, indent=2))
         return
     click.echo(f"Plan {'verificado' if check else 'escrito'} en {paths['implementation_plan']}")
@@ -351,9 +362,13 @@ def plan_render(project_dir: Path, plan_file: Path, work_item_file: Path, output
 
 @plan.command("approval-params")
 @_plan_option
-def plan_params(plan_file: Path) -> None:
+@_project_option
+def plan_params(plan_file: Path, project_dir: Path) -> None:
     """Imprime `{"plan_approval": "<hash>"}` para el campo approval_params del checkpoint."""
-    click.echo(json.dumps({"plan_approval": plan_hash(_read_json(plan_file, "el plan"))}))
+    plan_data = _read_json(plan_file, "el plan")
+    if not isinstance(plan_data, dict):
+        raise click.ClickException("el plan debe ser un objeto JSON")
+    click.echo(json.dumps({"plan_approval": plan_hash(_plan_revision(plan_data, _flows(project_dir.resolve())))}))
 
 
 @plan.command("request-approval")
@@ -364,21 +379,23 @@ def plan_params(plan_file: Path) -> None:
 @click.option("--ttl-hours", default=24, show_default=True, type=int)
 def plan_request_approval(project_dir: Path, run_id: str, plan_file: Path, work_item_file: Path, ttl_hours: int) -> None:
     """Solicita la aprobación humana del plan, ligada a su hash (sustituye al A.1.4 de chat)."""
-    plan_data, item, problems = _load_plan_inputs(plan_file, work_item_file, project_dir)
+    plan_data, item, problems, flows = _load_plan_inputs(plan_file, work_item_file, project_dir)
     if problems:
         raise click.ClickException("el plan no es trazable; corrígelo antes de pedir aprobación:\n"
                                    + "\n".join(f"- {p}" for p in problems))
     root = project_dir.resolve()
     service = RunService(FileStateStore(runs_root(root)), git=GitPort(root))
+    revision = _plan_revision(plan_data, flows)
+    digest = plan_hash(revision)
     try:
         state = service.get(run_id)
         if state.repositories is not None:
             from devtools.runtime.multirepo import save_plan
 
-            save_plan(service.store, run_id, plan_data)
-        approval = service.request_approval(run_id, "plan_approval", plan_hash(plan_data),
+            save_plan(service.store, run_id, revision)
+        approval = service.request_approval(run_id, "plan_approval", digest,
                                             f"Plan de la US {item.get('id')}: {item.get('title', '')}", ttl_hours)
-        service.set_qa_policy(run_id, {**qa_policy(plan_data), "plan_hash": plan_hash(plan_data)})
+        service.set_qa_policy(run_id, {**qa_policy(plan_data), "plan_hash": digest})
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc
     click.echo(f"Aprobación {approval['id']} {approval['status']}; caduca {approval['expires_at']}\n"

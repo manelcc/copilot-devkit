@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from devtools.runtime import manualguide, testcards
+from devtools.runtime.errors import ValidationError
 from devtools.runtime.manualguide import (
     LEGACY_SCHEMA_VERSION,
     check_language,
@@ -22,12 +23,31 @@ SCHEMA_VERSION = 3
 RISK_LEVELS = ("low", "medium", "high")
 TEST_TYPES = ("unit", "integration", "e2e", "smoke", "manual")
 _REQUIRED_TEXT = ("summary", "rollback")
+EFFECTIVE_CARDS = "_devkit_effective_test_cards"
 
 
 def plan_hash(plan: dict[str, Any]) -> str:
     """Hash canónico: lo que se aprueba es exactamente este contenido; cualquier cambio invalida la aprobación."""
     canonical = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def freeze_test_cards(plan: dict[str, Any], flows: dict[str, Any]) -> dict[str, Any]:
+    """Incluye en la revisión aprobada los pasos efectivos de los flujos referenciados."""
+    if EFFECTIVE_CARDS in plan:
+        raise ValidationError([f"{EFFECTIVE_CARDS}: campo reservado para la revisión aprobada"])
+    cards = plan.get("test_cards")
+    if not isinstance(cards, list) or not any(
+        isinstance(card, dict) and isinstance(card.get("steps"), list)
+        and any(isinstance(step, dict) and step.get("kind") == "use" for step in card["steps"])
+        for card in cards
+    ):
+        return plan
+    try:
+        expanded = testcards.expand_cards(cards, flows)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValidationError([f"no se pueden congelar los flujos de las fichas: {exc}"]) from exc
+    return {**plan, EFFECTIVE_CARDS: expanded}
 
 
 def _items(plan: dict[str, Any], key: str, problems: list[str]) -> list[dict[str, Any]]:
@@ -71,6 +91,8 @@ def validate_plan(plan: Any, acceptance_criteria: list[str], flows: dict[str, An
     problems: list[str] = []
     if not isinstance(plan, dict):
         return ["el plan debe ser un objeto JSON"]
+    if EFFECTIVE_CARDS in plan:
+        problems.append(f"{EFFECTIVE_CARDS}: campo reservado para la revisión aprobada")
     legacy = plan.get("schema_version") == LEGACY_SCHEMA_VERSION
     if plan.get("schema_version") != SCHEMA_VERSION and not (legacy and allow_legacy):
         problems.append(f"schema_version: debe ser {SCHEMA_VERSION}")

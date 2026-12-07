@@ -51,19 +51,21 @@ comprueba su gate/evidencia como precondición. Modo clásico: genera casos unit
 
 ## Reglas
 
-- En multirrepo usa el hash conjunto de `qa tree-hash` y declara `repo_id` por comando en `qa.commands`;
-  verifica el gate unitario en todos los repositorios. La atestación QA manual multirrepo no está soportada:
+- En multirrepo usa el hash conjunto de `qa tree-hash` y verifica el gate unitario en todos los
+  repositorios. Los `qa.commands`, aunque declaren `repo_id`, no acreditan el oráculo aprobado.
+  La atestación QA manual multirrepo no está soportada:
   si se necesita, bloquea y escala en lugar de atribuirla al coordinador.
 - Lee el índice y los documentos de prueba/aceptación pertinentes indicados por `documentation` en
   `.devkit/project.yaml`. Si la fuente requerida no está disponible, bloquea QA y pide resolución; si es
   opcional, informa la limitación y explicita los supuestos.
 - Todo AC tiene al menos un caso de integración/E2E; selecciona la capa por el riesgo real y nunca conviertas un AC en unit test de QA.
 - Distingue modalidad y ejecutor: `full` es automatizada, `assisted` requiere una persona presente y `manual` la ejecuta una persona con atestación. No informes un caso pendiente u omitido como superado.
-- Ejecuta integración/backend con `devtools qa run-configured` para casos automáticos con `qa.commands` shell-free, o para inicializar la atestación de una campaña solo manual aunque no haya comandos. Requiere target/entorno conocidos y captura los artefactos declarados y estado/logs de contenedores `qa.services` ya iniciados. El código de salida permanece bloqueado mientras haya casos pendientes; el runner no aprovisiona Docker ni valida readiness por sí mismo.
+- Ejecuta fichas HTTP backend con `devtools qa run-http-cards` cuando la ficha declara `http_request`/`http_assert`; exige `qa.http.allowed_hosts`, un base URL coincidente, entorno identificado y credenciales solo por `env:NOMBRE`. El runner admite HMAC-SHA256 v1, no sigue redirects y guarda evidencia redactada con hashes. `devtools qa run-configured` rechaza `qa.commands` automáticos sin vínculo verificable y admite inicializar campañas solo manuales con `--manual-only`; no provisiona Docker ni valida readiness. Combina informes de distintos runners con `--merge`; todo caso pendiente bloquea QA.
 - Las fichas Android se ejecutan con `devtools qa run-cards` (CLI `android` + adb). Para `assisted`, informa antes a la persona de la acción concreta, confirma que está lista y usa `--assisted --assisted-by <identificador>`; la señal de usuario no sustituye las aserciones del caso.
 - Para una ficha `manual`, guía a la persona en los pasos y registra esperado/observado y adjuntos con `devtools qa attest`; la confirmación interactiva y la evidencia son obligatorias. Si no se dispone de un ejecutor para otra plataforma, bloquea o solicita resolver/diferir QA: no simules resultados.
 - El gate `qa.execute` solo se acepta desde el `qa/raw-report.json` producido dentro del run. Revisa `qa/environment.json`, `qa/report.md`, `qa/execution-report.json` y defectos; exige SHA y entorno coincidentes, runner permitido, pasos/timestamps y ficheros de evidencia presentes con hashes válidos. Cualquier `pending_human`, `skipped` o evidencia inválida bloquea el gate.
-- Mantén el catálogo (`.devkit/testcards/`): flujos reutilizables y fichas de regresión. Promover una ficha a regresión exige aprobación humana en el chat. `--regression` en `run-cards` reejecuta el catálogo.
+- La ficha y sus pasos expandidos, incluidos flujos `use`, deben coincidir con la revisión de INIT y con los hashes de matriz, informe y evidencia de ejecución. Si cambió una aserción o flujo, o una aprobación antigua no contiene su expansión, vuelve a INIT para revalidar y solicita una nueva aprobación; no presentes hashes como firma ni como prueba autónoma de ejecución.
+- Mantén el catálogo (`.devkit/testcards/`): flujos reutilizables y fichas de regresión. Promover una ficha a regresión exige aprobación humana en el chat. `--regression` en `run-cards` solo ejecuta fichas del catálogo incluidas en la matriz y revisión aprobadas; si falta alguna, vuelve a INIT.
 - Si el código cambia tras la QA, el informe queda obsoleto: repite QA.
 - Cada fallo se clasifica (`product_defect`, `flaky_test`, `environment`, `invalid_test`); la flakiness no oculta defectos.
 - Si hay algún `product_defect` (o un AC no cumplido), QA no se cierra ni se bloquea: lista los defectos y ejecuta `devtools run rework <run> --reason "<defectos>"` para volver a `DEV.IMPLEMENT`. Tras el fix y `DEV.READY`, QA se repite con el nuevo `tree-hash`. Los fallos `environment` se reintentan o bloquean con causa; no se devuelven a DEV.

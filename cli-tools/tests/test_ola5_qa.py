@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import json
 import hashlib
+import base64
+import hmac
 import shutil
 import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from pathlib import Path
 from typing import Any
@@ -348,8 +352,8 @@ def test_chat_manual_qa_records_exact_case_and_validates_build(env: dict[str, An
             assert service.checkpoint(state.run_id, payload).current_state == "QA.REGRESSION"
 
 
-def test_configured_integration_runner_captures_command_and_docker_evidence(env: dict[str, Any],
-                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configured_command_requires_binding_and_docker_evidence_is_captured(env: dict[str, Any],
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     run_dir = env["root"] / ".devkit/runs" / env["run"] / "qa"
     run_dir.mkdir(parents=True, exist_ok=True)
     matrix = {"build_sha": SHA, "cases": [
@@ -382,20 +386,105 @@ def test_configured_integration_runner_captures_command_and_docker_evidence(env:
     command_result = invoke("qa", "run-configured", env["run"], "--build-sha", SHA,
                             "--environment-id", "local-docker", "--target-version", "api:1.2",
                             "--project-dir", str(env["root"]))
-    assert command_result.exit_code == 0, command_result.output
-    raw = json.loads((run_dir / "raw-report.json").read_text())
-    case = raw["cases"][0]
-    assert case["status"] == "passed" and case["services"][0]["state_image"].endswith("service:1.2")
+    assert command_result.exit_code != 0 and "oráculo aprobado" in command_result.output
+    assert not (run_dir / "raw-report.json").exists()
+    case = {"case_id": "TC-API", "artifacts": [], "artifact_hashes": {}}
+    snapshots, problems = qa_cmd._docker_service_evidence(
+        config["qa"]["services"], "2026-01-01T00:00:00Z", run_dir, case)
+    assert not problems and snapshots[0]["state_image"].endswith("service:1.2")
     assert any("docker-api-logs.txt" in item for item in case["artifacts"])
     assert all(hashlib.sha256((run_dir / item).read_bytes()).hexdigest() == case["artifact_hashes"][item]
                for item in case["artifacts"])
-    executed = invoke("qa", "execute", env["run"], "--report", str(run_dir / "raw-report.json"),
-                      "--project-dir", str(env["root"]), "--evidence")
-    assert executed.exit_code == 0, executed.output
-    manifest = json.loads((run_dir / "evidence-manifest.json").read_text())
-    assert manifest["cases"][0]["artifacts"]
-    assert manifest["cases"][0]["artifacts"][0]["sha256"] == case["artifact_hashes"][
-        manifest["cases"][0]["artifacts"][0]["path"]]
+
+
+def test_http_cards_run_against_allowlisted_host_and_pass_qa_execute(env: dict[str, Any],
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request_body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            timestamp = self.headers.get("X-Timestamp", "")
+            canonical = "\n".join((self.command, self.path, hashlib.sha256(request_body).hexdigest(),
+                                   timestamp, self.headers.get("X-Service-Id", "")))
+            expected = base64.b64encode(hmac.new(
+                b"local-hmac-test-secret", canonical.encode(), hashlib.sha256,
+            ).digest()).decode()
+            authenticated = (
+                self.headers.get("X-Service-Id") == "middleware"
+                and self.headers.get("X-Key-Id") == "test-key"
+                and self.headers.get("X-Signature-Version") == "v1"
+                and hmac.compare_digest(self.headers.get("X-Signature", ""), expected)
+            )
+            status = 200 if authenticated else 401
+            body = json.dumps({"result": 0, "enabled": False, "nullable": None}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("QA_TOKEN", "synthetic-token")
+    monkeypatch.setenv("INTERNAL_AUTH_SERVICE_ID", "middleware")
+    monkeypatch.setenv("INTERNAL_AUTH_KEY_ID", "test-key")
+    monkeypatch.setenv("INTERNAL_AUTH_SECRET", "local-hmac-test-secret")
+    try:
+        cards = {"test_cards": [{
+            "id": "TC-HTTP", "title": "HTTP contrato", "ac_refs": ["AC-1", "AC-2", "AC-3"],
+            "layer": "integration", "automation": "full", "device": "none",
+            "steps": [
+                {"kind": "http_request", "method": "POST", "path": "/v1/score",
+                 "headers": {"Authorization": "env:QA_TOKEN"}, "json": {"sample": "synthetic"},
+                 "auth": {"scheme": "hmac-sha256-v1", "service_id": "env:INTERNAL_AUTH_SERVICE_ID",
+                          "key_id": "env:INTERNAL_AUTH_KEY_ID", "secret": "env:INTERNAL_AUTH_SECRET"}},
+                {"kind": "http_assert", "check": "status", "expect": 200},
+                {"kind": "http_assert", "check": "json_equals", "path": "result", "expect": 0},
+                {"kind": "http_assert", "check": "json_equals", "path": "enabled", "expect": False},
+                {"kind": "http_assert", "check": "json_equals", "path": "nullable", "expect": None},
+                {"kind": "http_assert", "check": "json_absent", "path": "missing"},
+            ],
+        }]}
+        cards_file = env["root"] / "plan.json"
+        cards_file.write_text(json.dumps(cards))
+        from devtools.runtime.plan import plan_hash
+        digest = plan_hash(cards)
+        approval = approve(env["service"], env["run"], "plan_approval", digest)
+        store = env["service"].store
+        state = store.load(env["run"])
+        next(item for item in state.approvals if item["id"] == approval["id"])["status"] = "consumed"
+        state.qa_policy = {"cards": 1, "required": True, "plan_hash": digest}
+        store.save(state, state.version)
+        planned = plan(env, "--cards", str(cards_file))
+        assert planned.exit_code == 0, planned.output
+        port = server.server_address[1]
+        config = {"qa": {"http": {"allowed_hosts": [f"127.0.0.1:{port}"]}}}
+        import yaml
+        (env["root"] / ".devkit").mkdir(exist_ok=True)
+        (env["root"] / ".devkit/project.yaml").write_text(yaml.safe_dump(config))
+
+        run = invoke("qa", "run-http-cards", env["run"], "--cards", str(cards_file),
+                     "--base-url", f"http://127.0.0.1:{port}", "--build-sha", SHA,
+                     "--environment-id", "local-http", "--target-version", "api:test",
+                     "--project-dir", str(env["root"]))
+        assert run.exit_code == 0, run.output
+        raw_path = env["root"] / ".devkit/runs" / env["run"] / "qa/raw-report.json"
+        raw = json.loads(raw_path.read_text())
+        assert raw["producer"] == "devkit-qa-http-card-runner"
+        assert raw["cases"][0]["status"] == "passed"
+        executed = invoke("qa", "execute", env["run"], "--report", str(raw_path),
+                          "--project-dir", str(env["root"]), "--evidence")
+        assert executed.exit_code == 0, executed.output
+        manifest = json.loads((raw_path.parent / "evidence-manifest.json").read_text())
+        assert manifest["init_plan_hash"] == digest
+        assert manifest["cases"][0]["card_hash"] == raw["cases"][0]["card_hash"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_docker_evidence_timeout_is_reported_without_aborting_runner(monkeypatch: pytest.MonkeyPatch) -> None:

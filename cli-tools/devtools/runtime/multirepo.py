@@ -173,8 +173,7 @@ def _qa_history_problems(store: FileStateStore, state: RunState) -> list[str]:
     return problems
 
 
-def tree_hash(worktree: Path, repo_id: str, base_sha: str) -> str:
-    """Identifica el árbol comprobado, incluyendo ficheros sin seguimiento y borrados."""
+def _tree_files(worktree: Path, repo_id: str, base_sha: str) -> list[str]:
     root = Path(worktree).resolve()
     try:
         result = subprocess.run(
@@ -188,8 +187,13 @@ def tree_hash(worktree: Path, repo_id: str, base_sha: str) -> str:
     except (OSError, subprocess.CalledProcessError) as exc:
         raise PolicyViolation(f"{repo_id}: no se pudieron enumerar los ficheros Git: {exc}") from exc
     names = [os.fsdecode(name) for name in (*result.stdout.split(b"\0"), *base.stdout.split(b"\0")) if name]
-    names = [name for name in names if name != ".devkit" and not name.startswith(".devkit/")]
-    return files_hash(root, repo_id, base_sha, names)
+    return [name for name in names if name != ".devkit" and not name.startswith(".devkit/")]
+
+
+def tree_hash(worktree: Path, repo_id: str, base_sha: str) -> str:
+    """Identifica el árbol comprobado, incluyendo ficheros sin seguimiento y borrados."""
+    root = Path(worktree).resolve()
+    return files_hash(root, repo_id, base_sha, _tree_files(root, repo_id, base_sha))
 
 
 def combined_tree_hash(store: FileStateStore, state: RunState) -> str:
@@ -332,7 +336,8 @@ def qa_problems(store: FileStateStore, state: RunState, result: StepResult | Non
         matrix = qa.read_json(directory / "traceability-matrix.json", "matriz QA")
         plan = load_plan(store, state)
         criteria = sorted({str(ac) for change in plan["changes"] for ac in change["acceptance_criteria"]})
-        problems = history_problems + qa.validate_matrix(matrix, criteria, {})
+        problems = (history_problems + qa.validate_matrix(matrix, criteria, {})
+                    + qa.run_plan_binding_problems(store, state, matrix))
         matrix_hash = qa.digest(matrix)
         evidence = {item.gate_id: item for item in result.evidence} if result is not None else {}
         if step == "QA.PLAN":

@@ -5,6 +5,8 @@ interacción manual (p. ej. acercar una tarjeta NFC) junto con la señal que con
 """
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
 # `unit` no es una capa de ficha: los tests unitarios son el gate de calidad de DEV.
@@ -12,14 +14,18 @@ LAYERS = ("integration", "e2e")
 AUTOMATION = ("full", "assisted", "manual")
 # `any`: emulador o dispositivo físico, se elige al ejecutar.
 DEVICES = ("none", "any", "emulator", "physical")
-STEP_KINDS = ("action", "assert", "user_action", "use")
+STEP_KINDS = ("action", "assert", "user_action", "use", "http_request", "http_assert")
 MAX_FLOW_DEPTH = 3
 INPUT_ACTIONS = ("tap", "swipe", "text", "keyevent")
 ACTIONS = ("launch", "tap", "swipe", "text", "keyevent", "layout", "wait", "capture")
 ASSERTS = ("layout_contains", "layout_absent", "logcat_contains", "logcat_absent", "screen_matches")
+HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+HTTP_ASSERTS = ("status", "json_present", "json_absent", "json_equals")
 EVIDENCE = ("logcat", "screenshot", "layout", "trace")
 SIGNAL_SOURCES = ("logcat", "layout")
 MAX_USER_ACTION_TIMEOUT_S = 600
+MAX_HTTP_TIMEOUT_S = 60
+_ENV_REFERENCE = re.compile(r"env:[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _text(item: dict[str, Any], key: str, where: str, problems: list[str]) -> None:
@@ -51,6 +57,57 @@ def _check_step(step: Any, where: str, problems: list[str], flows: dict[str, Any
         if step.get("check") not in ASSERTS:
             problems.append(f"{where}.check: debe ser uno de {list(ASSERTS)}")
         _text(step, "expect", where, problems)
+    elif kind == "http_request":
+        if step.get("method") not in HTTP_METHODS:
+            problems.append(f"{where}.method: debe ser uno de {list(HTTP_METHODS)}")
+        path = step.get("path")
+        if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") \
+                or any(ord(char) < 32 for char in path) or "#" in path:
+            problems.append(f"{where}.path: ruta HTTP relativa que empiece por /, sin fragmento")
+        headers = step.get("headers", {})
+        if not isinstance(headers, dict) or any(
+                not isinstance(key, str) or not key.strip()
+                or not all(char.isalnum() or char in "!#$%&'*+-.^_`|~" for char in key)
+                or not isinstance(value, str)
+                or "\r" in value or "\n" in value for key, value in headers.items()):
+            problems.append(f"{where}.headers: objeto de nombres y valores de cabecera de texto")
+        timeout = step.get("timeout_s", 15)
+        if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= MAX_HTTP_TIMEOUT_S:
+            problems.append(f"{where}.timeout_s: entero entre 1 y {MAX_HTTP_TIMEOUT_S}")
+        if "json" in step:
+            try:
+                json.dumps(step["json"], allow_nan=False)
+            except (TypeError, ValueError):
+                problems.append(f"{where}.json: debe ser un valor JSON")
+        if "auth" in step:
+            auth = step["auth"]
+            if not isinstance(auth, dict) or auth.get("scheme") != "hmac-sha256-v1":
+                problems.append(f"{where}.auth: admite únicamente scheme hmac-sha256-v1")
+            elif any(not isinstance(auth.get(key), str) or not _ENV_REFERENCE.fullmatch(auth[key])
+                     for key in ("service_id", "key_id", "secret")):
+                problems.append(f"{where}.auth: service_id, key_id y secret deben referenciar env:NOMBRE")
+    elif kind == "http_assert":
+        check = step.get("check")
+        if check not in HTTP_ASSERTS:
+            problems.append(f"{where}.check: debe ser uno de {list(HTTP_ASSERTS)}")
+        if check == "status":
+            expected = step.get("expect")
+            if not isinstance(expected, int) or isinstance(expected, bool) or not 100 <= expected <= 599:
+                problems.append(f"{where}.expect: status HTTP entre 100 y 599")
+        elif check in ("json_present", "json_absent", "json_equals"):
+            path = step.get("path")
+            if not isinstance(path, (str, list)) or not path \
+                    or (isinstance(path, str) and any(not part for part in path.split("."))) \
+                    or (isinstance(path, list) and not all(
+                        isinstance(part, (str, int)) and not isinstance(part, bool) for part in path)):
+                problems.append(f"{where}.path: ruta JSON no vacía")
+            if check == "json_equals" and "expect" not in step:
+                problems.append(f"{where}.expect: obligatorio (admite null, 0 y false)")
+            elif check == "json_equals":
+                try:
+                    json.dumps(step["expect"], allow_nan=False)
+                except (TypeError, ValueError):
+                    problems.append(f"{where}.expect: debe ser un valor JSON")
     elif kind == "user_action":
         _text(step, "instruction", where, problems)
         timeout = step.get("timeout_s")
@@ -92,21 +149,42 @@ def _check_card(card: dict[str, Any], index: int, ac_ids: set[str], problems: li
     if not isinstance(steps, list) or not steps:
         problems.append(f"{where}.steps: lista obligatoria y no vacía")
         steps = []
+    expanded_steps = steps
     kinds = [_check_step(step, f"{where}.steps[{n}]", problems, flows) for n, step in enumerate(steps)]
     if "use" in kinds and flows is not None:
         try:
-            kinds = [step.get("kind") for step in _expand_steps(steps, flows, 0, ())]
+            expanded_steps = _expand_steps(steps, flows, 0, ())
+            for n, step in enumerate(expanded_steps):
+                _check_step(step, f"{where}.expanded_steps[{n}]", problems)
+            kinds = [step.get("kind") for step in expanded_steps]
         except (ValueError, KeyError, TypeError) as exc:
             problems.append(f"{where}.steps: {exc}")
     if "assert" not in kinds and steps:
-        problems.append(f"{where}.steps: al menos una aserción")
+        if "http_assert" not in kinds:
+            problems.append(f"{where}.steps: al menos una aserción")
+    http_kinds = {"http_request", "http_assert"}
+    has_http = bool(set(kinds) & http_kinds)
+    if has_http:
+        if any(kind not in http_kinds for kind in kinds):
+            problems.append(f"{where}.steps: las fichas HTTP no pueden mezclar pasos de dispositivo")
+        if card.get("device") != "none":
+            problems.append(f"{where}.device: las fichas HTTP backend deben declarar none")
+        if card.get("automation") != "full":
+            problems.append(f"{where}.automation: las fichas HTTP requieren full")
+        has_response = False
+        for step_index, step in enumerate(expanded_steps):
+            kind = step.get("kind") if isinstance(step, dict) else None
+            if kind == "http_request":
+                has_response = True
+            elif kind == "http_assert" and not has_response:
+                problems.append(f"{where}.steps[{step_index}]: http_assert requiere una petición HTTP previa")
     has_user = "user_action" in kinds
     if card.get("automation") == "full" and has_user:
         problems.append(f"{where}: una ficha 'full' no puede tener pasos user_action (usa 'assisted')")
     if card.get("automation") == "assisted" and not has_user:
         problems.append(f"{where}: una ficha 'assisted' requiere al menos un paso user_action")
     if card.get("automation") in ("full", "assisted") and card.get("device") == "none" \
-            and card.get("layer") == "e2e":
+            and card.get("layer") == "e2e" and not has_http:
         problems.append(f"{where}.device: las fichas E2E requieren any, emulator o physical")
     requires = card.get("requires", [])
     if not isinstance(requires, list) or not all(isinstance(r, str) for r in requires):
@@ -223,6 +301,12 @@ def render_markdown(plan: dict[str, Any]) -> str:
 
 def _describe_step(step: dict[str, Any]) -> str:
     kind = step["kind"]
+    if kind == "http_request":
+        return f"Enviar `{step['method']} {step['path']}` (timeout {step.get('timeout_s', 15)} s)"
+    if kind == "http_assert":
+        path = f" en `{step['path']}`" if "path" in step else ""
+        expected = f" → `{step['expect']}`" if "expect" in step else ""
+        return f"Verificar respuesta HTTP `{step['check']}`{path}{expected}"
     if kind == "use":
         params = ", ".join(f"{k}={v}" for k, v in (step.get("params") or {}).items())
         return f"Flujo reutilizable `{step['flow']}`" + (f" ({params})" if params else "")

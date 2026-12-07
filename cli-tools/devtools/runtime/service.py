@@ -320,6 +320,10 @@ class RunService:
                                        "crea la rama de feature con `devtools run branch`"])
             problems = gates.evaluate(state, result, self._clock())
             problems.extend(manualevidence.checkpoint_problems(self, state, result))
+            if state.repositories is None and result.status == "passed":
+                from . import qa
+
+                problems.extend(qa.single_repo_checkpoint_problems(self.store, state, result))
             if state.repositories is not None and result.status == "passed":
                 from . import multirepo, multirepo_gates, multirepo_integration
                 from .repositories import RepositoryCoordinator

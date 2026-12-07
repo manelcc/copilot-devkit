@@ -14,7 +14,11 @@ from typing import Any
 import yaml
 
 from devtools.runtime.baseline import (
-    BaselineCommand, _resolve_executable, _run_one, parse_commands, scrubbed_environment,
+    BaselineCommand,
+    _resolve_executable,
+    _run_one,
+    parse_commands,
+    scrubbed_environment,
 )
 from devtools.runtime.errors import ValidationError
 from devtools.runtime.scope import added_lines
@@ -181,7 +185,7 @@ def tool_version(argv0: str, cwd: Path, env: dict[str, str]) -> str:
         return "no disponible"
     try:
         done = subprocess.run([exe, "--version"], cwd=cwd, env=env, capture_output=True, text=True,
-                              timeout=_VERSION_TIMEOUT, stdin=subprocess.DEVNULL, errors="replace")
+                              timeout=_VERSION_TIMEOUT, stdin=subprocess.DEVNULL, errors="replace", check=False)
     except (OSError, subprocess.SubprocessError):
         return "versión desconocida"
     first = (done.stdout or done.stderr).strip().splitlines()
@@ -197,13 +201,29 @@ def gate_inputs_hash(cwd: Path, base: str, spec: GateSpec) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def run_gate(cwd: Path, base: str, spec: GateSpec, environ: dict[str, str] | None = None) -> dict[str, Any]:
+def run_gate(cwd: Path, base: str, spec: GateSpec, environ: dict[str, str] | None = None, *,
+             gradle_java_wrapper: bool = False, gradle_offline: bool = False,
+             capture_inputs_before: bool = False) -> dict[str, Any]:
     """Ejecuta los comandos del gate en `cwd` y valida resultados estructurados (JUnit / cobertura)."""
+    if gradle_offline and not gradle_java_wrapper:
+        raise ValidationError(["--gradle-offline requiere --gradle-java-wrapper"])
     cwd = Path(cwd).resolve()
     env = scrubbed_environment(dict(os.environ if environ is None else environ))
     started = datetime.now(timezone.utc)
-    version = tool_version(spec.commands[0].argv[0], cwd, env)
-    results = [_run_one(c, cwd, env) for c in spec.commands]
+    initial_inputs_hash = gate_inputs_hash(cwd, base, spec) if capture_inputs_before else None
+    version_probe = None
+    tool = spec.commands[0].argv[0]
+    if gradle_java_wrapper:
+        version_command = BaselineCommand("version", (tool, "--version"), _VERSION_TIMEOUT)
+        version_probe = _run_one(version_command, cwd, env, gradle_java_wrapper=True, gradle_offline=gradle_offline)
+        first = version_probe["output_tail"].strip().splitlines()
+        version = first[0][:80] if version_probe["outcome"] == "passed" and first else "versión desconocida"
+        if version_probe["execution"]["mode"] == "gradle_java_wrapper":
+            tool = "java/GradleWrapperMain"
+    else:
+        version = tool_version(tool, cwd, env)
+    results = [_run_one(c, cwd, env, gradle_java_wrapper=gradle_java_wrapper, gradle_offline=gradle_offline)
+               for c in spec.commands]
     reasons = [f"{r['id']}: {r['outcome']}" for r in results if r["outcome"] != "passed"]
     details: dict[str, Any] = {}
     if not reasons and spec.gate == "unit_tests":
@@ -228,13 +248,22 @@ def run_gate(cwd: Path, base: str, spec: GateSpec, environ: dict[str, str] | Non
         except ValueError:
             continue
         report_artifacts.append({"source": relative})
-    return {
+    report = {
         "schema_version": SCHEMA_VERSION, "gate": spec.gate, "source": spec.source, "status": "failed" if reasons else "passed",
-        "reasons": reasons, "tool": f"{spec.commands[0].argv[0]} ({version})", "results": results,
-        "details": details, "report_artifacts": report_artifacts, "inputs_hash": gate_inputs_hash(cwd, base, spec),
+        "reasons": reasons, "tool": f"{tool} ({version})", "results": results,
+        "details": details, "report_artifacts": report_artifacts,
+        "inputs_hash": initial_inputs_hash if initial_inputs_hash is not None else gate_inputs_hash(cwd, base, spec),
         "started_at": started.isoformat(timespec="seconds"),
         "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if gradle_java_wrapper:
+        report["gradle_java_wrapper_requested"] = True
+        report["tool_version_probe"] = version_probe
+    if gradle_offline:
+        report["gradle_offline_requested"] = True
+    if capture_inputs_before:
+        report["inputs_hash_scope"] = "before_execution"
+    return report
 
 
 def _coverage_details(cwd: Path, base: str, spec: GateSpec) -> tuple[dict[str, Any], str | None]:

@@ -30,13 +30,24 @@ def multirepo() -> None:
 @click.option("--resolve", multiple=True, metavar="MÓDULO=PERFIL", help="Resolución explícita de un stack ambiguo.")
 @click.option("--findings", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
 @click.option("--input", "input_file", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None)
+@click.option("--gradle-java-wrapper", is_flag=True,
+              help="Invoca por Java sin script; verificar manualmente que no haya otras personalizaciones.")
+@click.option("--gradle-offline", is_flag=True,
+              help="Añade --offline a Gradle y exige distribución local; requiere --gradle-java-wrapper.")
+@click.option("--cleanup-generated-file", "cleanup_files", multiple=True, metavar="RUTA",
+              help="Retira un único fichero generado durante el gate si no existía antes.")
 def gate_cmd(project_dir: Path, run_id: str, gate: str, repo_id: str, profile: str | None,
-             resolve: tuple[str, ...], findings: Path | None, input_file: Path | None) -> None:
+             resolve: tuple[str, ...], findings: Path | None, input_file: Path | None,
+             gradle_java_wrapper: bool, gradle_offline: bool, cleanup_files: tuple[str, ...]) -> None:
     """Ejecuta un gate en el worktree de un repositorio y persiste su resultado."""
+    if len(cleanup_files) > 1:
+        raise click.UsageError("--cleanup-generated-file admite una sola ruta")
     try:
         result = multirepo_gates.execute(
             FileStateStore(runs_root(project_dir.resolve())), run_id, repo_id, gate, profile, findings,
             resolutions=_parse_resolutions(resolve), input_file=input_file,
+            gradle_java_wrapper=gradle_java_wrapper, gradle_offline=gradle_offline,
+            cleanup_generated_file=cleanup_files[0] if cleanup_files else None,
         )
     except DevkitRuntimeError as exc:
         raise _fail(exc) from exc

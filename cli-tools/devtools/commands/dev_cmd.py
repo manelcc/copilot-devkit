@@ -8,7 +8,7 @@ from typing import Any
 
 import click
 
-from devtools.commands.init_cmd import _evidence_option, _project_option, _read_json
+from devtools.commands.init_cmd import _evidence_option, _flows, _plan_revision, _project_option, _read_json
 from devtools.commands.run_cmd import _fail, runs_root
 from devtools.runtime import manualevidence, unitpolicy
 from devtools.runtime.access import PROTECTED_WRITE_ACTION, RULES_RELATIVE_PATH, AccessRules
@@ -212,7 +212,8 @@ def unit_init(project_dir: Path, run_id: str, plan_file: Path, owner: str | None
                 if force or store.exists():
                     raise ValidationError(["no se reemplazan unidades multirrepositorio sin revalidar el plan"])
                 approved_plan = load_plan(run_store, state)
-                if plan_hash(_read_json(plan_file, "el plan")) != plan_hash(approved_plan):
+                supplied = _plan_revision(_read_json(plan_file, "el plan"), _flows(project_dir.resolve()))
+                if plan_hash(supplied) != plan_hash(approved_plan):
                     raise ValidationError(["el plan indicado no coincide con el plan multirrepositorio fijado"])
                 if not any(a.get("action") == "plan_approval" and a.get("params_hash") == state.multirepo_plan_hash
                            and a.get("status") == "consumed" for a in state.approvals):
@@ -504,7 +505,7 @@ def gate_plan_current(project_dir: Path, run_id: str, plan_file: Path, work_item
     try:
         run_dir = _run_dir(root, run_id)
         plan = _read_json(plan_file, "el plan")
-        digest = plan_hash(plan)
+        digest = plan_hash(_plan_revision(plan, _flows(root)))
         state = FileStateStore(runs_root(root)).load(run_id)
         approved = any(a.get("action") == "plan_approval" and a.get("params_hash") == digest
                        and a.get("status") in ("granted", "consumed") for a in state.approvals)
@@ -564,7 +565,7 @@ def gate_smoke(project_dir: Path, run_id: str, base: str | None, cwd: Path | Non
         try:
             service = _run_service(root)
             report = manualevidence.read_object(manual_report)
-            plan = manualevidence.read_object(manual_plan)
+            plan = _plan_revision(manualevidence.read_object(manual_plan), _flows(root))
             workdir = _workdir(root, run_id, cwd)
             manualevidence.validate(report, manual_report.parent, service.get(run_id), workdir, plan, "smoke")
             if request_approval:

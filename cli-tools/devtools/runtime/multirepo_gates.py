@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import learn, machine, multirepo, unitpolicy
-from .access import RULES_RELATIVE_PATH, AccessRules
+from . import generated_output, learn, machine, multirepo, unitpolicy
+from .access import OP_WRITE, RULES_RELATIVE_PATH, AccessRules
 from .backlog import load_stack_resolutions
 from .baseline import load_baseline_commands, run_baseline
 from .capabilities import SearchRoots, _find_skill, resolve_capabilities
@@ -46,6 +46,7 @@ LOCAL_GATES = frozenset({
 INIT_GATES = frozenset({
     "project_inventory", "stack_detection", "capability_manifest", "project_context", "baseline_report",
 })
+COMMAND_GATES = frozenset({"baseline_report", *GATES})
 LEARN_STEPS = {
     "knowledge_candidates": "LEARN.HARVEST", "knowledge_classification": "LEARN.CLASSIFY",
     "docs_synced": "LEARN.DOC_SYNC", "skill_validated": "LEARN.SKILL_DRAFT",
@@ -128,6 +129,13 @@ def _access_rules(store: FileStateStore, repo: dict[str, Any], checkout: Path) -
         except OSError as exc:
             raise PolicyViolation(f"no se puede leer la política de acceso {path}: {exc}") from exc
     return tuple(rules)
+
+
+def _check_cleanup_access(store: FileStateStore, repo: dict[str, Any], checkout: Path, relative: str) -> None:
+    for rules in _access_rules(store, repo, checkout):
+        decision = rules.evaluate(relative, OP_WRITE)
+        if not decision.allowed:
+            raise PolicyViolation(f"no se puede limpiar {relative}: {decision.reason}")
 
 
 def _profile(checkout: Path, selected: str | None, rules: tuple[AccessRules, ...]) -> str | None:
@@ -270,7 +278,7 @@ def _learn_gate(
 def _evaluate(
     store: FileStateStore, state: RunState, repo_id: str, repo: dict[str, Any], checkout: Path,
     gate: str, profile: str | None, findings_report: Path | None, resolutions: dict[str, str],
-    input_file: Path | None,
+    input_file: Path | None, gradle_java_wrapper: bool, gradle_offline: bool, cleanup_generated_file: str | None,
 ) -> dict[str, Any]:
     root, base = Path(repo["root"]), repo["base_sha"]
     if gate in INIT_GATES - {"baseline_report"}:
@@ -281,7 +289,8 @@ def _evaluate(
         commands = load_baseline_commands(root)
         if not commands:
             raise ValidationError([f"{repo_id}: declara baseline.commands en .devkit/project.yaml"])
-        report = run_baseline(checkout, commands)
+        report = run_baseline(checkout, commands, gradle_java_wrapper=gradle_java_wrapper,
+                              gradle_offline=gradle_offline)
         return {**report, "status": "failed" if report["status"] == "unusable" else "passed",
                 "baseline_status": report["status"], "tool": "devtools baseline"}
     if gate == "scope":
@@ -319,7 +328,8 @@ def _evaluate(
         spec = load_gate_spec(root, gate, selected)
         if spec is None:
             raise ValidationError([f"{repo_id}: declara gates.{gate} en .devkit/project.yaml"])
-        return run_gate(checkout, base, spec)
+        return run_gate(checkout, base, spec, gradle_java_wrapper=gradle_java_wrapper, gradle_offline=gradle_offline,
+                        capture_inputs_before=cleanup_generated_file is not None)
     if gate == "secrets_scan":
         files = changed_files(checkout, base)
         scan = scan_paths(checkout, files)
@@ -384,6 +394,7 @@ def execute(
     store: FileStateStore, run_id: str, repo_id: str, gate: str,
     profile: str | None = None, findings_report: Path | None = None, *,
     resolutions: dict[str, str] | None = None, input_file: Path | None = None,
+    gradle_java_wrapper: bool = False, gradle_offline: bool = False, cleanup_generated_file: str | None = None,
 ) -> dict[str, Any]:
     if gate not in LOCAL_GATES:
         raise ValidationError([f"gate multirrepositorio no soportado: {gate}"])
@@ -395,6 +406,12 @@ def execute(
         raise ValidationError(["--findings no se admite para gates de LEARN"])
     if input_file is not None and gate not in ("knowledge_candidates", "knowledge_classification"):
         raise ValidationError(["--input solo se admite para candidatos o clasificación de LEARN"])
+    if gradle_java_wrapper and gate not in COMMAND_GATES:
+        raise ValidationError(["--gradle-java-wrapper solo se admite para baseline_report y gates de comandos"])
+    if gradle_offline and not gradle_java_wrapper:
+        raise ValidationError(["--gradle-offline requiere --gradle-java-wrapper"])
+    if cleanup_generated_file is not None and gate not in COMMAND_GATES:
+        raise ValidationError(["--cleanup-generated-file solo se admite para baseline_report y gates de comandos"])
     with store.lock(run_id):
         state = store.load(run_id)
         if state.status != RUN_ACTIVE:
@@ -408,9 +425,15 @@ def execute(
         knowledge_config = _file_hash(_project_dir(store) / ".devkit" / "project.yaml") if gate in LEARN_STEPS else None
         if gate not in INIT_GATES:
             multirepo.load_plan(store, state)
+        cleanup_policy = None
+        if cleanup_generated_file is not None:
+            generated_output.validate(checkout, repo["base_sha"], cleanup_generated_file)
+            _check_cleanup_access(store, repo, checkout, cleanup_generated_file)
+            cleanup_policy = _policy_hash(store, repo)
         started = _now()
         report = _evaluate(
             store, state, repo_id, repo, checkout, gate, profile, findings_report, resolutions or {}, input_file,
+            gradle_java_wrapper, gradle_offline, cleanup_generated_file,
         )
         finished = _now()
         current = store.load(run_id)
@@ -418,11 +441,29 @@ def execute(
             raise PolicyViolation("el run cambió durante el gate; el resultado no se registra como vigente")
         _integrity(store, current)
         actual_repo, actual_checkout, after = _context(store, current, repo_id)
-        if (checkout != actual_checkout or before != after or plan_digest != current.multirepo_plan_hash
+        if (checkout != actual_checkout or plan_digest != current.multirepo_plan_hash
                 or repo["base_sha"] != actual_repo["base_sha"]
                 or (gate in LEARN_STEPS
                     and knowledge_config != _file_hash(_project_dir(store) / ".devkit" / "project.yaml"))):
             raise PolicyViolation(f"{repo_id}: los inputs cambiaron durante el gate; debe repetirse")
+        if cleanup_generated_file is not None:
+            if cleanup_policy != _policy_hash(store, actual_repo):
+                raise PolicyViolation(f"{repo_id}: la política cambió durante el gate; no se limpia la salida")
+            _check_cleanup_access(store, actual_repo, actual_checkout, cleanup_generated_file)
+            if any(item.get("source") == cleanup_generated_file for item in report.get("report_artifacts", [])):
+                raise PolicyViolation(f"{repo_id}: la salida es un informe nativo del gate; no se elimina")
+            names = multirepo._tree_files(actual_checkout, repo_id, actual_repo["base_sha"])
+            other_files = [name for name in names if name != cleanup_generated_file]
+            if multirepo.files_hash(actual_checkout, repo_id, actual_repo["base_sha"], other_files) != before:
+                raise PolicyViolation(f"{repo_id}: los inputs cambiaron durante el gate; no se limpia la salida")
+            report["generated_output_cleanup"] = generated_output.cleanup(actual_checkout, cleanup_generated_file)
+            after = multirepo.tree_hash(actual_checkout, repo_id, actual_repo["base_sha"])
+        if before != after:
+            raise PolicyViolation(f"{repo_id}: los inputs cambiaron durante el gate; debe repetirse")
+        if gradle_java_wrapper:
+            report["gradle_java_wrapper_requested"] = True
+        if gradle_offline:
+            report["gradle_offline_requested"] = True
         root = _project_dir(store)
         artifact_dir = store._dir(run_id) / "repositories" / repo_id / "gates"
         _copy_native_reports(report, checkout, artifact_dir / f"{gate}-reports", root)
@@ -454,7 +495,15 @@ def execute(
             "ts": finished, "run_id": run_id, "type": "repository_gate_recorded", "state": current.current_state,
             "payload": {"repo_id": repo_id, "gate": gate, **record},
         })
-    return {"repo_id": repo_id, "gate": gate, **record}
+    result = {"repo_id": repo_id, "gate": gate, **record}
+    if gradle_java_wrapper and report["status"] == "failed":
+        failures = [
+            {"id": item["id"], "outcome": item["outcome"], "detail": item["output_tail"]}
+            for item in report.get("results", []) if item["outcome"] != "passed"
+        ]
+        if failures:
+            result["command_errors"] = failures
+    return result
 
 
 def _record_problems(

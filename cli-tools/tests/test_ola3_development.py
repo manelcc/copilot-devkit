@@ -6,6 +6,7 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -694,10 +695,14 @@ def test_manual_evidence_requires_all_planned_artifact_types(repo: Path) -> None
     manualevidence.validate(report, path.parent, state, repo, plan, "smoke")
 
 
-@pytest.mark.parametrize("mutation", [None, "capture", "binary", "code", "failed", "missing", "wrong_build", "installation"])
-def test_manual_smoke_attestation_and_checkpoint(repo: Path, mutation: str | None) -> None:
+@pytest.mark.parametrize("mutation,with_flow", [
+    (None, False), ("capture", False), ("binary", False), ("code", False), ("failed", False),
+    ("missing", False), ("wrong_build", False), ("installation", False), (None, True),
+])
+def test_manual_smoke_attestation_and_checkpoint(repo: Path, mutation: str | None, with_flow: bool) -> None:
     from devtools.runtime.git import GitPort
     from devtools.runtime.manualevidence import digest
+    from devtools.runtime.plan import freeze_test_cards
     from devtools.runtime.service import RunService
     from devtools.runtime.store import FileStateStore
     from tests.helpers import approve, manual_package, result, walk_to
@@ -707,9 +712,23 @@ def test_manual_smoke_attestation_and_checkpoint(repo: Path, mutation: str | Non
     state = service.start("US-99", "feature/work", ProjectSettings())
     walk_to(service, state.run_id, "DEV.GATES")
     state = service.get(state.run_id)
-    plan = {"smoke": ["SMOKE-1"]}
-    approve(service, state.run_id, "plan_approval", digest(plan))
-    path = manual_package(repo, state, plan, "smoke", ["SMOKE-1"])
+    plan: dict[str, Any] = {"smoke": ["SMOKE-1"]}
+    if with_flow:
+        from devtools.runtime.catalog import load_flows
+        flow_dir = repo / ".devkit/testcards/flows"
+        flow_dir.mkdir(parents=True)
+        flow = {"id": "open", "title": "Open screen", "params": [], "steps": [
+            {"kind": "action", "do": "launch"},
+            {"kind": "assert", "check": "logcat_contains", "expect": "ready"}]}
+        (flow_dir / "open.json").write_text(json.dumps(flow))
+        plan["test_cards"] = [{"id": "TC-FLOW", "title": "Open screen", "ac_refs": ["AC-1"],
+                               "layer": "e2e", "automation": "full", "device": "emulator",
+                               "steps": [{"kind": "use", "flow": "open"}]}]
+        approved_plan = freeze_test_cards(plan, load_flows(repo))
+    else:
+        approved_plan = plan
+    approve(service, state.run_id, "plan_approval", digest(approved_plan))
+    path = manual_package(repo, state, approved_plan, "smoke", ["SMOKE-1"])
     plan_path = path.parent / "approved-plan.json"
     plan_path.write_text(json.dumps(plan))
     if mutation in ("missing", "wrong_build", "failed", "installation"):
@@ -750,6 +769,9 @@ def test_manual_smoke_attestation_and_checkpoint(repo: Path, mutation: str | Non
     assert again.exit_code == 0, again.output
     registered = [item for item in service.get(state.run_id).artifacts if item.get("kind") == "manual_attestation"]
     assert len(registered) == 1
+    if with_flow:
+        archived = (repo / registered[0]["uri"]).parent / "plan.json"
+        assert digest(json.loads(archived.read_text())) == digest(approved_plan)
     from devtools.runtime.errors import TransitionError
     with pytest.raises(TransitionError, match="device_smoke"):
         service.checkpoint(state.run_id, result(state.run_id, "DEV.GATES"))

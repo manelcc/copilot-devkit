@@ -21,9 +21,11 @@ Orden de áreas: **INIT → DEV → QA → INT**. QA verifica el código ya impl
 - **Diferir QA ya iniciada**: desde `QA.EXECUTE` activo, `run request-area-approval <run> --skip-qa --reason ...` solicita `area_transition` y `qa_waiver` para `LEARN`. Tras la aprobación humana de ambas, `run defer-qa <run>` registra un checkpoint `deferred`: conserva los casos, gates y pendientes sin aprobarlos. No admite fallos de producto o sin clasificar ni omite gates adicionales. LEARN sigue siendo obligatorio antes de INT.
 - **Defectos de producto vuelven a DEV**: `QA.EXECUTE`, `QA.REGRESSION` y `QA.READY` admiten `failed -> DEV.IMPLEMENT` (`machine.REWORK_SOURCES`). `devtools run rework <run> --reason ...` lo ejecuta, marca obsoletos los gates de DEV y deja los defectos en `pending_items`; tras el fix se repite `DEV.GATES -> DEV.READY -> QA`. Cuenta contra `max_repair_cycles`. Los fallos de entorno no vuelven a DEV.
 - **Vínculo código-informe**: `devtools qa tree-hash` (hash del contenido frente a HEAD) se registra como `build_sha` del informe; `INT.COMMIT` rechaza el commit si el código cambió tras la QA.
-- **Catálogo del proyecto** (`.devkit/testcards/`, versionado): `flows/<id>.json` son tramos parametrizados (login, crear reserva…) que las fichas invocan con un paso `use` (`flow` + `params`, sustitución `{{param}}`, anidado máx. 3, sin ciclos); `cards/<id>.json` son fichas promovidas a regresión. El plan solo contiene lo específico de la feature y referencia el resto. Credenciales de prueba como `env:NOMBRE`, resueltas al ejecutar y nunca escritas en plan ni informe. CLI: `devtools qa catalog list|add-flow|promote`, `qa run-cards --regression`.
+- **Catálogo del proyecto** (`.devkit/testcards/`, versionado): `flows/<id>.json` son tramos parametrizados (login, crear reserva…) que las fichas invocan con un paso `use` (`flow` + `params`, sustitución `{{param}}`, anidado máx. 3, sin ciclos); `cards/<id>.json` son fichas promovidas a regresión. El plan solo contiene lo específico de la feature y referencia el resto. Credenciales de prueba como `env:NOMBRE`, resueltas al ejecutar y nunca escritas en plan ni informe. CLI: `devtools qa catalog list|add-flow|promote`, `qa run-cards --regression`; las fichas añadidas desde el catálogo también deben coincidir con la matriz y el plan aprobados.
+- **Vínculo plan-ficha-ejecución**: la aprobación de INIT cubre las fichas y los pasos efectivos expandidos de los flujos `use`. La matriz registra el hash del plan, de cada ficha y de sus pasos; los runners Android/HTTP vinculan el informe y `evidence/<case>/execution.json` a esos hashes. `qa execute` y los checkpoints vuelven a verificar plan, matriz, resultado, evidencias y, en multirrepo, árbol conjunto. Un cambio en un flujo o aserción, aunque conserve su ID, exige una nueva revisión y aprobación; los planes antiguos con `use` aprobados sin expansión necesitan revalidación en INIT. Regenera la matriz y las evidencias QA para la revisión aprobada. Los hashes verifican integridad, no son una firma contra la falsificación deliberada de todos los archivos.
 - **Documentos**: `plan render` genera `implementation-plan.md`, el tutorial `PLAN DE IMPLEMENTACIÓN MANUAL.md` desde los pasos del plan sujeto a aprobación y `test-plan.md` con el flujo numerado de cada ficha (precondiciones, acciones, aserciones, acciones de persona), para no inferir el recorrido y adjuntarlo al informe de QA.
-- **Ejecución disponible**: `devtools qa run-cards` ejecuta fichas Android (CLI `android`/adb; logcat redactado, capturas, layout y traza Perfetto acotada). `devtools qa run-configured` ejecuta comandos shell-free configurados para integración y captura la salida y datos de contenedores Docker declarados. Para una matriz completamente manual, `--manual-only` prepara casos `pending_human` sin consumir `qa.commands` ni `qa.services` globales. Ninguno de estos implica adaptadores nativos de ejecución para otros stacks; no se deben simular resultados.
+- **Ejecución disponible**: `devtools qa run-cards` ejecuta fichas Android (CLI `android`/adb; logcat redactado, capturas, layout y traza Perfetto acotada). `devtools qa run-http-cards` ejecuta fichas backend declarativas (`http_request` + `http_assert`) sin dispositivo; solo permite destinos cuyo `host[:puerto]` exacto esté en `qa.http.allowed_hosts`. Resuelve credenciales desde variables `env:NOMBRE`, redacta los valores referenciados y campos JSON sensibles antes de guardar el intercambio y calcula hashes de evidencia. Puede firmar peticiones con HMAC-SHA256 v1 (`service_id`, `key_id`, `secret` como referencias de entorno), usando el método, ruta/query ordenada, hash del body serializado, timestamp UTC y service id; mantiene los headers del contrato v1. `devtools qa run-configured` rechaza comandos automáticos: aún no puede acreditar su vínculo con el oráculo aprobado. Para varios runners, los informes se combinan con `--merge` y conservan el SHA, entorno y versión. Para una matriz completamente manual, `--manual-only` prepara casos `pending_human` sin consumir `qa.commands` ni `qa.services` globales.
+- **Contrato de ficha HTTP**: las fichas backend declaran `device: none`, `automation: full` y solo pasos `http_request`/`http_assert`. Las aserciones `status`, `json_present`, `json_absent` y `json_equals` distinguen campo ausente de `null`, `0` y `false`. Las rutas son relativas al base URL pasado al runner; no se permiten URLs completas en los pasos ni se siguen redirects. Una indisponibilidad queda como fallo de entorno; respuestas o aserciones incorrectas, como defecto de producto. Las peticiones/respuestas se guardan como evidencia redacted con SHA-256, sin headers de request ni secreto.
 - **Evidencia obligatoria vs opcional**: cada ficha declara artefactos obligatorios e informativos. Si falta evidencia obligatoria, el caso queda `blocked`/`inconclusive` y no puede pasar. Perfetto puede ser informativo si no es criterio de aceptación; el informe registra «Evidencia no capturada» y la causa. Ninguna ausencia se convierte en éxito.
 - **Sin unit tests en QA**: la matriz rechaza `unit`; la evidencia `unit_tests` de DEV se referencia como precondición. Cada AC se cubre mediante integración o E2E, automática o humana. Si no puede ejecutarse, queda bloqueado/pendiente o se difiere con aprobación; nunca se degrada a unit.
 - **Ejecución desatendida y manual**: los casos automáticos corren con runner por perfil, incluidos servicios Docker cuando el contrato lo requiera; readiness, logs y estado de contenedores son evidencia técnica. Casos manuales/asistidos muestran instrucciones, entorno, build y tiempos; recogen resultado por paso, ejecutor, nota y adjuntos (capturas, vídeo o logs pertinentes). Se identifica explícitamente evidencia humana, que no se atribuye al runner.
@@ -48,8 +50,8 @@ Orden de áreas: **INIT → DEV → QA → INT**. QA verifica el código ya impl
 El contrato de abajo describe el resultado objetivo. En la implementación actual se persisten plan,
 matriz, entorno, informe por caso, defectos y, tras validación, un manifiesto de evidencias con
 ruta, tamaño y SHA-256. No todos los campos previstos para el informe están todavía automatizados:
-en particular, `run-configured` conserva comandos, salida y reports configurados, pero no infiere
-el oráculo funcional de un comando; atestación manual registra resultado y adjuntos, no firma
+en particular, `run-configured` no puede inferir el oráculo funcional de un comando y rechaza su
+ejecución automática hasta disponer de una vinculación verificable; atestación manual registra resultado y adjuntos, no firma
 criptográfica ni evidencia separada para cada paso.
 
 Artefactos persistidos en el run:
@@ -71,7 +73,8 @@ Artefactos persistidos en el run:
 - QA referencia la ruta y hash de la evidencia `unit_tests` de DEV como precondición; no copia
   esos casos a sus resultados ni los vuelve a ejecutar.
 
-Configuración disponible del runner genérico en `.devkit/project.yaml`:
+Ejemplo de configuración histórica del runner genérico en `.devkit/project.yaml` (no acredita
+actualmente un oráculo aprobado ni habilita ejecución automática):
 
 ```yaml
 qa:
@@ -90,11 +93,11 @@ qa:
       container: qa-api
 ```
 
-`argv` se ejecuta sin shell y debe contener las aserciones del caso. `reports` son rutas relativas
-al proyecto cuyos archivos genera el comando y que se copian como evidencia. `services` solo
-identifica contenedores ya iniciados: el runtime captura estado/imagen y logs, pero no inicia
-servicios ni comprueba readiness. Comandos no configurados quedan pendientes u omitidos y no
-permiten cerrar QA.
+Que `argv` sea shell-free, devuelva cero o genere `reports` no demuestra que haya ejecutado las
+aserciones aprobadas: `run-configured` falla explícitamente ante `qa.commands`. Utiliza una ficha
+HTTP/Android ejecutable vinculada o, si procede, una campaña totalmente manual y atestada.
+`services` solo identifica contenedores ya iniciados; el runtime no los inicia ni comprueba
+readiness. Casos pendientes u omitidos no permiten cerrar QA.
 
 El resumen Markdown presenta al menos una tabla `AC | caso | integration/E2E |
 automated/assisted/manual | estado | entorno/build | artefactos (hash)` y totales separados para
@@ -221,7 +224,7 @@ Pendiente: versión y licencia del binario del CLI; comportamiento de `layout` c
 | WP-07.14 | Validar el MCP de Xcode para T3 en iOS: lista de herramientas, qué puede observar y accionar el agente, y aprobación R3 | Informe con fuentes oficiales; si no cubre lo necesario, se reabre ADR-012 |
 | WP-07.15 | Separar capas y modalidades QA en el contrato | **Hecho**: matriz/CLI rechazan `unit`; capas `integration|e2e`; fichas identifican `full|assisted|manual`; unit tests quedan en DEV |
 | WP-07.16 | Validación estricta de informes y evidencias | **Hecho en runtime**: productor aprobado, timestamps, resultado por paso, entorno/SHA, artefactos existentes y SHA-256; `pending_human` y `skipped` bloquean |
-| WP-07.17 | Runner de integración backend con evidencia Docker | **Parcial**: `qa run-configured` ejecuta argv shell-free, guarda salida redactada y captura `docker inspect`/`docker logs`; no aprovisiona servicios ni espera readiness |
+| WP-07.17 | Runner de integración backend con evidencia Docker | **Bloqueado para comandos automáticos**: falta vincular `argv` y reports al oráculo aprobado. `run-configured` conserva la preparación de campañas manuales; no aprovisiona servicios ni espera readiness |
 | WP-07.18 | Flujo manual/asistido | **Parcial**: atestación manual exige confirmación, resultado y adjuntos PNG/JPG/MP4 con hashes; Android puede ejecutar modalidad asistida con persona identificada. Atestación manual por paso pendiente |
 | WP-07.19 | Adaptadores E2E por perfil | **Parcial**: runner Android disponible; runner genérico configurable para comandos de integración. Adaptadores nativos iOS/KMP/CMP/Spring/Ktor pendientes |
 | WP-07.20 | Informe QA trazable | **Hecho en runtime**: informes por caso con modalidad, runner/persona, pasos, entorno, SHA y artefactos; evidencia de DEV separada como precondición |

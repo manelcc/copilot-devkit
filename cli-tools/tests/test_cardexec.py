@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 from pathlib import Path
+from urllib.error import URLError
 
 import pytest
 
@@ -113,6 +118,148 @@ def test_android_runner_new_commands_are_fixed_argv(tmp_path):
     assert any(c[3] == "pull" for c in calls if len(c) > 3)
     with pytest.raises(PolicyViolation):
         runner.launch("emu", "app; rm -rf /")
+
+
+class FakeHttpResponse:
+    def __init__(self, status: int, payload: str) -> None:
+        self.status = status
+        self.headers = {"Content-Type": "application/json"}
+        self.payload = payload.encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def read(self, _limit: int) -> bytes:
+        return self.payload
+
+
+def http_card(**over):
+    base = {
+        "id": "TC-HTTP", "ac_refs": ["AC-1"], "automation": "full", "device": "none",
+        "steps": [
+            {"kind": "http_request", "method": "POST", "path": "/v1/score",
+             "headers": {"Authorization": "env:QA_TOKEN"}, "json": {"sample": "synthetic"}},
+            {"kind": "http_assert", "check": "status", "expect": 200},
+            {"kind": "http_assert", "check": "json_equals", "path": "count", "expect": 0},
+            {"kind": "http_assert", "check": "json_equals", "path": "enabled", "expect": False},
+            {"kind": "http_assert", "check": "json_equals", "path": "nullable", "expect": None},
+            {"kind": "http_assert", "check": "json_absent", "path": "missing"},
+        ],
+    }
+    return {**base, **over}
+
+
+def test_http_card_passes_json_oracles_and_redacts_credentials(tmp_path, monkeypatch):
+    secret = "synthetic-QA-secret-value"
+    monkeypatch.setenv("QA_TOKEN", secret)
+    requests = []
+
+    def open_url(request, timeout):
+        requests.append((request, timeout))
+        return FakeHttpResponse(200, f'{{"count":0,"enabled":false,"nullable":null,"token":"{secret}"}}')
+
+    executor = cardexec.HttpCardExecutor("https://qa.example.test", {"qa.example.test"},
+                                         tmp_path / "evidence", open_url=open_url)
+    case = executor.run(http_card())
+    evidence = (tmp_path / "evidence/TC-HTTP/http-exchange.json").read_text()
+
+    assert case["status"] == "passed"
+    assert requests[0][0].get_header("Authorization") == secret and requests[0][1] == 15
+    assert secret not in evidence and "[REDACTED:qa_field]" in evidence
+    assert qa.validate_report({
+        "build_sha": "tree", "os": "Linux", "device": "none", "seed": "0", "environment_id": "qa",
+        "target_version": "service:1", "producer": "devkit-qa-http-card-runner", "runner_version": "0.1.0",
+        "cases": [case],
+    }, evidence_root=tmp_path) == []
+
+
+def test_http_status_mismatch_and_unavailable_service_fail_explicitly(tmp_path, monkeypatch):
+    monkeypatch.setenv("QA_TOKEN", "synthetic-token")
+    executor = cardexec.HttpCardExecutor(
+        "http://localhost:8080", {"localhost:8080"}, tmp_path / "evidence",
+        open_url=lambda *_args, **_kwargs: FakeHttpResponse(503, '{"error":"down"}'),
+    )
+    case = executor.run(http_card(steps=[
+        http_card()["steps"][0], {"kind": "http_assert", "check": "status", "expect": 200}]))
+    assert case["status"] == "failed" and case["classification"] == "product_defect"
+
+    unavailable = cardexec.HttpCardExecutor(
+        "http://localhost:8080", {"localhost:8080"}, tmp_path / "other",
+        open_url=lambda *_args, **_kwargs: (_ for _ in ()).throw(URLError("not reachable")),
+    ).run(http_card(steps=[http_card()["steps"][0], {"kind": "http_assert", "check": "status", "expect": 200}]))
+    assert unavailable["status"] == "failed" and unavailable["classification"] == "environment"
+    assert "not reachable" not in unavailable["error"]
+
+
+@pytest.mark.parametrize("response_body", ["not-json", '{"different":1}'])
+def test_http_json_assertion_fails_for_invalid_or_missing_value(tmp_path, monkeypatch, response_body):
+    monkeypatch.setenv("QA_TOKEN", "synthetic-token")
+    executor = cardexec.HttpCardExecutor(
+        "http://localhost:8080", {"localhost:8080"}, tmp_path / response_body.replace("/", "_"),
+        open_url=lambda *_args, **_kwargs: FakeHttpResponse(200, response_body),
+    )
+    case = executor.run(http_card(steps=[
+        http_card()["steps"][0], {"kind": "http_assert", "check": "json_equals", "path": "count", "expect": 0}]))
+
+    assert case["status"] == "failed" and case["classification"] == "product_defect"
+
+
+def test_http_runner_rejects_unapproved_target_and_missing_credential(tmp_path, monkeypatch):
+    with pytest.raises(PolicyViolation, match="host no figura"):
+        cardexec.HttpCardExecutor("https://outside.example", {"qa.example"}, tmp_path / "evidence")
+
+    monkeypatch.delenv("QA_TOKEN", raising=False)
+    executor = cardexec.HttpCardExecutor(
+        "http://localhost", {"localhost"}, tmp_path / "evidence",
+        open_url=lambda *_args, **_kwargs: pytest.fail("no request should be sent"),
+    )
+    case = executor.run(http_card())
+    assert case["status"] == "failed" and case["classification"] == "environment"
+    assert "falta la variable de entorno QA_TOKEN" in case["error"]
+
+
+def test_http_runner_signs_hmac_v1_over_canonical_path_and_exact_json_body(tmp_path, monkeypatch):
+    monkeypatch.setenv("QA_TOKEN", "synthetic-token")
+    monkeypatch.setenv("INTERNAL_AUTH_SERVICE_ID", "middleware")
+    monkeypatch.setenv("INTERNAL_AUTH_KEY_ID", "qa-key")
+    secret = "local-synthetic-hmac-secret"
+    monkeypatch.setenv("INTERNAL_AUTH_SECRET", secret)
+    observed = {}
+
+    def open_url(request, timeout):
+        assert timeout == 15
+        body = request.data or b""
+        timestamp = request.get_header("X-timestamp")
+        query = "a=1&b=2"
+        path_and_query = f"{request.selector.split('?')[0]}?{query}"
+        canonical = "\n".join(("POST", path_and_query, hashlib.sha256(body).hexdigest(),
+                               timestamp, "middleware"))
+        expected = base64.b64encode(hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).digest()).decode()
+        observed.update(url=request.full_url, signature=request.get_header("X-signature"),
+                        expected=expected, version=request.get_header("X-signature-version"))
+        return FakeHttpResponse(200, '{"count":0}')
+
+    signed_card = http_card(steps=[
+        {"kind": "http_request", "method": "POST", "path": "/v1/score?b=2&a=1",
+         "headers": {"Authorization": "env:QA_TOKEN"}, "json": {"sample": "synthetic"},
+         "auth": {"scheme": "hmac-sha256-v1", "service_id": "env:INTERNAL_AUTH_SERVICE_ID",
+                  "key_id": "env:INTERNAL_AUTH_KEY_ID", "secret": "env:INTERNAL_AUTH_SECRET"}},
+        {"kind": "http_assert", "check": "status", "expect": 200},
+    ])
+    executor = cardexec.HttpCardExecutor("http://localhost:8080", {"localhost:8080"},
+                                         tmp_path / "evidence", open_url=open_url)
+
+    case = executor.run(signed_card)
+
+    assert case["status"] == "passed"
+    assert observed["url"].endswith("/v1/score?a=1&b=2")
+    assert observed["signature"] == observed["expected"]
+    assert observed["version"] == "v1"
+    evidence = (tmp_path / "evidence/TC-HTTP/http-exchange.json").read_text()
+    assert secret not in evidence and "synthetic-token" not in evidence
 
 
 def test_qa_plan_uses_cards_as_cases_and_derives_the_rest():

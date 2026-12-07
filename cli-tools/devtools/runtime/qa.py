@@ -7,8 +7,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from devtools.runtime import unitpolicy
+from devtools.runtime import testcards, unitpolicy
 from devtools.runtime.errors import DevkitRuntimeError, PolicyViolation, ValidationError
+from devtools.runtime.plan import EFFECTIVE_CARDS, plan_hash
 from devtools.runtime.redact import redact
 from devtools.runtime.store import FileStateStore
 
@@ -18,6 +19,7 @@ CASE_STATUSES = ("passed", "failed", "pending_human", "skipped")
 AUTOMATION_MODES = ("automated", "assisted", "manual")
 CLASSIFICATIONS = ("product_defect", "flaky_test", "environment", "invalid_test")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$")
+_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _RISK_WORDS = re.compile(r"pago|auth|login|sesi[oó]n|permiso|dato|migra|seguridad|privacidad|offline|red\b", re.I)
 _UI_WORDS = re.compile(r"pantalla|bot[oó]n|vista|formulario|ui\b|screen|button|layout|rotaci[oó]n", re.I)
 
@@ -68,13 +70,16 @@ def _cases_from_cards(cards: list[dict[str, Any]], approved: dict[str, str],
         cases.append({"id": card["id"], "ac_refs": list(card["ac_refs"]), "title": str(card["title"])[:120],
                       "layer": layer, "framework": approved[layer], "critical": layer == "e2e",
                       "automation": card["automation"], "device": card["device"], "card": True,
+                      "card_hash": plan_hash(card),
+                      "step_hashes": [plan_hash(step) for step in card.get("steps", [])],
                       "evidence": list(card.get("evidence", [])),
                       "units": sorted({u for ac in card["ac_refs"] for u in units_by_ac.get(ac, [])})})
     return cases
 
 
 def build_plan(acceptance: list[dict[str, str]], units: list[dict[str, Any]], approved: dict[str, str],
-               ui_touched: bool, build_sha: str, cards: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+               ui_touched: bool, build_sha: str, cards: list[dict[str, Any]] | None = None,
+               *, init_plan_hash: str | None = None) -> dict[str, Any]:
     """Un caso por AC como mínimo; las fichas del plan de INIT son casos y los AC sin ficha se derivan.
 
     El riesgo sube con palabras sensibles y se justifica en el plan. `build_sha` es el hash del árbol
@@ -101,7 +106,10 @@ def build_plan(acceptance: list[dict[str, str]], units: list[dict[str, Any]], ap
                       "units": units_by_ac.get(ac_id, [])})
         risks.append({"ac": ac_id, "level": "high" if risky else "normal",
                       "why": "toca datos, sesión, permisos o red" if risky else "comportamiento funcional estándar"})
-    return {"schema_version": SCHEMA_VERSION, "build_sha": build_sha, "risks": risks, "cases": cases}
+    matrix = {"schema_version": SCHEMA_VERSION, "build_sha": build_sha, "risks": risks, "cases": cases}
+    if init_plan_hash:
+        matrix["init_plan_hash"] = init_plan_hash
+    return matrix
 
 
 def validate_matrix(matrix: Any, ac_ids: list[str], approved: dict[str, str]) -> list[str]:
@@ -127,12 +135,112 @@ def validate_matrix(matrix: Any, ac_ids: list[str], approved: dict[str, str]) ->
             problems.append(f"{where}.framework: '{case.get('framework')}' no está aprobado para {case['layer']}")
         if case.get("automation") not in ("full", "assisted", "manual"):
             problems.append(f"{where}.automation: uno de ['full', 'assisted', 'manual']")
+        if case.get("card") is True:
+            hashes = case.get("step_hashes")
+            if not isinstance(case.get("card_hash"), str) or not _HASH_RE.fullmatch(case["card_hash"]):
+                problems.append(f"{where}.card_hash: falta el hash de la ficha efectiva")
+            if not isinstance(hashes, list) or not hashes or not all(
+                    isinstance(item, str) and _HASH_RE.fullmatch(item) for item in hashes):
+                problems.append(f"{where}.step_hashes: faltan los hashes de los pasos efectivos")
         refs = case.get("ac_refs")
         if not isinstance(refs, list) or not refs:
             problems.append(f"{where}.ac_refs: al menos un criterio")
         else:
             covered.update(str(r) for r in refs)
     problems += [f"{ac}: ningún caso lo cubre" for ac in ac_ids if ac not in covered]
+    return problems
+
+
+def plan_binding_problems(matrix: Any, plan: dict[str, Any], approved_hash: str) -> list[str]:
+    """Comprueba que la matriz conserva las fichas y flujos incluidos en la revisión aprobada."""
+    if not isinstance(matrix, dict):
+        return ["la matriz QA no es un objeto"]
+    if plan_hash(plan) != approved_hash:
+        return ["el plan QA no corresponde a la revisión aprobada"]
+    cards = plan.get("test_cards") or []
+    if not isinstance(cards, list) or any(not isinstance(card, dict) for card in cards):
+        return ["las fichas del plan aprobado son inválidas"]
+    uses_flows = any(
+        isinstance(card.get("steps"), list)
+        and any(isinstance(step, dict) and step.get("kind") == "use" for step in card["steps"])
+        for card in cards
+    )
+    effective = plan.get(EFFECTIVE_CARDS) if uses_flows else cards
+    if uses_flows and (not isinstance(effective, list) or len(effective) != len(cards)):
+        return ["el plan aprobado no fijó los flujos expandidos; requiere revalidación en INIT"]
+    if not uses_flows and EFFECTIVE_CARDS in plan:
+        return ["el plan aprobado contiene una expansión de fichas inesperada"]
+    assert isinstance(effective, list)
+    if any(not isinstance(card, dict) for card in effective):
+        return ["las fichas expandidas aprobadas son inválidas"]
+    for raw, expanded in zip(cards, effective):
+        if plan_hash({**raw, "steps": expanded.get("steps")}) != plan_hash(expanded):
+            return ["las fichas expandidas no corresponden a los metadatos del plan aprobado"]
+    refs = {ref for card in effective if isinstance(card.get("ac_refs"), list)
+            for ref in card["ac_refs"] if isinstance(ref, str)}
+    try:
+        problems = testcards.validate_cards(effective or None, refs)
+    except (TypeError, ValueError):
+        return ["las fichas expandidas aprobadas son inválidas"]
+    if problems:
+        return problems
+    cases = matrix.get("cases")
+    if not isinstance(cases, list):
+        return ["la matriz QA no contiene casos válidos"]
+    if any(not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"]
+           for case in cases) or len({case["id"] for case in cases}) != len(cases):
+        return ["la matriz QA contiene identificadores de caso inválidos o duplicados"]
+    marked = [case for case in cases if isinstance(case, dict) and case.get("card") is True]
+    if (cards or marked) and matrix.get("init_plan_hash") != approved_hash:
+        problems.append("la matriz QA no identifica la revisión aprobada de INIT")
+    by_id = {case.get("id"): case for case in cases if isinstance(case, dict)}
+    expected_ids = {card.get("id") for card in effective}
+    for case in marked:
+        if case.get("id") not in expected_ids:
+            problems.append(f"{case.get('id')}: ficha ajena al plan aprobado")
+    for card in effective:
+        ident = card.get("id")
+        planned = by_id.get(ident)
+        if not planned or planned.get("card") is not True:
+            problems.append(f"{ident}: falta la ficha del plan aprobado en la matriz QA")
+            continue
+        expected_steps = [plan_hash(step) for step in card.get("steps", [])]
+        fields = {"card_hash": plan_hash(card), "step_hashes": expected_steps,
+                  "ac_refs": card.get("ac_refs"), "layer": card.get("layer"),
+                  "automation": card.get("automation"), "device": card.get("device"),
+                  "title": str(card.get("title", ""))[:120], "evidence": card.get("evidence", [])}
+        if any(planned.get(key) != value for key, value in fields.items()):
+            problems.append(f"{ident}: ficha o pasos efectivos distintos del plan aprobado")
+    return problems
+
+
+def run_plan_binding_problems(store: FileStateStore, state: Any, matrix: Any,
+                              *, require_approval: bool = True) -> list[str]:
+    if state is None:
+        return ["no se puede comprobar el plan aprobado sin estado del run"]
+    if not isinstance(matrix, dict) or not isinstance(matrix.get("cases"), list):
+        return ["la matriz QA no contiene casos válidos"]
+    if state.repositories is not None:
+        from . import multirepo
+        plan = multirepo.load_plan(store, state)
+        approved_hash = state.multirepo_plan_hash
+    else:
+        planned_cards = isinstance(matrix, dict) and any(
+            isinstance(case, dict) and case.get("card") is True for case in matrix.get("cases", []))
+        policy = getattr(state, "qa_policy", None) or {}
+        if not planned_cards and not policy.get("cards") and not (
+                isinstance(matrix, dict) and matrix.get("init_plan_hash")):
+            return []
+        plan = read_json(store._dir(state.run_id) / "qa" / "approved-plan.json", "plan aprobado de QA")
+        approved_hash = policy.get("plan_hash") or (matrix.get("init_plan_hash") if isinstance(matrix, dict) else None)
+    if not isinstance(plan, dict) or not isinstance(approved_hash, str):
+        return ["no se puede acreditar la revisión aprobada de INIT"]
+    problems = plan_binding_problems(matrix, plan, approved_hash)
+    if require_approval and not any(
+        approval.get("action") == "plan_approval" and approval.get("status") == "consumed"
+        and approval.get("params_hash") == approved_hash for approval in getattr(state, "approvals", [])
+    ):
+        problems.append("la revisión de INIT no tiene aprobación consumida")
     return problems
 
 
@@ -174,6 +282,45 @@ def _validate_artifacts(case: dict[str, Any], where: str, evidence_root: Path | 
             else:
                 if actual != expected:
                     problems.append(f"{where}.artifacts: hash incorrecto para {artifact}")
+    return problems
+
+
+def _validate_card_result(planned: dict[str, Any], result: dict[str, Any],
+                          evidence_root: Path | None) -> list[str]:
+    ident = planned["id"]
+    problems = []
+    if result.get("card_hash") != planned.get("card_hash") or not planned.get("card_hash"):
+        problems.append(f"{ident}: el informe no corresponde a la ficha efectiva planificada")
+    if result.get("execution_mode") == "manual" or result.get("status") not in ("passed", "failed"):
+        return problems
+    expected = planned.get("step_hashes")
+    steps = result.get("steps")
+    if not isinstance(expected, list) or not expected or not isinstance(steps, list):
+        return problems + [f"{ident}: faltan pasos efectivos verificables"]
+    actual = [step.get("step_hash") if isinstance(step, dict) else None for step in steps]
+    if (len(actual) > len(expected) or actual != expected[:len(actual)]
+            or any(not isinstance(step, dict) or step.get("index") != index for index, step in enumerate(steps))
+            or (result.get("status") == "passed" and
+                (len(actual) != len(expected) or any(step.get("status") != "passed" for step in steps)))):
+        problems.append(f"{ident}: los pasos o aserciones ejecutados no coinciden con la ficha planificada")
+    relative = f"evidence/{ident}/execution.json"
+    artifacts = result.get("artifacts")
+    if not isinstance(artifacts, list) or relative not in artifacts:
+        problems.append(f"{ident}: falta la evidencia de vinculación de la ejecución")
+    elif evidence_root is not None:
+        root = Path(evidence_root).resolve()
+        path = (root / relative).resolve()
+        try:
+            if not path.is_relative_to(root):
+                raise ValueError("fuera de QA")
+            trace = json.loads(path.read_text(encoding="utf-8"))
+            if (not isinstance(trace, dict) or trace.get("case_id") != ident
+                    or trace.get("card_hash") != result.get("card_hash")
+                    or trace.get("status") != result.get("status")
+                    or plan_hash({"steps": trace.get("steps")}) != plan_hash({"steps": steps})):
+                raise ValueError("contenido discordante")
+        except (OSError, ValueError, TypeError):
+            problems.append(f"{ident}: la evidencia de ejecución no coincide con el informe")
     return problems
 
 
@@ -264,7 +411,7 @@ def validate_report(report: Any, matrix: dict[str, Any] | None = None,
             continue
         if case.get("status") not in CASE_STATUSES:
             problems.append(f"{where}.status: uno de {list(CASE_STATUSES)}")
-        if not case.get("case_id"):
+        if not isinstance(case.get("case_id"), str) or not case["case_id"]:
             problems.append(f"{where}.case_id: obligatorio")
         elif case["case_id"] in seen:
             problems.append(f"{where}.case_id: duplicado {case['case_id']}")
@@ -289,6 +436,9 @@ def validate_report(report: Any, matrix: dict[str, Any] | None = None,
                     problems.append(f"{where}.runner: falta identificación y versión del ejecutor")
                 elif approved_producers is not None and runner.get("name") not in approved_producers:
                     problems.append(f"{where}.runner: {runner.get('name')!r} no está aprobado para QA")
+                if (case.get("status") == "passed" and isinstance(runner, dict)
+                        and runner.get("name") == "devkit-qa-command-runner"):
+                    problems.append(f"{where}: qa.commands no acredita un vínculo con un oráculo aprobado")
             if case.get("execution_mode") == "assisted":
                 actions = case.get("user_actions")
                 if not str(case.get("human_participant", "")).strip() or not isinstance(actions, list) \
@@ -303,23 +453,120 @@ def validate_report(report: Any, matrix: dict[str, Any] | None = None,
         if case.get("status") == "failed" and case.get("classification") not in CLASSIFICATIONS:
             problems.append(f"{where}: un fallo debe clasificarse ({list(CLASSIFICATIONS)})")
     if matrix is not None:
-        done = {c.get("case_id") for c in cases if isinstance(c, dict)}
+        if not isinstance(matrix, dict) or not isinstance(matrix.get("cases"), list) or any(
+                not isinstance(case, dict) or not isinstance(case.get("id"), str) for case in matrix["cases"]):
+            return problems + ["matriz QA: casos inválidos"]
+        has_cards = any(isinstance(c, dict) and c.get("card") is True for c in matrix.get("cases", []))
+        if has_cards or matrix.get("init_plan_hash"):
+            if report.get("matrix_hash") != digest(matrix):
+                problems.append("matrix_hash: el informe no corresponde a la matriz QA")
+            if not matrix.get("init_plan_hash") or report.get("init_plan_hash") != matrix.get("init_plan_hash"):
+                problems.append("init_plan_hash: el informe no corresponde al plan aprobado de INIT")
+        done = {c["case_id"] for c in cases if isinstance(c, dict) and isinstance(c.get("case_id"), str)}
+        if has_cards or matrix.get("init_plan_hash"):
+            planned_ids = {case["id"] for case in matrix["cases"]}
+            problems.extend(f"{ident}: caso ajeno a la matriz QA aprobada" for ident in sorted(done - planned_ids))
         problems += [f"{c['id']}: no ejecutado" for c in matrix.get("cases", []) if c["id"] not in done]
-        by_id = {c.get("case_id"): c for c in cases if isinstance(c, dict)}
+        by_id = {c["case_id"]: c for c in cases if isinstance(c, dict) and isinstance(c.get("case_id"), str)}
         for planned in matrix.get("cases", []):
             result = by_id.get(planned.get("id"))
             if result and planned.get("automation") in ("full", "assisted", "manual"):
                 wanted = {"full": "automated", "assisted": "assisted", "manual": "manual"}[planned["automation"]]
                 if result.get("execution_mode") != wanted:
                     problems.append(f"{planned['id']}: modalidad {result.get('execution_mode')!r}, se esperaba {wanted!r}")
+            if result and planned.get("card") is True:
+                problems.extend(_validate_card_result(planned, result, evidence_root))
     return problems
 
 
+def single_repo_checkpoint_problems(store: FileStateStore, state: Any, result: Any) -> list[str]:
+    if state.repositories is not None or result.status != "passed":
+        return []
+    step = state.current_state
+    if step.startswith(("INIT.", "DEV.")):
+        return []
+    executed = any(item.get("id") == "QA.EXECUTE" for item in state.completed_steps)
+    if not step.startswith("QA.") and not executed:
+        return []
+    directory = store._dir(state.run_id) / "qa"
+    matrix_path = directory / "traceability-matrix.json"
+    policy = getattr(state, "qa_policy", None) or {}
+    if not matrix_path.is_file():
+        return ["falta la matriz de fichas del plan aprobado"] if policy.get("cards") else []
+    try:
+        matrix = read_json(matrix_path, "matriz QA")
+        if not isinstance(matrix, dict):
+            return ["la matriz QA no es un objeto"]
+        bound = (policy.get("cards") or matrix.get("init_plan_hash") or (directory / "approved-plan.json").is_file()
+                 or any(isinstance(case, dict) and case.get("card") is True
+                        for case in matrix.get("cases", [])))
+        if not bound:
+            return []
+        problems = validate_matrix(matrix, [], {}) + run_plan_binding_problems(store, state, matrix)
+        matrix_hash = digest(matrix)
+        evidence = {item.gate_id: item for item in result.evidence}
+        if step == "QA.PLAN":
+            if "qa_plan" not in evidence or evidence["qa_plan"].inputs_hash != matrix_hash:
+                problems.append("qa_plan no corresponde a la matriz QA registrada")
+            return problems
+        if (state.gates.get("qa_plan") or {}).get("inputs_hash") != matrix_hash:
+            problems.append("la matriz QA cambió después de aprobarse el plan")
+        if step == "QA.GENERATE":
+            if "qa_cases" not in evidence or evidence["qa_cases"].inputs_hash != matrix_hash:
+                problems.append("qa_cases no corresponde a la matriz QA registrada")
+            return problems
+        if (state.gates.get("qa_cases") or {}).get("inputs_hash") != matrix_hash:
+            problems.append("la matriz QA cambió después de validar los casos")
+        if step != "QA.EXECUTE" and not executed:
+            return problems
+        report = read_json(directory / "execution-report.json", "informe QA")
+        if not isinstance(report, dict):
+            return problems + ["el informe QA no es un objeto"]
+        expected = (evidence["qa_execution"].inputs_hash if step == "QA.EXECUTE" and "qa_execution" in evidence
+                    else (state.gates.get("qa_execution") or {}).get("inputs_hash"))
+        if digest(report) != expected:
+            problems.append("qa_execution no corresponde al informe QA registrado")
+        if report.get("build_sha") != matrix.get("build_sha"):
+            problems.append("el informe QA no corresponde al árbol de la matriz")
+        problems.extend(validate_report(report, matrix, directory))
+        problems.extend(f"QA: {failure}" for failure in blocking_failures(report))
+        return problems
+    except (OSError, KeyError, TypeError, ValidationError, PolicyViolation) as exc:
+        return [f"no se puede verificar la vinculación QA: {exc}"]
+
+
 def pending_cases(matrix: dict[str, Any], previous: dict[str, Any] | None, build_sha: str) -> list[str]:
-    """Casos por ejecutar: los ya hechos con el mismo SHA no se repiten."""
+    """Reutiliza solo resultados del mismo build y la misma revisión de matriz y ficha."""
     done: set[str] = set()
     if previous and previous.get("build_sha") == build_sha:
-        done = {c["case_id"] for c in previous.get("cases", []) if c.get("status") == "passed"}
+        cases = matrix["cases"]
+        if any(case.get("card") is True for case in cases) or matrix.get("init_plan_hash"):
+            if (previous.get("matrix_hash") != digest(matrix)
+                    or previous.get("init_plan_hash") != matrix.get("init_plan_hash")):
+                return [case["id"] for case in cases]
+        planned = {case["id"]: case for case in cases}
+        for case in previous.get("cases", []):
+            if not isinstance(case, dict) or case.get("status") != "passed":
+                continue
+            ident = case.get("case_id")
+            if not isinstance(ident, str) or ident not in planned:
+                continue
+            card = planned[ident]
+            if card.get("card") is True:
+                if not card.get("card_hash") or case.get("card_hash") != card["card_hash"]:
+                    continue
+                wanted_mode = {"full": "automated", "assisted": "assisted", "manual": "manual"}.get(
+                    card.get("automation"))
+                if not wanted_mode or case.get("execution_mode") != wanted_mode:
+                    continue
+                if case.get("execution_mode") != "manual":
+                    steps = case.get("steps")
+                    if not isinstance(steps, list) or any(
+                            not isinstance(step, dict) or step.get("status") != "passed" for step in steps):
+                        continue
+                    if [step.get("step_hash") for step in steps] != card.get("step_hashes"):
+                        continue
+            done.add(ident)
     return [c["id"] for c in matrix["cases"] if c["id"] not in done]
 
 
